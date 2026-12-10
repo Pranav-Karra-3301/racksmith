@@ -1,0 +1,16 @@
+{
+  "name": "racksmith",
+  "account_id": "ed61a2220d42b5b8a61059cce9af9980",
+  "compatibility_date": "2026-09-01",
+  "main": "worker/index.ts",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+  "observability": {
+    "enabled": true
+  },
+  "workers_dev": false,
+  "routes": [{ "pattern": "racksmith.pranavkarra.me", "custom_domain": true }]
+}

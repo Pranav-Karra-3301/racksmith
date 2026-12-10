@@ -114,37 +114,41 @@ const RackSpec = defineComponent({
   component: noop,
 });
 
-const coreRackLibrary = createLibrary({
-  id: "racksmith-dsp-rack",
-  root: "Rack",
-  components: [RackSpec, ModuleSpec, KnobSpec, ToggleSpec, MeterSpec, NoteSpec, GrooveSpec],
-  componentGroups: [
-    {
-      name: "Dynamic WebAudio Chassis",
-      components: ["Rack", "Module", "Note", "Groove"],
-      notes: [
-        "Always start with root = Rack(title, subtitle, signalTag, [modules...], [notes...]) — or pass a 6th argument `groove` when composing brand-new original music/beats!",
-        "Every Module compiles directly into real WebAudio nodes in exact series order! Choose stageType from: highpass, lowpass, notch, peaking, lowshelf, highshelf, bandpass, eq3, saturator, compressor, delay, lofi, gain.",
-        "Groove(title, bpm, instrument, drumStyle, melody, bass, chords, swing) synthesizes a brand-new 4-bar stereo track from scratch! instrument: marimba|brass|piano|rhodes|synth|chiptune|pluck|organ. drumStyle: swing|four-on-floor|boom-bap|bossa|chiptune|funk|none. melody & bass: 16 or 32 comma-separated note names like 'C5,E5,G5,.,A5' ('.' rest, '~' sustain). chords: 4 comma-separated bar chords like 'Cmaj7,Am7,Dm7,G7'. swing: 0..0.45.",
-        "Keep module names crisp (<= 14 chars, e.g. \"HPF-95\", \"VISOR RING\", \"CANYON ECHO\", \"AM-94\", \"MASTER OUT\") so 500-series faceplates never truncate.",
-      ],
-    },
-    {
-      name: "Controls & Telemetry",
-      components: ["Knob", "Toggle", "Meter"],
-      notes: [
-        "Bind every Knob and Toggle value to a unique reactive $variable (e.g. $hpfFreq, $visorFreq, $visorGain, $delayMs, $delayFb, $notch60Freq).",
-        "Use local stage param names matching stageType: highpass/lowpass/notch (freq, q), peaking/lowshelf/highshelf (freq, gain, q), bandpass (freq, q, mix, drive), eq3 (lowGain, midFreq, midGain, highGain), saturator (drive, tone, mix), compressor (threshold, ratio, makeup), delay (time, feedback, damp, mix), lofi (crackle, drive, tone, mix), gain (gain).",
-        "Bind every Module bypassed prop to a unique reactive boolean like $bypassHpf = false.",
-      ],
-    },
-  ],
-});
+let cachedLibrarySpec: LibrarySpec | null = null;
 
-/** Node-safe LibrarySpec for server-side generateSystemPrompt (identical schema to browser library). */
+/** Node & Cloudflare-Worker safe LibrarySpec for server-side generateSystemPrompt (identical schema to browser library). */
 export function getRackLibrarySpec(): LibrarySpec {
-  return {
-    ...coreRackLibrary.toSpec(),
-    schema: coreRackLibrary.toJSONSchema(),
-  };
+  if (!cachedLibrarySpec) {
+    const coreRackLibrary = createLibrary({
+      id: "racksmith-dsp-rack",
+      root: "Rack",
+      components: [RackSpec, ModuleSpec, KnobSpec, ToggleSpec, MeterSpec, NoteSpec, GrooveSpec],
+      componentGroups: [
+        {
+          name: "Dynamic WebAudio Chassis",
+          components: ["Rack", "Module", "Note", "Groove"],
+          notes: [
+            "Always start with root = Rack(title, subtitle, signalTag, [modules...], [notes...]) — or pass a 6th argument `groove` when composing brand-new original music/beats!",
+            "Every Module compiles directly into real WebAudio nodes in exact series order! Choose stageType from: highpass, lowpass, notch, peaking, lowshelf, highshelf, bandpass, eq3, saturator, compressor, delay, lofi, gain.",
+            "Groove(title, bpm, instrument, drumStyle, melody, bass, chords, swing) synthesizes a brand-new 4-bar stereo track from scratch! instrument: marimba|brass|piano|rhodes|synth|chiptune|pluck|organ. drumStyle: swing|four-on-floor|boom-bap|bossa|chiptune|funk|none. melody & bass: 16 or 32 comma-separated note names like 'C5,E5,G5,.,A5' ('.' rest, '~' sustain). chords: 4 comma-separated bar chords like 'Cmaj7,Am7,Dm7,G7'. swing: 0..0.45.",
+            "Keep module names crisp (<= 14 chars, e.g. \"HPF-95\", \"VISOR RING\", \"CANYON ECHO\", \"AM-94\", \"MASTER OUT\") so 500-series faceplates never truncate.",
+          ],
+        },
+        {
+          name: "Controls & Telemetry",
+          components: ["Knob", "Toggle", "Meter"],
+          notes: [
+            "Bind every Knob and Toggle value to a unique reactive $variable (e.g. $hpfFreq, $visorFreq, $visorGain, $delayMs, $delayFb, $notch60Freq).",
+            "Use local stage param names matching stageType: highpass/lowpass/notch (freq, q), peaking/lowshelf/highshelf (freq, gain, q), bandpass (freq, q, mix, drive), eq3 (lowGain, midFreq, midGain, highGain), saturator (drive, tone, mix), compressor (threshold, ratio, makeup), delay (time, feedback, damp, mix), lofi (crackle, drive, tone, mix), gain (gain).",
+            "Bind every Module bypassed prop to a unique reactive boolean like $bypassHpf = false.",
+          ],
+        },
+      ],
+    });
+    cachedLibrarySpec = {
+      ...coreRackLibrary.toSpec(),
+      schema: coreRackLibrary.toJSONSchema(),
+    };
+  }
+  return cachedLibrarySpec;
 }

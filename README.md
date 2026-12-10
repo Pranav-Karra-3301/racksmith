@@ -2,7 +2,8 @@
 
 **Describe any audio problem, vibe, or beat — OpenUI compiles a live 500-series WebAudio studio rack in real time.**
 
-Built for [Burn The Chat](https://burnthechat.com) (Application Track).
+- **Live Demo:** [https://racksmith.pranavkarra.me](https://racksmith.pranavkarra.me)
+- **Built for:** [Burn The Chat](https://burnthechat.com) (Application Track)
 
 ## What Makes It Different
 
