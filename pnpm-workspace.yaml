@@ -1,0 +1,4 @@
+allowBuilds:
+  '@openuidev/lang-core': false
+  esbuild: true
+minimumReleaseAge: 0
