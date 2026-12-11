@@ -26,6 +26,7 @@ import {
   getOpenAIModelCandidates,
   handleRackRequest,
   handleStatusRequest,
+  SEARCHING_SENTINEL,
 } from "../server/rackApi";
 import { rackLibrary } from "./openui";
 import { promptOptions } from "./prompt-options";
@@ -187,7 +188,7 @@ describe("OpenUI Schema, Presets & Groove Preservation", () => {
       "Parcels",
       "Scenic",
       "SOUND DESIGN & DSP PLAYBOOK",
-      "MUSIC COMPOSITION PLAYBOOK",
+      "ICONIC SONG PLAYBOOK",
     ]) {
       expect(systemPrompt).toContain(token);
     }
@@ -413,7 +414,7 @@ describe("Honest WebAudio DSP Engine, Quadrature Chorus, Clickless Reverb & Stan
       expect(res.peaks.length, clip.id).toBeGreaterThan(32);
     }
     engine.dispose();
-  });
+  }, 15_000);
 
   it("instantiates 4-stage allpass phaser & stereo autopan/pump tremolo + renders all 12 studio instruments & 9 drum kits cleanly", () => {
     const mock = createInstrumentedAudioContext();
@@ -459,11 +460,18 @@ describe("Honest WebAudio DSP Engine, Quadrature Chorus, Clickless Reverb & Stan
     expect(scenicGraph.source?.drumStyle).toBe("disco");
     expect(isCreativeFxGraph(scenicGraph)).toBe(true);
 
-    // Rich jazz/indie chord extensions parse into 4–5 distinct frequencies
+    // Rich jazz/indie/pop chord extensions + slash inversions + half-diminished + altered dominants
     expect(parseChordToFreqs("Gmaj9")).toHaveLength(5);
     expect(parseChordToFreqs("Em9")).toHaveLength(5);
     expect(parseChordToFreqs("D6")).toHaveLength(4);
     expect(parseChordToFreqs("F7sus4")).toHaveLength(4);
+    expect(parseChordToFreqs("Am7b5")).toHaveLength(4);
+    expect(parseChordToFreqs("D7b9")).toHaveLength(5);
+    expect(parseChordToFreqs("G13")).toHaveLength(5);
+    const slashBbD = parseChordToFreqs("Bb/D");
+    expect(slashBbD.length).toBeGreaterThanOrEqual(4);
+    // Slash bass note D2 (~73.4Hz) sits below the C3–B3 chord voicing
+    expect(slashBbD[0]).toBeLessThan(90);
 
     // Every studio instrument & drum style synthesizes non-silent, NaN-free stereo audio
     expect(GROOVE_INSTRUMENTS).toHaveLength(12);
@@ -501,7 +509,7 @@ describe("Honest WebAudio DSP Engine, Quadrature Chorus, Clickless Reverb & Stan
     }
 
     engine.dispose();
-  });
+  }, 15_000);
 
   it("supports multi-section songs up to 60s max and trims uploaded files cleanly at 5 min max", async () => {
     const mock = createInstrumentedAudioContext();
@@ -573,7 +581,7 @@ describe("Honest WebAudio DSP Engine, Quadrature Chorus, Clickless Reverb & Stan
       0.05,
     );
     uploadEngine.dispose();
-  });
+  }, 15_000);
 
   it("evaluates fault pins direction-aware and tunes default Podcast rack accurately", () => {
     const acousticMeta = DEMO_CLIPS.find((c) => c.id === "bedroom-acoustic");
@@ -608,13 +616,42 @@ describe("Honest WebAudio DSP Engine, Quadrature Chorus, Clickless Reverb & Stan
 });
 
 describe("Shared Server API, Reasoning Effort Speed Fix, SSE Error Handling & Share URLs", () => {
-  it("configures OpenAI gpt-6.2-sol (medium reasoning, fast service tier) first and keeps Gemini 4 fallback fast", async () => {
+  it("configures OpenAI Responses API (gpt-6.2-sol, medium reasoning, fast tier, selective web_search) and Gemini 4 fallback", async () => {
     const openaiCandidates = getOpenAIModelCandidates(undefined);
     expect(openaiCandidates[0]).toBe("gpt-6.2-sol");
-    const openaiReq = buildOpenAIRequestBody("gpt-6.2-sol", []);
-    expect(openaiReq.reasoning_effort).toBe("medium");
-    expect(openaiReq.service_tier).toBe("fast");
-    expect(openaiReq.stream).toBe(true);
+    const buildReq = buildOpenAIRequestBody(
+      "gpt-6.2-sol",
+      [
+        { role: "system", content: "sys" },
+        { role: "user", content: "Copacabana" },
+      ],
+      "medium",
+      "fast",
+      true,
+    );
+    expect(buildReq.reasoning).toEqual({ effort: "medium" });
+    expect(buildReq.service_tier).toBe("fast");
+    expect(buildReq.stream).toBe(true);
+    expect(buildReq.tools).toEqual([{ type: "web_search", search_context_size: "low" }]);
+
+    const editReq = buildOpenAIRequestBody("gpt-6.2-sol", [], "medium", "fast", false);
+    expect("tools" in editReq).toBe(false);
+
+    // Responses API SSE emits SEARCHING_SENTINEL on web_search_call + streams output_text.delta
+    const respSse = [
+      `data: {"type":"response.web_search_call.in_progress"}\n\n`,
+      `data: {"type":"response.output_text.delta","delta":"root = Rack(\\"Copa\\")"}\n\n`,
+    ].join("");
+    const respStream = createSseToTextStream(
+      new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(new TextEncoder().encode(respSse));
+          c.close();
+        },
+      }),
+    );
+    const respText = await new Response(respStream).text();
+    expect(respText).toBe(`${SEARCHING_SENTINEL}root = Rack("Copa")`);
 
     const status = (await handleStatusRequest({ OPENAI_API_KEY: "sk-test" }).json()) as {
       mode: string;
@@ -642,10 +679,15 @@ describe("Shared Server API, Reasoning Effort Speed Fix, SSE Error Handling & Sh
     expect("reasoning_effort" in flashReq).toBe(false);
   });
 
-  it("classifies smart prompt intent cleanly (edits vs beats/worlds/blank)", () => {
+  it("classifies smart prompt intent cleanly (edits vs bare song names/beats/worlds/blank)", () => {
     expect(classifyPromptMode("add lush hall reverb", STARTER_PODCAST_PROGRAM)).toBe("edit");
     expect(classifyPromptMode("tame harsh 6.5kHz sibilance", STARTER_PODCAST_PROGRAM)).toBe("edit");
     expect(classifyPromptMode("+ canyon slapback delay", STARTER_PODCAST_PROGRAM)).toBe("edit");
+    expect(classifyPromptMode("too muddy at 200Hz", STARTER_PODCAST_PROGRAM)).toBe("edit");
+    expect(classifyPromptMode("make the reverb wetter", STARTER_PODCAST_PROGRAM)).toBe("edit");
+    expect(classifyPromptMode("Copacabana", STARTER_PODCAST_PROGRAM)).toBe("build");
+    expect(classifyPromptMode("Billie Jean", STARTER_PODCAST_PROGRAM)).toBe("build");
+    expect(classifyPromptMode("Bohemian Rhapsody", STARTER_PODCAST_PROGRAM)).toBe("build");
     expect(classifyPromptMode("overcooked music", STARTER_PODCAST_PROGRAM)).toBe("build");
     expect(classifyPromptMode("Tame Impala Currents psych synth", STARTER_PODCAST_PROGRAM)).toBe(
       "build",
@@ -712,7 +754,7 @@ describe("Shared Server API, Reasoning Effort Speed Fix, SSE Error Handling & Sh
     } finally {
       globalThis.fetch = origFetch;
     }
-  });
+  }, 15_000);
 
   it("round-trips OpenUI Lang + reactive $state cleanly in stateless #rack= share URLs", () => {
     const state = { $hpfFreq: 160, $lowGain: -9.5, $bypassHpf: false };

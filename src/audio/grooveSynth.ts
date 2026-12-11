@@ -76,15 +76,23 @@ export function parseNoteToHz(token: string): number | null {
   return 440 * 2 ** ((midi - 69) / 12);
 }
 
-/** Parses a chord symbol like "Cmaj7", "Am7", "F#m", "Bb7", "G" into voiced Hz frequencies around octave 3–4. */
+/**
+ * Parses a chord symbol like "Cmaj7", "Am7b5", "D7b9", "Bb/D", "G13", "F#m", "E5"
+ * into voiced Hz frequencies (chord tones in warm C3–B3 register + optional slash bass in C2–B2).
+ */
 export function parseChordToFreqs(symbol: string): number[] {
-  const cleaned = symbol.trim();
-  const match = cleaned.match(/^([A-Ga-g])([#b]?)(.*)$/);
+  const raw = symbol.trim();
+  // Handle slash chords like "Bb/D", "D/F#", "F/A" by separating the explicit bass note first
+  const slashIdx = raw.indexOf("/");
+  const mainPart = (slashIdx > 0 ? raw.slice(0, slashIdx) : raw).trim();
+  const slashBassPart = slashIdx > 0 ? raw.slice(slashIdx + 1).trim() : "";
+
+  const match = mainPart.match(/^([A-Ga-g])([#b]?)(.*)$/);
   if (!match) return [261.63, 329.63, 392.0]; // safe C major fallback
 
   const letter = (match[1] ?? "C").toUpperCase();
   const accidental = match[2] ?? "";
-  const quality = (match[3] ?? "").toLowerCase();
+  const quality = (match[3] ?? "").toLowerCase().replace(/[()\s]/g, "");
 
   let rootSemi = NOTE_SEMITONES[letter] ?? 0;
   if (accidental === "#") rootSemi += 1;
@@ -93,14 +101,35 @@ export function parseChordToFreqs(symbol: string): number[] {
   // Keep chord voicings warm in studio low-mid chest register (C3..B3, midi 48..59) so pads/guitars never sound thin
   const rootMidi = 48 + ((rootSemi + 120) % 12);
   let intervals: number[];
-  if (quality.includes("dim")) {
+  if (
+    quality.includes("m7b5") ||
+    quality.includes("min7b5") ||
+    quality.includes("ø") ||
+    quality.includes("halfdim")
+  ) {
+    intervals = [0, 3, 6, 10];
+  } else if (quality.includes("dim")) {
     intervals = [0, 3, 6, 9];
+  } else if (quality.includes("7b9")) {
+    intervals = [0, 4, 7, 10, 13];
+  } else if (quality.includes("7#9")) {
+    intervals = [0, 4, 7, 10, 15];
   } else if (quality.includes("7sus4")) {
     intervals = [0, 5, 7, 10];
   } else if (quality.includes("sus4")) {
     intervals = [0, 5, 7, 12];
   } else if (quality.includes("sus2")) {
     intervals = [0, 2, 7, 12];
+  } else if (quality.includes("maj13")) {
+    intervals = [0, 4, 7, 11, 21];
+  } else if (quality.includes("m13") || quality.includes("min13")) {
+    intervals = [0, 3, 7, 10, 21];
+  } else if (quality.includes("13")) {
+    intervals = [0, 4, 7, 10, 21];
+  } else if (quality.includes("m11") || quality.includes("min11")) {
+    intervals = [0, 3, 7, 10, 17];
+  } else if (quality.includes("11")) {
+    intervals = [0, 4, 7, 10, 17];
   } else if (quality.includes("maj9")) {
     intervals = [0, 4, 7, 11, 14];
   } else if (quality.includes("m9") || quality.includes("min9")) {
@@ -117,6 +146,8 @@ export function parseChordToFreqs(symbol: string): number[] {
     intervals = [0, 4, 7, 9];
   } else if (quality.includes("9")) {
     intervals = [0, 4, 7, 10, 14];
+  } else if (quality === "5") {
+    intervals = [0, 7, 12];
   } else if (quality.startsWith("m") && !quality.startsWith("maj")) {
     intervals = [0, 3, 7, 12];
   } else if (quality.includes("7")) {
@@ -127,7 +158,21 @@ export function parseChordToFreqs(symbol: string): number[] {
     intervals = [0, 4, 7, 12];
   }
 
-  return intervals.map((iv) => 440 * 2 ** ((rootMidi + iv - 69) / 12));
+  const freqs = intervals.map((iv) => 440 * 2 ** ((rootMidi + iv - 69) / 12));
+
+  // Prepend explicit slash bass note in low foundation octave (C2..B2, midi 36..47)
+  if (slashBassPart) {
+    const bm = slashBassPart.match(/^([A-Ga-g])([#b]?)$/);
+    if (bm) {
+      let bassSemi = NOTE_SEMITONES[(bm[1] ?? "C").toUpperCase()] ?? 0;
+      if (bm[2] === "#") bassSemi += 1;
+      if (bm[2] === "b") bassSemi -= 1;
+      const bassMidi = 36 + ((bassSemi + 120) % 12);
+      freqs.unshift(440 * 2 ** ((bassMidi - 69) / 12));
+    }
+  }
+
+  return freqs;
 }
 
 function createRng(seed: number) {
@@ -901,7 +946,7 @@ export function synthesizeGrooveBuffer<
   spec: CompiledGrooveSpec,
 ): TBuffer {
   const sampleRate = ctx.sampleRate;
-  const bpm = Math.max(68, Math.min(180, Math.round(spec.bpm || 120)));
+  const bpm = Math.max(54, Math.min(190, Math.round(spec.bpm || 120)));
   const beatSec = 60 / bpm;
   const barSec = 4 * beatSec;
 
@@ -1137,7 +1182,7 @@ export function synthesizeGrooveBuffer<
     );
     const barIdx = Math.floor(s / melStepsPerBar);
     const lift = bars >= 8 && barIdx >= 8 && barIdx < 16 ? 1.08 : 1.0;
-    const accent = (s % 4 === 0 ? 0.56 : s % 2 === 0 ? 0.48 : 0.42) * lift;
+    const accent = (s % 4 === 0 ? 0.62 : s % 2 === 0 ? 0.54 : 0.47) * lift;
     const pan = Math.sin(s * 0.7) * 0.22;
     renderLeadNote(
       left,

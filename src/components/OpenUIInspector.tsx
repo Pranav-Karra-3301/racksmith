@@ -6,7 +6,7 @@ import { useEffect, useRef } from "react";
 interface OpenUIInspectorProps {
   program: string;
   isStreaming: boolean;
-  streamPhase: "idle" | "thinking" | "streaming";
+  streamPhase: "idle" | "thinking" | "searching" | "streaming";
   streamElapsedMs: number;
   liveStreamSnippet: string;
   activePromptLabel: string | null;
@@ -240,9 +240,11 @@ export function OpenUIInspector({
           <div className="font-mono-tech mb-1 flex items-center justify-between gap-2 text-[8.5px]">
             <span className="flex shrink-0 items-center gap-1.5 font-semibold text-amber-300 uppercase">
               <span className="h-1.5 w-1.5 animate-ping rounded-full bg-emerald-400" />
-              {streamPhase === "thinking"
-                ? `THINKING · ${(streamElapsedMs / 1000).toFixed(1)}s`
-                : `STREAMING · ${streamLines.length} LINES · ${(streamElapsedMs / 1000).toFixed(1)}s`}
+              {streamPhase === "searching"
+                ? `SEARCHING WEB · ${(streamElapsedMs / 1000).toFixed(1)}s`
+                : streamPhase === "thinking"
+                  ? `THINKING · ${(streamElapsedMs / 1000).toFixed(1)}s`
+                  : `STREAMING · ${streamLines.length} LINES · ${(streamElapsedMs / 1000).toFixed(1)}s`}
             </span>
             <span className="min-w-0 truncate text-[#8d96a6]">
               {activePromptLabel ?? shortModel}
@@ -251,7 +253,9 @@ export function OpenUIInspector({
           <div className="font-mono-tech max-h-[80px] overflow-y-auto rounded border border-[#232a36] bg-[#080b0f] px-2 py-1.5 text-[9.5px] leading-[1.45] text-emerald-200">
             {streamLines.length === 0 ? (
               <span className="text-amber-300/85">
-                Waiting for first token from {shortModel}
+                {streamPhase === "searching"
+                  ? `Looking up real BPM, key & chords via web search (${shortModel})`
+                  : `Waiting for first token from ${shortModel}`}
                 <span className="stream-cursor ml-0.5 inline-block text-emerald-300">▌</span>
               </span>
             ) : (

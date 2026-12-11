@@ -33,14 +33,19 @@ export const BUILD_MODEL = "google/gemini-4-neon-free";
 export const EDIT_MODEL = "google/gemini-4-hydrogen-free";
 export const FALLBACK_MODEL = "google/gemini-3.6-flash-free";
 
-const OPENAI_URL = "https://api.openai.com/v1/chat/completions";
+const OPENAI_URL = "https://api.openai.com/v1/responses";
 const GATEWAY_URL = "https://api.thesys.dev/v1/chat/completions";
 
+export const SEARCHING_SENTINEL = "// @racksmith:searching\n";
+
 const EDIT_LEAD_RE =
-  /^(\+|add\b|fix\b|remove\b|cut\b|boost\b|more\b|less\b|tame\b(?!\s+impala)|make it\b|patch\b|splice\b|strip\b|de-ess\b|de-mud\b|demud\b)/i;
+  /^(\+|add\b|fix\b|remove\b|cut\b|boost\b|more\b|less\b|tame\b(?!\s+impala)|make it\b|make the\b|patch\b|splice\b|strip\b|de-ess\b|de-mud\b|demud\b|dial\b|turn (up|down)\b|crank\b|bypass\b)/i;
+
+const EDIT_DSP_TWEAK_RE =
+  /\b(\d+(?:\.\d+)?\s*k?hz|\d+(?:\.\d+)?\s*db|hum|mud|muddy|harsh|sibilan\w*|reverb|delay|echo|chorus|phaser|tremolo|autopan|sidechain|compress\w*|eq|highpass|lowpass|notch|bandpass|saturat\w*|tape|lofi|lo-fi|vinyl|warmer|brighter|darker|cleaner|wider|tighter|punchier|louder|quieter|wetter|drier|vocal|mic|voice)\b/i;
 
 const NEW_WORLD_OR_MUSIC_RE =
-  /\b(music|beat|song|track|soundtrack|theme|groove|jam|loop|cover|remix|version|ballad|rhapsody|california|piano|synth[- ]?pop|rock|pop|classical|minute|extended|full|overcooked|chiptune|8-bit|8bit|bossa|synthwave|lo-fi|lofi|jazz|funk|disco|nu-disco|tame impala|parcels|scenic|mesmerised|mesmerized|daft punk|khruangbin|mac demarco|men i trust|psych|psychedelic|indie|dream[- ]?pop|shoegaze|chillwave|french touch|vibe|sound like|inspired by|apollo|capsule|astronaut|spacesuit|helmet|drive[- ]?thru|intercom|through a wall|next room|underwater|submarine|hydrophone|haunted|cathedral)\b/i;
+  /\b(music|beat|song|track|soundtrack|theme|groove|jam|loop|cover|remix|version|ballad|rhapsody|california|copacabana|piano|synth[- ]?pop|rock|pop|classical|minute|extended|full|overcooked|chiptune|8-bit|8bit|bossa|synthwave|lo-fi|lofi|jazz|funk|disco|nu-disco|tame impala|parcels|scenic|mesmerised|mesmerized|daft punk|khruangbin|mac demarco|men i trust|psych|psychedelic|indie|dream[- ]?pop|shoegaze|chillwave|french touch|vibe|sound like|inspired by|apollo|capsule|astronaut|spacesuit|helmet|drive[- ]?thru|intercom|through a wall|next room|underwater|submarine|hydrophone|haunted|cathedral)\b/i;
 
 /** Classifies whether a user prompt should edit the current rack mid-loop or compile a fresh rack. */
 export function classifyPromptMode(
@@ -52,7 +57,9 @@ export function classifyPromptMode(
   if (!base || base === CLEAN_SCRATCH_PROGRAM) return "build";
   if (EDIT_LEAD_RE.test(trimmed)) return "edit";
   if (NEW_WORLD_OR_MUSIC_RE.test(trimmed)) return "build";
-  return "edit";
+  if (EDIT_DSP_TWEAK_RE.test(trimmed)) return "edit";
+  // Bare song titles / artist names / creative worlds (e.g. "Copacabana", "Billie Jean", "Take On Me") build fresh!
+  return "build";
 }
 
 export function getOpenAIModelCandidates(envModel: string | undefined): string[] {
@@ -69,20 +76,30 @@ export function getModelCandidates(envModel: string | undefined, isEdit: boolean
   return custom ? [custom, ...ordered.filter((m) => m !== custom)] : ordered;
 }
 
-/** Builds an OpenAI Chat Completions request body using gpt-6.2-sol + medium reasoning + fast service tier. */
+/** Builds an OpenAI Responses API request body using gpt-6.2-sol + medium reasoning + fast tier + selective web_search. */
 export function buildOpenAIRequestBody(
   model: string,
   messages: Array<{ role: "system" | "user" | "assistant"; content: string }>,
   reasoningEffort: string = OPENAI_REASONING_EFFORT,
   serviceTier: string = OPENAI_SERVICE_TIER,
+  enableWebSearch = false,
 ): Record<string, unknown> {
-  return {
+  const instructions = messages.find((m) => m.role === "system")?.content ?? "";
+  const input = messages
+    .filter((m) => m.role !== "system")
+    .map((m) => ({ role: m.role, content: m.content }));
+  const body: Record<string, unknown> = {
     model,
-    messages,
+    instructions,
+    input,
     stream: true,
-    reasoning_effort: reasoningEffort,
+    reasoning: { effort: reasoningEffort },
     service_tier: serviceTier,
   };
+  if (enableWebSearch) {
+    body.tools = [{ type: "web_search", search_context_size: "low" }];
+  }
+  return body;
 }
 
 /** Builds the OpenUI Gateway request body with fast reasoning_effort on ALL Gemini 4 models. */
@@ -140,20 +157,24 @@ function buildMessages(
       role: "user",
       content: `NEW RACK FROM SCRATCH (ignore any previous rack or clip!).
 User request: "${prompt}"
-- If the user asks for music, a beat, a soundtrack, a song, a genre, or a game vibe (e.g. "overcooked music", "lo-fi beat", "jazz cafe", "8-bit boss", "funk groove", "synthwave"), compose a brand-new original Groove(...) passed as the 6th argument of Rack(...) with a catchy melody, bassline, chords, BPM, instrument, and drumStyle, PLUS matching 500-series DSP modules.
-- Only omit Groove if the user wants an audio effect, restoration, or voice/mic filter applied to the active audio clip (${body.clipContext || "active studio audio"}).`,
+- If the user names a real song, iconic tune, cover/genre-flip, artist, or classic beat (e.g. "Bohemian Rhapsody", "Copacabana", "Hotel California piano", "Billie Jean", "Tieduprightnow by Parcels", "Mesmerised by Scenic"), use web_search first (1–2 quick lookups) to verify its exact real BPM, real key, iconic chord progression, signature instrument(s), and real drum beat!
+- Recreate the song's iconic recognizable feel immediately in bars 1–8 across a full 16–24 bar (~40–60s) Groove(...) passed as the 6th argument of Rack(...) PLUS matching 500-series DSP modules. If the user did NOT ask for a style or instrument flip, stay faithful to the song's authentic original instrument and beat!
+- For short beat/vibe requests (e.g. "overcooked music", "lo-fi beat", "funk loop"), compose a punchy 4–16 bar Groove(...) with matching DSP modules.
+- Only omit Groove if the user wants an audio effect, restoration, or voice/mic filter applied to the active audio clip (${body.clipContext || "active studio audio"}).
+- Output ONLY raw OpenUI Lang statements — zero prose, zero markdown links or URLs.`,
     });
   }
   return messages;
 }
 
-/** Transforms an OpenAI-compatible SSE stream into raw OpenUI Lang text, surfacing Gateway error chunks. */
+/** Transforms OpenAI Responses API or Chat Completions SSE streams into raw OpenUI Lang text + search sentinel. */
 export function createSseToTextStream(
   upstreamBody: ReadableStream<Uint8Array>,
 ): ReadableStream<Uint8Array> {
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   let buffer = "";
+  let emittedSearchSignal = false;
 
   return new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -175,7 +196,10 @@ export function createSseToTextStream(
             if (!payload || payload === "[DONE]") continue;
             try {
               const parsed = JSON.parse(payload) as {
-                error?: { message?: string; type?: string; code?: number };
+                type?: string;
+                delta?: string;
+                error?: { message?: string; type?: string; code?: number | string };
+                response?: { error?: { message?: string } };
                 choices?: Array<{ delta?: { content?: string } }>;
               };
               if (parsed.error) {
@@ -183,7 +207,22 @@ export function createSseToTextStream(
                   parsed.error.message || parsed.error.type || "OpenUI Gateway error",
                 );
               }
-              const delta = parsed.choices?.[0]?.delta?.content;
+              if (parsed.type === "response.failed") {
+                throw new Error(parsed.response?.error?.message || "OpenAI response failed");
+              }
+              if (
+                (parsed.type === "response.web_search_call.in_progress" ||
+                  parsed.type === "response.web_search_call.searching") &&
+                !emittedSearchSignal
+              ) {
+                emittedSearchSignal = true;
+                controller.enqueue(encoder.encode(SEARCHING_SENTINEL));
+                continue;
+              }
+              const delta =
+                parsed.type === "response.output_text.delta"
+                  ? parsed.delta
+                  : parsed.choices?.[0]?.delta?.content;
               if (delta) controller.enqueue(encoder.encode(delta));
             } catch (err) {
               if (err instanceof SyntaxError) continue;
@@ -326,13 +365,14 @@ export async function handleRackRequest(request: Request, env: RackApiEnv): Prom
     if (openaiKey) {
       const effort = env.OPENAI_REASONING_EFFORT?.trim() || OPENAI_REASONING_EFFORT;
       const tier = env.OPENAI_SERVICE_TIER?.trim() || OPENAI_SERVICE_TIER;
+      const enableWebSearch = !isEdit;
       for (const model of getOpenAIModelCandidates(env.OPENAI_MODEL)) {
         attempts.push({
           provider: "openai",
           url: OPENAI_URL,
           apiKey: openaiKey,
           model,
-          body: buildOpenAIRequestBody(model, messages, effort, tier),
+          body: buildOpenAIRequestBody(model, messages, effort, tier, enableWebSearch),
         });
       }
     }
