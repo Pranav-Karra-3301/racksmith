@@ -9,6 +9,8 @@ import {
 } from "../audio/graphCompiler";
 import { ACCENT_TOKENS } from "../lib/rack-context";
 import { type RackSkinId, SKIN_BY_ID } from "../lib/skins";
+import type { CompiledWszSkin } from "../lib/wsz/types";
+import { WszBitmapText, WszTimecode } from "./WszBitmapText";
 
 interface SpectrumDeckProps {
   clipLabel: string;
@@ -20,6 +22,7 @@ interface SpectrumDeckProps {
   faultPins: AudioFaultPin[];
   patchMarkers: Array<{ pct: number; index: number }>;
   skin: RackSkinId;
+  wszSkin?: CompiledWszSkin | null;
   onSeek: (timeSec: number) => void;
   onUpdateOpenUIVar: (varName: string, value: number) => void;
   onFixFault: (pin: AudioFaultPin) => void;
@@ -64,6 +67,13 @@ function formatTimecode(sec: number): string {
   const s = Math.floor(c % 60);
   const h = Math.floor((c % 1) * 100);
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(h).padStart(2, "0")}`;
+}
+
+function formatWszTimecode(sec: number): string {
+  const c = Math.max(0, sec);
+  const m = Math.floor(c / 60);
+  const s = Math.floor(c % 60);
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
 function sampleFftAtFreq(fft: Float32Array, freq: number, sampleRate: number): number {
@@ -129,21 +139,38 @@ export function SpectrumDeck({
   faultPins,
   patchMarkers,
   skin,
+  wszSkin,
   onSeek,
   onUpdateOpenUIVar,
   onFixFault,
   onActiveStageChange,
 }: SpectrumDeckProps) {
+  const pal = wszSkin?.canvas ?? SKIN_BY_ID[skin].canvas;
+  const hasWszDigits = Boolean(wszSkin && Object.keys(wszSkin.sprites.digits).length > 0);
+  const posbarThumbUrl = wszSkin?.sprites.posbarThumbUrl;
+  const waveformBarColor = pal.winampBars
+    ? (pal.visBars?.[Math.min(8, (pal.visBars.length || 1) - 1)] ?? pal.postStroke)
+    : "#646d80";
+
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const playheadBarRef = useRef<HTMLDivElement | null>(null);
   const progressFillRef = useRef<HTMLDivElement | null>(null);
   const timecodeRef = useRef<HTMLSpanElement | null>(null);
   const winampPeaksRef = useRef<Float32Array>(new Float32Array(36));
+  const dotPatternRef = useRef<{
+    ctx: CanvasRenderingContext2D | null;
+    color: string;
+    pattern: CanvasPattern | null;
+  }>({ ctx: null, color: "", pattern: null });
 
   const [canvasDims, setCanvasDims] = useState({ w: 760, h: 160 });
   const [draggingHandleId, setDraggingHandleId] = useState<string | null>(null);
   const [hoveredHandleId, setHoveredHandleId] = useState<string | null>(null);
+  const [timecodeText, setTimecodeText] = useState(
+    () => `00:00 / ${formatWszTimecode(durationSec)}`,
+  );
+  const lastTimecodeTextRef = useRef(timecodeText);
 
   const graphRef = useRef(compiledGraph);
   graphRef.current = compiledGraph;
@@ -151,8 +178,12 @@ export function SpectrumDeck({
   rawBypassRef.current = rawBypass;
   const faultPinsRef = useRef(faultPins);
   faultPinsRef.current = faultPins;
-  const skinRef = useRef(skin);
-  skinRef.current = skin;
+  const palRef = useRef(pal);
+  palRef.current = pal;
+  const wszSkinRef = useRef(wszSkin ?? null);
+  wszSkinRef.current = wszSkin ?? null;
+  const durationSecRef = useRef(durationSec);
+  durationSecRef.current = durationSec;
 
   useEffect(() => {
     const el = overlayRef.current;
@@ -175,7 +206,18 @@ export function SpectrumDeck({
       const pct = Math.max(0, Math.min(100, tel.progress * 100));
       if (playheadBarRef.current) playheadBarRef.current.style.left = `${pct}%`;
       if (progressFillRef.current) progressFillRef.current.style.width = `${pct}%`;
-      if (timecodeRef.current) {
+      const activeWsz = wszSkinRef.current;
+      const useBitmapDigits = Boolean(
+        activeWsz && Object.keys(activeWsz.sprites.digits).length > 0,
+      );
+      if (useBitmapDigits) {
+        const totalDur = tel.duration > 0 ? tel.duration : durationSecRef.current;
+        const nextText = `${formatWszTimecode(tel.currentTime)} / ${formatWszTimecode(totalDur)}`;
+        if (nextText !== lastTimecodeTextRef.current) {
+          lastTimecodeTextRef.current = nextText;
+          setTimecodeText(nextText);
+        }
+      } else if (timecodeRef.current) {
         timecodeRef.current.textContent = `${formatTimecode(tel.currentTime)} / ${formatTimecode(tel.duration)}`;
       }
 
@@ -196,7 +238,7 @@ export function SpectrumDeck({
           ctx.save();
           ctx.scale(dpr, dpr);
 
-          const pal = SKIN_BY_ID[skinRef.current].canvas;
+          const pal = palRef.current;
           const bg = ctx.createLinearGradient(0, 0, 0, h);
           bg.addColorStop(0, pal.bg);
           bg.addColorStop(1, pal.bgGradientBottom);
@@ -259,13 +301,50 @@ export function SpectrumDeck({
             curvePts.push([x, dbToY(-34 + transferDb * 1.15, h)]);
           }
 
-          // Winamp '98 iconic 36-band blocky phosphor green->yellow->red bars with white peak caps!
+          // Winamp iconic 36-band blocky analyzer bars (exact 16-stop viscolor.txt or classic fallback)
           if (pal.winampBars) {
+            if (pal.visDots && pal.visDots.toLowerCase() !== pal.bg.toLowerCase()) {
+              if (
+                dotPatternRef.current.color !== pal.visDots ||
+                dotPatternRef.current.ctx !== ctx
+              ) {
+                let pattern: CanvasPattern | null = null;
+                if (typeof document !== "undefined") {
+                  const tile = document.createElement("canvas");
+                  tile.width = 6;
+                  tile.height = 4;
+                  const tctx = tile.getContext("2d");
+                  if (tctx) {
+                    tctx.fillStyle = pal.visDots;
+                    tctx.fillRect(0, 0, 2, 2);
+                    pattern = ctx.createPattern(tile, "repeat");
+                  }
+                }
+                dotPatternRef.current = { ctx, color: pal.visDots, pattern };
+              }
+              ctx.save();
+              ctx.globalAlpha = 0.28;
+              if (dotPatternRef.current.pattern) {
+                ctx.fillStyle = dotPatternRef.current.pattern;
+                ctx.fillRect(0, 0, w, h);
+              } else {
+                ctx.fillStyle = pal.visDots;
+                for (let dy = 0; dy < h; dy += 4) {
+                  for (let dx = 0; dx < w; dx += 6) {
+                    ctx.fillRect(dx, dy, 2, 2);
+                  }
+                }
+              }
+              ctx.restore();
+            }
+
             const bandCount = 36;
             const gap = 2;
             const bw = Math.max(3, (w - 8 - (bandCount - 1) * gap) / bandCount);
             const peaks = winampPeaksRef.current;
             const usableH = h - 22;
+            const visBars = pal.visBars;
+            const hasVisBars = Boolean(visBars && visBars.length > 0);
             for (let b = 0; b < bandCount; b++) {
               const bx = 4 + b * (bw + gap);
               const freq = xToFreq(bx + bw / 2, w);
@@ -286,20 +365,25 @@ export function SpectrumDeck({
               const lit = Math.round(norm * maxSegs);
               for (let s = 0; s < lit; s++) {
                 const frac = s / Math.max(1, maxSegs - 1);
-                ctx.fillStyle = bypassed
-                  ? "#ff3b30"
-                  : frac > 0.78
+                if (hasVisBars && visBars && !bypassed) {
+                  const barIdx = Math.min(visBars.length - 1, Math.floor(frac * visBars.length));
+                  ctx.fillStyle = visBars[barIdx] ?? "#00ff41";
+                } else {
+                  ctx.fillStyle = bypassed
                     ? "#ff3b30"
-                    : frac > 0.52
-                      ? "#ffde00"
-                      : "#00ff41";
-                ctx.globalAlpha = 0.72;
+                    : frac > 0.78
+                      ? "#ff3b30"
+                      : frac > 0.52
+                        ? "#ffde00"
+                        : "#00ff41";
+                }
+                ctx.globalAlpha = pal.isWsz ? 0.82 : 0.72;
                 ctx.fillRect(bx, h - 16 - (s + 1) * segStep, bw, segStep - 1.5);
               }
               ctx.globalAlpha = 1;
               const pkSeg = Math.min(maxSegs - 1, Math.round(nextPk * maxSegs));
               if (pkSeg > 0) {
-                ctx.fillStyle = "#f8fafc";
+                ctx.fillStyle = pal.visPeak ?? "#f8fafc";
                 ctx.fillRect(bx, h - 16 - (pkSeg + 1) * segStep, bw, 2);
               }
             }
@@ -448,38 +532,76 @@ export function SpectrumDeck({
     <div data-tour="spectrum" className="flex h-full min-h-0 flex-col gap-1.5 overflow-hidden">
       <div className="rack-screen relative flex min-h-[164px] flex-1 flex-col overflow-hidden border lg:min-h-0">
         <div
-          className="flex h-[24px] shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] px-2.5"
-          style={{ backgroundColor: SKIN_BY_ID[skin].canvas.bg }}
+          className="flex h-[24px] shrink-0 items-center justify-between gap-2 border-b px-2.5"
+          style={{
+            backgroundColor: pal.bg,
+            color: pal.gridText,
+            borderColor: pal.grid,
+          }}
         >
           <div className="flex min-w-0 items-center gap-2">
-            <span className="font-mono-tech whitespace-nowrap text-[9px] font-semibold tracking-[0.12em] text-[#b4b0a8] uppercase">
-              SPECTRUM
-            </span>
-            <span className="font-mono-tech hidden truncate text-[9px] text-[#7c808b] sm:inline">
+            <WszBitmapText
+              text="SPECTRUM"
+              textSheetUrl={wszSkin?.sprites.textSheetUrl}
+              textSheetWidth={wszSkin?.sprites.textSheetWidth}
+              textSheetHeight={wszSkin?.sprites.textSheetHeight}
+              scale={2}
+              fallbackClassName="font-mono-tech whitespace-nowrap text-[9px] font-semibold tracking-[0.12em] uppercase"
+            />
+            <span
+              className="font-mono-tech hidden truncate text-[9px] sm:inline"
+              style={{ color: pal.gridText, opacity: 0.85 }}
+            >
               {clipLabel}
             </span>
           </div>
           <div className="font-mono-tech flex shrink-0 items-center gap-2 whitespace-nowrap text-[8.5px]">
-            <span className="flex items-center gap-1 text-[#9ca2ae]">
-              <span className="inline-block w-2 border-t border-dashed border-[#9ca2ae]" />
+            <span className="flex items-center gap-1" style={{ color: pal.gridText }}>
+              <span
+                className="inline-block w-2 border-t border-dashed"
+                style={{ borderColor: pal.rawStroke }}
+              />
               RAW
             </span>
             <span
-              className={`flex items-center gap-1 font-semibold ${rawBypass ? "text-red-400" : "text-amber-400"}`}
+              className="flex items-center gap-1 font-semibold"
+              style={{
+                color: rawBypass ? (pal.isWsz ? pal.bypassCurveStroke : "#f87171") : pal.postStroke,
+              }}
             >
               <span
-                className={`inline-block h-1.5 w-2 rounded-full ${rawBypass ? "bg-red-500" : "bg-amber-400"}`}
+                className="inline-block h-1.5 w-2 rounded-full"
+                style={{
+                  backgroundColor: rawBypass
+                    ? pal.isWsz
+                      ? pal.bypassCurveStroke
+                      : "#ef4444"
+                    : pal.postStroke,
+                }}
               />
               {rawBypass ? "BYPASS" : "POST"}
             </span>
             {!rawBypass && (
-              <span className="hidden items-center gap-1 text-emerald-400/90 sm:flex">
-                <span className="inline-block w-2 border-t border-emerald-400" />
+              <span
+                className="hidden items-center gap-1 sm:flex"
+                style={{ color: pal.curveStroke }}
+              >
+                <span
+                  className="inline-block w-2 border-t"
+                  style={{ borderColor: pal.curveStroke }}
+                />
                 CURVE
               </span>
             )}
             {!isPlaying && (
-              <span className="rounded border border-white/10 bg-[#1b1e26] px-1 text-[7.5px] text-[#9d9a92] uppercase">
+              <span
+                className="rounded border px-1 text-[7.5px] uppercase"
+                style={{
+                  borderColor: pal.grid,
+                  backgroundColor: pal.bgGradientBottom,
+                  color: pal.gridText,
+                }}
+              >
                 READY
               </span>
             )}
@@ -648,7 +770,7 @@ export function SpectrumDeck({
             className="pointer-events-none absolute inset-y-0 left-0"
             style={{
               width: "0%",
-              backgroundColor: SKIN_BY_ID[skin].canvas.postFillTop,
+              backgroundColor: pal.postFillTop,
               opacity: 0.45,
             }}
           />
@@ -662,7 +784,7 @@ export function SpectrumDeck({
                   style={{
                     height: `${Math.max(12, Math.round(peak * 90))}%`,
                     opacity: 0.5 + peak * 0.45,
-                    backgroundColor: SKIN_BY_ID[skin].canvas.winampBars ? "#00ff41" : "#646d80",
+                    backgroundColor: waveformBarColor,
                   }}
                 />
               ))}
@@ -682,15 +804,43 @@ export function SpectrumDeck({
           <div
             ref={playheadBarRef}
             className="pointer-events-none absolute inset-y-0 z-30 w-[2px] -translate-x-1/2"
-            style={{ left: "0%", backgroundColor: SKIN_BY_ID[skin].canvas.postStroke }}
-          />
+            style={{ left: "0%", backgroundColor: pal.postStroke }}
+          >
+            {posbarThumbUrl && (
+              <img
+                src={posbarThumbUrl}
+                alt=""
+                aria-hidden="true"
+                draggable={false}
+                className="wsz-pixel pointer-events-none absolute top-1/2 left-1/2 h-[14px] w-auto max-w-none -translate-x-1/2 -translate-y-1/2 drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]"
+              />
+            )}
+          </div>
         </div>
-        <span
-          ref={timecodeRef}
-          className="font-mono-tech hw-text-primary shrink-0 text-[10px] font-semibold"
-        >
-          00:00.00 / {formatTimecode(durationSec)}
-        </span>
+        {hasWszDigits && wszSkin ? (
+          <div
+            className="rack-screen flex h-[22px] shrink-0 items-center border px-1.5"
+            style={{
+              backgroundColor: pal.bg,
+              color: pal.postStroke,
+              borderColor: pal.grid,
+            }}
+          >
+            <WszTimecode
+              text={timecodeText}
+              digits={wszSkin.sprites.digits}
+              scale={1}
+              fallbackClassName="font-mono-tech hw-text-primary shrink-0 text-[10px] font-semibold"
+            />
+          </div>
+        ) : (
+          <span
+            ref={timecodeRef}
+            className="font-mono-tech hw-text-primary shrink-0 text-[10px] font-semibold"
+          >
+            00:00.00 / {formatTimecode(durationSec)}
+          </span>
+        )}
       </div>
     </div>
   );

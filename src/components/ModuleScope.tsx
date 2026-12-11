@@ -6,7 +6,6 @@ import {
   readNumParam,
 } from "../audio/graphCompiler";
 import { ACCENT_TOKENS, type ModuleAccent, useRackRuntime } from "../lib/rack-context";
-import { SKIN_BY_ID } from "../lib/skins";
 
 interface ModuleScopeProps {
   stage: CompiledStageSpec | undefined;
@@ -53,6 +52,7 @@ function drawFilterCurve(
   rawPreview: boolean,
   rmsBoost: number,
   winampBars: boolean,
+  visBars?: readonly string[],
 ) {
   const midY = h * 0.5;
   const bottomPad = h >= 88 ? 14 : 3;
@@ -64,6 +64,7 @@ function drawFilterCurve(
   if (winampBars) {
     const gap = 1.5;
     const bw = Math.max(2, (w - 8 - (fftSteps - 1) * gap) / fftSteps);
+    const hasVisBars = Boolean(visBars && visBars.length > 0);
     for (let i = 0; i < fftSteps; i++) {
       const t = (i + 0.5) / fftSteps;
       const hz = 10 ** (LOG_MIN + t * (LOG_MAX - LOG_MIN));
@@ -76,7 +77,12 @@ function drawFilterCurve(
       const segs = Math.max(1, Math.floor(bh / 3.5));
       for (let s = 0; s < segs; s++) {
         const frac = s / Math.max(1, Math.floor(usableH / 3.5));
-        ctx.fillStyle = frac > 0.78 ? "#ff3b30" : frac > 0.52 ? "#ffde00" : "#00ff41";
+        if (hasVisBars && visBars) {
+          const barIdx = Math.min(visBars.length - 1, Math.floor(frac * visBars.length));
+          ctx.fillStyle = visBars[barIdx] ?? "#00ff41";
+        } else {
+          ctx.fillStyle = frac > 0.78 ? "#ff3b30" : frac > 0.52 ? "#ffde00" : "#00ff41";
+        }
         ctx.globalAlpha = tel.isPlaying ? 0.34 : 0.16;
         ctx.fillRect(bx, h - bottomPad - (s + 1) * 3.5, bw, 2.2);
       }
@@ -383,6 +389,7 @@ function drawReverbScope(
   stageBypassed: boolean,
   rmsBoost: number,
   winampBars: boolean,
+  visBars?: readonly string[],
 ) {
   const decay = readNumParam(stage.params, ["decay", "time"], 2.4, 0.3, 6.0);
   const predelay = readNumParam(stage.params, ["predelay", "preDelay"], 20, 0, 160);
@@ -395,6 +402,7 @@ function drawReverbScope(
   const bars = 32;
   const gap = 2;
   const barW = Math.max(2, (w - 12 - (bars - 1) * gap) / bars);
+  const hasVisBars = Boolean(visBars && visBars.length > 0);
 
   for (let i = 0; i < bars; i++) {
     const norm = i / (bars - 1);
@@ -417,7 +425,12 @@ function drawReverbScope(
       for (let s = 0; s < segs; s++) {
         const sy = h - 4 - (s + 1) * 4;
         const frac = s / Math.max(1, Math.floor((h - 12) / 4));
-        ctx.fillStyle = frac > 0.75 ? "#ff3b30" : frac > 0.48 ? "#ffde00" : "#00ff41";
+        if (hasVisBars && visBars) {
+          const barIdx = Math.min(visBars.length - 1, Math.floor(frac * visBars.length));
+          ctx.fillStyle = visBars[barIdx] ?? "#00ff41";
+        } else {
+          ctx.fillStyle = frac > 0.75 ? "#ff3b30" : frac > 0.48 ? "#ffde00" : "#00ff41";
+        }
         ctx.fillRect(x, sy, barW, 2.5);
       }
     } else {
@@ -705,13 +718,18 @@ function drawMasterOscilloscope(
 }
 
 export function ModuleScope({ stage, accent, bypassed, unsupported }: ModuleScopeProps) {
-  const { rawBypass, skin } = useRackRuntime();
+  const { rawBypass, skin, canvasPalette } = useRackRuntime();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const grHistoryRef = useRef<Float32Array>(new Float32Array(84));
   const ampHistoryRef = useRef<Float32Array>(new Float32Array(84));
+  const dotPatternRef = useRef<{
+    ctx: CanvasRenderingContext2D | null;
+    color: string;
+    pattern: CanvasPattern | null;
+  }>({ ctx: null, color: "", pattern: null });
 
-  const stateRef = useRef({ stage, accent, bypassed, unsupported, rawBypass, skin });
-  stateRef.current = { stage, accent, bypassed, unsupported, rawBypass, skin };
+  const stateRef = useRef({ stage, accent, bypassed, unsupported, rawBypass, skin, canvasPalette });
+  stateRef.current = { stage, accent, bypassed, unsupported, rawBypass, skin, canvasPalette };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -728,6 +746,7 @@ export function ModuleScope({ stage, accent, bypassed, unsupported }: ModuleScop
         unsupported: unsup,
         rawBypass: raw,
         skin: sk,
+        canvasPalette: pal,
       } = stateRef.current;
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       const cw = canvas.clientWidth;
@@ -742,12 +761,44 @@ export function ModuleScope({ stage, accent, bypassed, unsupported }: ModuleScop
 
         ctx.save();
         ctx.scale(dpr, dpr);
-        const pal = SKIN_BY_ID[sk].canvas;
         const grad = ctx.createLinearGradient(0, 0, 0, ch);
         grad.addColorStop(0, pal.bg);
         grad.addColorStop(1, pal.bgGradientBottom);
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, cw, ch);
+
+        // Authentic Winamp CRT dot-matrix graticule dots when a .wsz skin provides visDots
+        if (pal.isWsz && pal.visDots && pal.visDots.toLowerCase() !== pal.bg.toLowerCase()) {
+          if (dotPatternRef.current.color !== pal.visDots || dotPatternRef.current.ctx !== ctx) {
+            let pattern: CanvasPattern | null = null;
+            if (typeof document !== "undefined") {
+              const tile = document.createElement("canvas");
+              tile.width = 6;
+              tile.height = 4;
+              const tctx = tile.getContext("2d");
+              if (tctx) {
+                tctx.fillStyle = pal.visDots;
+                tctx.fillRect(0, 0, 2, 2);
+                pattern = ctx.createPattern(tile, "repeat");
+              }
+            }
+            dotPatternRef.current = { ctx, color: pal.visDots, pattern };
+          }
+          ctx.save();
+          ctx.globalAlpha = 0.24;
+          if (dotPatternRef.current.pattern) {
+            ctx.fillStyle = dotPatternRef.current.pattern;
+            ctx.fillRect(0, 0, cw, ch);
+          } else {
+            ctx.fillStyle = pal.visDots;
+            for (let dy = 0; dy < ch; dy += 4) {
+              for (let dx = 0; dx < cw; dx += 6) {
+                ctx.fillRect(dx, dy, 2, 2);
+              }
+            }
+          }
+          ctx.restore();
+        }
 
         // Subtle OLED graticule grid
         ctx.strokeStyle = pal.scopeGrid;
@@ -808,6 +859,7 @@ export function ModuleScope({ stage, accent, bypassed, unsupported }: ModuleScop
                 raw,
                 rmsBoost,
                 pal.winampBars,
+                pal.visBars,
               );
               break;
             case "compressor":
@@ -839,7 +891,17 @@ export function ModuleScope({ stage, accent, bypassed, unsupported }: ModuleScop
               );
               break;
             case "reverb":
-              drawReverbScope(ctx, cw, ch, st, accentHex, stageBypassed, rmsBoost, pal.winampBars);
+              drawReverbScope(
+                ctx,
+                cw,
+                ch,
+                st,
+                accentHex,
+                stageBypassed,
+                rmsBoost,
+                pal.winampBars,
+                pal.visBars,
+              );
               break;
             case "delay":
               drawDelayScope(ctx, cw, ch, st, accentHex, stageBypassed, rmsBoost);
@@ -860,7 +922,7 @@ export function ModuleScope({ stage, accent, bypassed, unsupported }: ModuleScop
                 ch,
                 tel.postTime,
                 tel.isPlaying,
-                accentHex,
+                pal.isWsz ? (pal.visOsc ?? accentHex) : accentHex,
                 stageBypassed,
                 readNumParam(st.params, ["gain", "outputGain"], 0, -18, 15),
               );

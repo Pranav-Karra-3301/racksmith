@@ -8,6 +8,7 @@ import {
   evaluateCompiledTransferCurveDb,
 } from "../audio/graphCompiler";
 import { ModuleScope } from "../components/ModuleScope";
+import { WszBitmapText } from "../components/WszBitmapText";
 import {
   ACCENT_TOKENS,
   type ModuleAccent,
@@ -26,7 +27,7 @@ import {
   RACK_COMPONENT_GROUPS,
   VALID_DSP_STAGE_SET,
 } from "./rack-schema";
-import { SKIN_BY_ID } from "./skins";
+import type { SkinCanvasPalette } from "./skins";
 
 type MeterSource = "input" | "output" | "gr" | "hum";
 
@@ -128,7 +129,14 @@ function RotaryKnobView({
   const uid = useId();
   const field = useStateField(param, rawValue);
   const { accent, bypassed, controlCount, splitFader } = useModuleVisual();
-  const { patchedIds, declaredDefaults, registerVarSetter, skin } = useRackRuntime();
+  const {
+    patchedIds,
+    declaredDefaults,
+    registerVarSetter,
+    skin,
+    canvasPalette: pal,
+    wszSkin,
+  } = useRackRuntime();
 
   const varName = useMemo(() => extractBindingVarName(rawValue), [rawValue]);
   const isPatched = Boolean(varName && patchedIds.has(varName));
@@ -168,16 +176,19 @@ function RotaryKnobView({
   const zeroNorm = safeMin < 0 && safeMax > 0 ? -safeMin / (safeMax - safeMin) : 0;
   const zeroAngle = startAngle + zeroNorm * 270;
 
-  const pal = SKIN_BY_ID[skin].canvas;
   const tokens = ACCENT_TOKENS[accent] ?? ACCENT_TOKENS.amber;
   // IMPORTANT: Only desaturate to gray when THIS module is individually bypassed (never on global rawBypass!)
   const arcColor = bypassed
     ? "#5b606e"
-    : pal.winampBars
-      ? pal.scopeWave
-      : skin === "te-silver" && accent === "amber"
-        ? "#ff5500"
-        : tokens.hex;
+    : pal.isWsz
+      ? pal.isLight
+        ? pal.knobPointer
+        : (wszSkin?.accentSwatch ?? pal.scopeWave)
+      : pal.winampBars
+        ? pal.scopeWave
+        : skin === "te-silver" && accent === "amber"
+          ? "#ff5500"
+          : tokens.hex;
 
   const isHero = controlCount <= 2;
   const isThreeStack = splitFader && controlCount >= 4;
@@ -303,7 +314,10 @@ function RotaryKnobView({
               strokeWidth="4.8"
               strokeLinecap="round"
               style={{
-                filter: bypassed ? "none" : `drop-shadow(0 0 4px ${arcColor})`,
+                filter:
+                  bypassed || (pal.isWsz && pal.isLight)
+                    ? "none"
+                    : `drop-shadow(0 0 4px ${arcColor})`,
               }}
             />
           )}
@@ -359,11 +373,23 @@ function RotaryKnobView({
       <span
         className={`font-mono-tech hw-control-readout mt-0.5 rounded border px-1.5 py-[1px] font-medium leading-tight ${
           dragging
-            ? "border-amber-400/75 bg-amber-500/18 text-amber-400"
+            ? wszSkin
+              ? "rack-well"
+              : "border-amber-400/75 bg-amber-500/18 text-amber-400"
             : isPatched
-              ? "border-emerald-400/75 bg-emerald-500/18 text-emerald-400"
+              ? pal.isLight
+                ? "border-emerald-600/70 bg-emerald-500/15 text-emerald-800"
+                : "border-emerald-400/75 bg-emerald-500/18 text-emerald-400"
               : "rack-well hw-text-primary"
         }`}
+        style={
+          dragging && wszSkin
+            ? {
+                borderColor: arcColor,
+                color: pal.isLight ? "var(--ink-primary)" : arcColor,
+              }
+            : undefined
+        }
       >
         {formatKnobReadout(currentVal, unit, safeStep)}
       </span>
@@ -408,7 +434,14 @@ function VerticalFaderView({
 }) {
   const field = useStateField(param, rawValue);
   const { accent, bypassed, controlCount, splitFader } = useModuleVisual();
-  const { patchedIds, declaredDefaults, registerVarSetter, skin } = useRackRuntime();
+  const {
+    patchedIds,
+    declaredDefaults,
+    registerVarSetter,
+    skin,
+    wszSkin,
+    canvasPalette: pal,
+  } = useRackRuntime();
 
   const varName = useMemo(() => extractBindingVarName(rawValue), [rawValue]);
   const isPatched = Boolean(varName && patchedIds.has(varName));
@@ -442,15 +475,30 @@ function VerticalFaderView({
   }, [varName, declaredDefaults, safeMin, safeMax, currentVal]);
 
   const norm = (currentVal - safeMin) / (safeMax - safeMin);
-  const pal = SKIN_BY_ID[skin].canvas;
   const tokens = ACCENT_TOKENS[accent] ?? ACCENT_TOKENS.amber;
   const fillColor = bypassed
     ? "#5b606e"
-    : pal.winampBars
-      ? pal.scopeWave
-      : skin === "te-silver" && accent === "amber"
-        ? "#ff5500"
-        : tokens.hex;
+    : pal.isWsz
+      ? pal.isLight
+        ? pal.knobPointer
+        : (wszSkin?.accentSwatch ?? pal.scopeWave)
+      : pal.winampBars
+        ? pal.scopeWave
+        : skin === "te-silver" && accent === "amber"
+          ? "#ff5500"
+          : tokens.hex;
+
+  const eqFrames = wszSkin?.sprites.eqSliderFrames ?? [];
+  const hasWszFader = Boolean(wszSkin && eqFrames.length > 0);
+  const frameIdx = hasWszFader
+    ? Math.max(0, Math.min(eqFrames.length - 1, Math.round(norm * (eqFrames.length - 1))))
+    : 0;
+  const frameSrc = hasWszFader ? eqFrames[frameIdx] : undefined;
+  const thumbSrc = hasWszFader
+    ? dragging
+      ? (wszSkin?.sprites.eqThumbActiveUrl ?? wszSkin?.sprites.eqThumbUrl)
+      : wszSkin?.sprites.eqThumbUrl
+    : undefined;
 
   const isTall = fullHeight || splitFader || controlCount <= 2;
   const trackHeightCls = isTall ? "hw-fader-hero" : "hw-fader-grid";
@@ -555,40 +603,88 @@ function VerticalFaderView({
             ))}
           </div>
 
-          {/* Recessed fader slot */}
-          <div
-            className="relative h-[calc(100%-16px)] w-[9px] overflow-hidden rounded-full border shadow-inner"
-            style={{
-              backgroundColor: "var(--fader-slot)",
-              borderColor: "var(--well-border)",
-            }}
-          >
-            <div
-              className="absolute right-0 bottom-0 left-0 rounded-full"
-              style={{
-                height: `${Math.round(norm * 100)}%`,
-                backgroundColor: fillColor,
-                opacity: bypassed ? 0.35 : 0.85,
-                boxShadow: bypassed ? "none" : `0 0 8px ${fillColor}`,
-              }}
-            />
-          </div>
+          {hasWszFader && frameSrc ? (
+            <>
+              {/* Real 28-frame eqmain.bmp vertical EQ slider track (2x native 14px width) */}
+              <img
+                src={frameSrc}
+                alt=""
+                aria-hidden="true"
+                draggable={false}
+                className={`wsz-pixel pointer-events-none relative z-[1] h-[calc(100%-8px)] w-[28px] select-none object-fill ${
+                  bypassed ? "opacity-55 grayscale" : ""
+                }`}
+              />
+              {/* Real 11x11 eqmain.bmp thumb sprite (2x native 22x22) or compact fallback cap */}
+              {thumbSrc ? (
+                <img
+                  src={thumbSrc}
+                  alt=""
+                  aria-hidden="true"
+                  draggable={false}
+                  className={`wsz-pixel pointer-events-none absolute left-1/2 z-[2] h-[22px] w-[22px] -translate-x-1/2 translate-y-1/2 select-none ${
+                    dragging
+                      ? "drop-shadow-[0_0_4px_rgba(255,255,255,0.65)]"
+                      : isPatched
+                        ? "drop-shadow-[0_0_4px_rgba(52,211,153,0.85)]"
+                        : ""
+                  }`}
+                  style={{ bottom: `calc(14px + (100% - 28px) * ${norm.toFixed(4)})` }}
+                />
+              ) : (
+                <div
+                  className={`fader-cap pointer-events-none absolute left-1/2 z-[2] flex h-[18px] w-[26px] -translate-x-1/2 translate-y-1/2 items-center justify-center rounded-[2px] border ${
+                    dragging ? "border-amber-400" : isPatched ? "border-emerald-400" : "hw-border"
+                  }`}
+                  style={{ bottom: `calc(14px + (100% - 28px) * ${norm.toFixed(4)})` }}
+                >
+                  <span
+                    className="h-[2px] w-[16px]"
+                    style={{
+                      backgroundColor: bypassed ? "#6c7280" : "var(--fader-line)",
+                    }}
+                  />
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              {/* Recessed fader slot */}
+              <div
+                className="relative h-[calc(100%-16px)] w-[9px] overflow-hidden rounded-full border shadow-inner"
+                style={{
+                  backgroundColor: "var(--fader-slot)",
+                  borderColor: "var(--well-border)",
+                }}
+              >
+                <div
+                  className="absolute right-0 bottom-0 left-0 rounded-full"
+                  style={{
+                    height: `${Math.round(norm * 100)}%`,
+                    backgroundColor: fillColor,
+                    opacity: bypassed ? 0.35 : 0.85,
+                    boxShadow: bypassed ? "none" : `0 0 8px ${fillColor}`,
+                  }}
+                />
+              </div>
 
-          {/* Machined concave studio fader cap */}
-          <div
-            className={`fader-cap pointer-events-none absolute left-1/2 flex h-[24px] w-[34px] -translate-x-1/2 translate-y-1/2 items-center justify-center rounded-[3px] border ${
-              dragging ? "border-amber-400" : isPatched ? "border-emerald-400" : "hw-border"
-            }`}
-            style={{ bottom: `calc(14px + (100% - 28px) * ${norm.toFixed(4)})` }}
-          >
-            <span
-              className="h-[2.5px] w-[22px] rounded-full"
-              style={{
-                backgroundColor: bypassed ? "#6c7280" : "var(--fader-line)",
-                boxShadow: bypassed ? "none" : `0 0 6px ${fillColor}`,
-              }}
-            />
-          </div>
+              {/* Machined concave studio fader cap */}
+              <div
+                className={`fader-cap pointer-events-none absolute left-1/2 flex h-[24px] w-[34px] -translate-x-1/2 translate-y-1/2 items-center justify-center rounded-[3px] border ${
+                  dragging ? "border-amber-400" : isPatched ? "border-emerald-400" : "hw-border"
+                }`}
+                style={{ bottom: `calc(14px + (100% - 28px) * ${norm.toFixed(4)})` }}
+              >
+                <span
+                  className="h-[2.5px] w-[22px] rounded-full"
+                  style={{
+                    backgroundColor: bypassed ? "#6c7280" : "var(--fader-line)",
+                    boxShadow: bypassed ? "none" : `0 0 6px ${fillColor}`,
+                  }}
+                />
+              </div>
+            </>
+          )}
         </div>
       </div>
 
@@ -598,11 +694,23 @@ function VerticalFaderView({
       <span
         className={`font-mono-tech hw-control-readout mt-0.5 rounded border px-1.5 py-[1px] font-medium leading-tight ${
           dragging
-            ? "border-amber-400/75 bg-amber-500/18 text-amber-400"
+            ? wszSkin
+              ? "rack-well"
+              : "border-amber-400/75 bg-amber-500/18 text-amber-400"
             : isPatched
-              ? "border-emerald-400/75 bg-emerald-500/18 text-emerald-400"
+              ? pal.isLight
+                ? "border-emerald-600/70 bg-emerald-500/15 text-emerald-800"
+                : "border-emerald-400/75 bg-emerald-500/18 text-emerald-400"
               : "rack-well hw-text-primary"
         }`}
+        style={
+          dragging && wszSkin
+            ? {
+                borderColor: fillColor,
+                color: pal.isLight ? "var(--ink-primary)" : fillColor,
+              }
+            : undefined
+        }
       >
         {formatKnobReadout(currentVal, unit, safeStep)}
       </span>
@@ -629,10 +737,24 @@ function ToggleSwitchView({
 }) {
   const field = useStateField(param, rawValue);
   const { bypassed } = useModuleVisual();
-  const { patchedIds } = useRackRuntime();
+  const { patchedIds, wszSkin, canvasPalette: pal } = useRackRuntime();
   const varName = useMemo(() => extractBindingVarName(rawValue), [rawValue]);
   const isPatched = Boolean(varName && patchedIds.has(varName));
   const isOn = Boolean(field.value);
+  const hasWszToggle = Boolean(
+    wszSkin && (wszSkin.sprites.toggleOnUrl || wszSkin.sprites.toggleOffUrl),
+  );
+  const wszToggleSrc = hasWszToggle
+    ? isOn && !bypassed
+      ? (wszSkin?.sprites.toggleOnUrl ?? wszSkin?.sprites.toggleOffUrl)
+      : (wszSkin?.sprites.toggleOffUrl ?? wszSkin?.sprites.toggleOnUrl)
+    : undefined;
+  const wszActiveBorder =
+    wszSkin && isOn && !bypassed && !isPatched
+      ? pal.isLight
+        ? pal.knobPointer
+        : wszSkin.accentSwatch
+      : undefined;
 
   return (
     <div className="flex flex-col items-center justify-center gap-1 select-none">
@@ -641,21 +763,34 @@ function ToggleSwitchView({
         role="switch"
         aria-checked={isOn}
         onClick={() => field.setValue(!isOn)}
-        className={`hw-button flex h-[36px] min-w-[82px] cursor-pointer items-center justify-center gap-1.5 border px-3 transition-all ${
+        className={`hw-button flex h-[36px] min-w-[82px] cursor-pointer items-center justify-center gap-1.5 border px-2.5 transition-all ${
           isPatched
             ? "border-emerald-400/80"
-            : isOn && !bypassed
+            : isOn && !bypassed && !wszSkin
               ? "border-amber-400/65"
               : "hw-border"
         }`}
+        style={wszActiveBorder ? { borderColor: wszActiveBorder } : undefined}
       >
-        <span
-          className={`h-2 w-2 rounded-full ${
-            isOn && !bypassed
-              ? "bg-amber-400 shadow-[0_0_8px_rgba(245,158,11,0.9)]"
-              : "bg-[#565c6a]"
-          }`}
-        />
+        {wszToggleSrc ? (
+          <img
+            src={wszToggleSrc}
+            alt=""
+            aria-hidden="true"
+            draggable={false}
+            className={`wsz-pixel h-[20px] w-auto shrink-0 select-none ${
+              bypassed ? "opacity-55 grayscale" : ""
+            }`}
+          />
+        ) : (
+          <span
+            className={`h-2 w-2 rounded-full ${
+              isOn && !bypassed
+                ? "bg-amber-400 shadow-[0_0_8px_rgba(245,158,11,0.9)]"
+                : "bg-[#565c6a]"
+            }`}
+          />
+        )}
         <span className="font-mono-tech hw-text-primary text-[9.5px] font-semibold tracking-wider uppercase">
           {isOn ? onLabel : offLabel}
         </span>
@@ -681,7 +816,7 @@ const VU_MARKS = [
 
 function AnalogVuMeter({ label }: { label: string }) {
   const { bypassed, stageId } = useModuleVisual();
-  const { rawBypass, skin } = useRackRuntime();
+  const { rawBypass, canvasPalette: pal } = useRackRuntime();
   const needleRef = useRef<SVGGElement | null>(null);
   const readoutRef = useRef<HTMLSpanElement | null>(null);
   const smoothGrRef = useRef(0);
@@ -713,8 +848,6 @@ function AnalogVuMeter({ label }: { label: string }) {
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
   }, []);
-
-  const pal = SKIN_BY_ID[skin].canvas;
 
   return (
     <div
@@ -881,9 +1014,12 @@ function paintColumn(
   peakIdx: number,
   isPlaying: boolean,
   bypassed: boolean,
-  winampMode: boolean,
+  pal: SkinCanvasPalette,
 ) {
   const total = segs.length;
+  const winampMode = pal.winampBars;
+  const wszBars = pal.isWsz && pal.visBars && pal.visBars.length > 0 ? pal.visBars : null;
+
   for (let i = 0; i < total; i++) {
     const el = segs[i];
     if (!el) continue;
@@ -891,8 +1027,28 @@ function paintColumn(
     const isLit = fromBottom < litCount;
     const isPeak = isPlaying && peakIdx > 0 && fromBottom === peakIdx;
     if (!isLit && !isPeak) {
-      el.style.backgroundColor = winampMode ? "#0a160e" : "#1a1f28";
+      if (wszBars) {
+        el.style.backgroundColor = pal.isLight
+          ? "rgba(0, 0, 0, 0.12)"
+          : "rgba(255, 255, 255, 0.08)";
+      } else {
+        el.style.backgroundColor = winampMode ? "#0a160e" : "#1a1f28";
+      }
       el.style.boxShadow = "none";
+      continue;
+    }
+    if (wszBars) {
+      if (isPeak && !isLit) {
+        const peakColor = bypassed ? "#848996" : (pal.visPeak ?? "#f8fafc");
+        el.style.backgroundColor = peakColor;
+        el.style.boxShadow = bypassed || pal.isLight ? "none" : `0 0 5px ${peakColor}`;
+        continue;
+      }
+      const frac = fromBottom / Math.max(1, total - 1);
+      const barIdx = Math.min(wszBars.length - 1, Math.floor(frac * wszBars.length));
+      const color = bypassed ? "#5b606e" : (wszBars[barIdx] ?? pal.postStroke);
+      el.style.backgroundColor = color;
+      el.style.boxShadow = isPeak && !bypassed && !pal.isLight ? `0 0 6px ${color}` : "none";
       continue;
     }
     if (winampMode && isPeak && !isLit) {
@@ -913,13 +1069,13 @@ function paintColumn(
 
 function StudioMeter({ channels }: { channels: MeterChannel[] }) {
   const { bypassed, controlCount } = useModuleVisual();
-  const { rawBypass, compiledGraph, skin } = useRackRuntime();
+  const { rawBypass, compiledGraph, canvasPalette } = useRackRuntime();
 
   const isHero = controlCount <= 2;
   const meterHeightCls = isHero ? "hw-meter-hero" : "hw-meter-grid";
 
-  const stateRef = useRef({ bypassed, rawBypass, compiledGraph, skin, channels });
-  stateRef.current = { bypassed, rawBypass, compiledGraph, skin, channels };
+  const stateRef = useRef({ bypassed, rawBypass, compiledGraph, canvasPalette, channels });
+  stateRef.current = { bypassed, rawBypass, compiledGraph, canvasPalette, channels };
 
   const segCols = useRef<Array<Array<HTMLDivElement | null>>>(channels.map(() => []));
   const readouts = useRef<Array<HTMLSpanElement | null>>([]);
@@ -933,11 +1089,10 @@ function StudioMeter({ channels }: { channels: MeterChannel[] }) {
         bypassed: byp,
         rawBypass: raw,
         compiledGraph: gr,
-        skin: sk,
+        canvasPalette: pal,
         channels: list,
       } = stateRef.current;
       const tel = dspEngine.getTelemetry();
-      const winampMode = SKIN_BY_ID[sk].canvas.winampBars;
 
       for (let ci = 0; ci < list.length; ci++) {
         const ch = list[ci];
@@ -961,7 +1116,7 @@ function StudioMeter({ channels }: { channels: MeterChannel[] }) {
           tel.isPlaying && !suppressed
             ? Math.min(LED_SEGMENTS - 1, Math.round((peaks.current[ci] ?? 0) * LED_SEGMENTS))
             : 0;
-        paintColumn(segCols.current[ci] ?? [], ch.source, lit, pk, tel.isPlaying, byp, winampMode);
+        paintColumn(segCols.current[ci] ?? [], ch.source, lit, pk, tel.isPlaying, byp, pal);
         const ro = readouts.current[ci];
         if (ro) ro.textContent = sample.displayText;
       }
@@ -983,7 +1138,12 @@ function StudioMeter({ channels }: { channels: MeterChannel[] }) {
         >
           {channels.map((ch, ci) => (
             <React.Fragment key={`${ch.source}-${ch.label}`}>
-              {ci > 0 && <div className="w-px self-stretch bg-white/[0.08]" />}
+              {ci > 0 && (
+                <div
+                  className="w-px self-stretch bg-white/[0.08]"
+                  style={canvasPalette.isWsz ? { backgroundColor: canvasPalette.grid } : undefined}
+                />
+              )}
               <div className="flex flex-col justify-between gap-[2px]">
                 {LED_SLOTS.map(({ slotId, slotIdx }) => (
                   <div
@@ -993,9 +1153,9 @@ function StudioMeter({ channels }: { channels: MeterChannel[] }) {
                       col[slotIdx] = el;
                       segCols.current[ci] = col;
                     }}
-                    className={`min-h-[2px] flex-1 rounded-[1px] bg-[#1a1e26] ${
-                      isHero ? (isDual ? "w-4 sm:w-5" : "w-6 sm:w-8") : isDual ? "w-3.5" : "w-5"
-                    }`}
+                    className={`min-h-[2px] flex-1 rounded-[1px] ${
+                      canvasPalette.isWsz ? "" : "bg-[#1a1e26]"
+                    } ${isHero ? (isDual ? "w-4 sm:w-5" : "w-6 sm:w-8") : isDual ? "w-3.5" : "w-5"}`}
                   />
                 ))}
               </div>
@@ -1186,17 +1346,40 @@ function ModuleFaceplate({
   statementId?: string;
 }) {
   const bypassField = useStateField(`bypass_${id}`, rawBypassed);
-  const { patchedIds, patchGeneration, rawBypass, activeStageId, compiledGraph, skin } =
-    useRackRuntime();
+  const {
+    patchedIds,
+    patchGeneration,
+    rawBypass,
+    activeStageId,
+    compiledGraph,
+    skin,
+    wszSkin,
+    canvasPalette,
+  } = useRackRuntime();
   const isBypassed = Boolean(bypassField.value);
   const tokens = ACCENT_TOKENS[accent] ?? ACCENT_TOKENS.amber;
-  const isJustPatched = (statementId != null && patchedIds.has(statementId)) || patchedIds.has(id);
+  const isJustPatched =
+    (statementId !== undefined && patchedIds.has(statementId)) || patchedIds.has(id);
   const isFocused = activeStageId === id;
 
   const compiledStage = compiledGraph.stages.find((s) => s.id === id);
   const isUnsupported = Boolean(compiledStage?.unsupported) || !VALID_DSP_STAGE_SET.has(stageType);
   const safeType = VALID_DSP_STAGE_SET.has(stageType) ? (stageType as DspStageType) : null;
-  const isWinamp = skin === "winamp";
+  const isWsz = Boolean(wszSkin);
+  const isWinamp = skin === "winamp" || isWsz;
+  const hasWszTitlebar = Boolean(
+    isWsz && (wszSkin?.sprites.titlebarCenterUrl || wszSkin?.sprites.titlebarLeftUrl),
+  );
+  const hasWszBypassSprite = Boolean(
+    isWsz &&
+      !rawBypass &&
+      !isUnsupported &&
+      wszSkin?.sprites.toggleOnUrl &&
+      wszSkin?.sprites.toggleOffUrl,
+  );
+  const wszAccent = canvasPalette.isLight
+    ? canvasPalette.knobPointer
+    : (wszSkin?.accentSwatch ?? canvasPalette.scopeWave);
 
   // Split console layout: 2-3 knobs/toggles on the left + 1 full-throw Fader channel strip on the right!
   const lastCtrl = controls[controls.length - 1];
@@ -1232,18 +1415,50 @@ function ModuleFaceplate({
                 : "hw-border"
         } ${isBypassed ? "opacity-55" : rawBypass ? "opacity-85" : "opacity-100"}`}
       >
-        {/* Top Accent LED Bar (stays vibrant green in Winamp even during Raw Preview!) */}
-        <div
-          className={`h-[3px] w-full shrink-0 ${
-            isBypassed
-              ? "bg-[#565c6a]"
-              : isUnsupported
-                ? "bg-amber-400"
-                : isWinamp
-                  ? "bg-[#00ff41] shadow-[0_0_8px_rgba(0,255,65,0.65)]"
-                  : tokens.stripClass
-          }`}
-        />
+        {/* Top Accent LED Bar or authentic 3-piece pixelated titlebar.bmp strip */}
+        {hasWszTitlebar ? (
+          <>
+            <div aria-hidden="true" className="wsz-titlebar-strip shrink-0">
+              <span className="wsz-titlebar-cap-left" />
+              <span className="wsz-titlebar-mid" />
+              <span className="wsz-titlebar-cap-right" />
+            </div>
+            {(isFocused || isJustPatched || isUnsupported) && (
+              <div
+                className={`h-[2px] w-full shrink-0 ${
+                  isUnsupported ? "bg-amber-400" : isJustPatched ? "bg-emerald-400" : "bg-amber-400"
+                }`}
+                style={
+                  isFocused && !isJustPatched && !isUnsupported
+                    ? { backgroundColor: wszAccent }
+                    : undefined
+                }
+              />
+            )}
+          </>
+        ) : (
+          <div
+            className={`h-[3px] w-full shrink-0 ${
+              isBypassed
+                ? "bg-[#565c6a]"
+                : isUnsupported
+                  ? "bg-amber-400"
+                  : isWsz
+                    ? ""
+                    : isWinamp
+                      ? "bg-[#00ff41] shadow-[0_0_8px_rgba(0,255,65,0.65)]"
+                      : tokens.stripClass
+            }`}
+            style={
+              isWsz && !isBypassed && !isUnsupported
+                ? {
+                    backgroundColor: wszAccent,
+                    boxShadow: canvasPalette.isLight ? "none" : `0 0 8px ${wszAccent}`,
+                  }
+                : undefined
+            }
+          />
+        )}
 
         {/* Module Header with subtle corner screws or Winamp horizontal embossed ridges */}
         <div className="hw-border relative flex h-[36px] shrink-0 items-center justify-between gap-1.5 border-b px-2.5">
@@ -1251,15 +1466,42 @@ function ModuleFaceplate({
             {!isWinamp && <span aria-hidden="true" className="rack-screw shrink-0 opacity-70" />}
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <h3 className="font-display hw-text-primary truncate text-[11px] font-bold tracking-[0.06em] uppercase">
-                  {name}
-                </h3>
+                {isWsz && wszSkin?.sprites.textSheetUrl ? (
+                  <div className="min-w-0 overflow-hidden">
+                    <WszBitmapText
+                      text={name}
+                      textSheetUrl={wszSkin.sprites.textSheetUrl}
+                      textSheetWidth={wszSkin.sprites.textSheetWidth}
+                      textSheetHeight={wszSkin.sprites.textSheetHeight}
+                      scale={2}
+                      maxChars={14}
+                      className="shrink-0"
+                      fallbackClassName="font-display hw-text-primary truncate text-[11px] font-bold tracking-[0.06em] uppercase"
+                    />
+                  </div>
+                ) : (
+                  <h3 className="font-display hw-text-primary truncate text-[11px] font-bold tracking-[0.06em] uppercase">
+                    {name}
+                  </h3>
+                )}
                 {isUnsupported ? (
-                  <span className="font-mono-tech shrink-0 rounded border border-amber-400/70 bg-amber-500/20 px-1 text-[7.5px] font-bold text-amber-400 uppercase">
+                  <span
+                    className={`font-mono-tech shrink-0 rounded border px-1 text-[7.5px] font-bold uppercase ${
+                      canvasPalette.isLight
+                        ? "border-amber-600/70 bg-amber-500/20 text-amber-900"
+                        : "border-amber-400/70 bg-amber-500/20 text-amber-400"
+                    }`}
+                  >
                     PASS
                   </span>
                 ) : isJustPatched ? (
-                  <span className="font-mono-tech shrink-0 rounded border border-emerald-400/50 bg-emerald-500/20 px-1 text-[7.5px] font-semibold text-emerald-400 uppercase">
+                  <span
+                    className={`font-mono-tech shrink-0 rounded border px-1 text-[7.5px] font-semibold uppercase ${
+                      canvasPalette.isLight
+                        ? "border-emerald-600/60 bg-emerald-500/20 text-emerald-900"
+                        : "border-emerald-400/50 bg-emerald-500/20 text-emerald-400"
+                    }`}
+                  >
                     NEW
                   </span>
                 ) : null}
@@ -1272,40 +1514,92 @@ function ModuleFaceplate({
                     : stageType}
               </span>
             </div>
-            {isWinamp && <div aria-hidden="true" className="winamp-ridge hidden flex-1 sm:block" />}
+            {isWinamp && !hasWszTitlebar && (
+              <div aria-hidden="true" className="winamp-ridge hidden flex-1 sm:block" />
+            )}
           </div>
 
-          <button
-            type="button"
-            onClick={() => bypassField.setValue(!isBypassed)}
-            title={isBypassed ? "Engage DSP stage" : "Bypass DSP stage"}
-            className={`font-mono-tech flex shrink-0 cursor-pointer items-center gap-1 rounded border px-1.5 py-0.5 text-[8.5px] font-semibold tracking-wider uppercase ${
-              isBypassed
-                ? "hw-chip hw-text-muted"
-                : rawBypass
-                  ? "border-amber-400/55 bg-amber-500/15 text-amber-400"
-                  : isUnsupported
-                    ? "border-amber-400/50 bg-amber-500/15 text-amber-400"
-                    : isWinamp
-                      ? "border-[#00ff41]/60 bg-[#00ff41]/14 text-[#00ff41]"
-                      : "border-emerald-500/45 bg-emerald-500/14 text-emerald-500"
-            }`}
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
+          {hasWszBypassSprite && wszSkin?.sprites.toggleOnUrl && wszSkin.sprites.toggleOffUrl ? (
+            <button
+              type="button"
+              onClick={() => bypassField.setValue(!isBypassed)}
+              title={isBypassed ? "Engage DSP stage" : "Bypass DSP stage"}
+              aria-label={isBypassed ? "Engage DSP stage" : "Bypass DSP stage"}
+              aria-pressed={!isBypassed}
+              className="flex shrink-0 cursor-pointer items-center justify-center rounded-[2px] p-0.5 transition-transform active:translate-y-px focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70"
+            >
+              <img
+                src={isBypassed ? wszSkin.sprites.toggleOffUrl : wszSkin.sprites.toggleOnUrl}
+                alt=""
+                aria-hidden="true"
+                draggable={false}
+                className="wsz-pixel block h-[20px] w-auto select-none"
+              />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => bypassField.setValue(!isBypassed)}
+              title={isBypassed ? "Engage DSP stage" : "Bypass DSP stage"}
+              aria-label={isBypassed ? "Engage DSP stage" : "Bypass DSP stage"}
+              className={`font-mono-tech flex shrink-0 cursor-pointer items-center gap-1 rounded border px-1.5 py-0.5 text-[8.5px] font-semibold tracking-wider uppercase ${
                 isBypassed
-                  ? "bg-[#5e6472]"
+                  ? "hw-chip hw-text-muted"
                   : rawBypass
-                    ? "bg-amber-400"
+                    ? canvasPalette.isLight
+                      ? "border-amber-600/55 bg-amber-500/15 text-amber-900"
+                      : "border-amber-400/55 bg-amber-500/15 text-amber-400"
                     : isUnsupported
-                      ? "bg-amber-400"
-                      : isWinamp
-                        ? "bg-[#00ff41] shadow-[0_0_6px_rgba(0,255,65,0.95)]"
-                        : "bg-emerald-400 shadow-[0_0_6px_rgba(16,185,129,0.9)]"
+                      ? canvasPalette.isLight
+                        ? "border-amber-600/55 bg-amber-500/15 text-amber-900"
+                        : "border-amber-400/50 bg-amber-500/15 text-amber-400"
+                      : isWsz
+                        ? "hw-chip"
+                        : isWinamp
+                          ? "border-[#00ff41]/60 bg-[#00ff41]/14 text-[#00ff41]"
+                          : "border-emerald-500/45 bg-emerald-500/14 text-emerald-500"
               }`}
-            />
-            {isBypassed ? "BYP" : rawBypass ? "RAW" : isUnsupported ? "PASS" : "ON"}
-          </button>
+              style={
+                isWsz && !isBypassed && !rawBypass && !isUnsupported
+                  ? {
+                      borderColor: canvasPalette.isLight
+                        ? canvasPalette.knobPointer
+                        : canvasPalette.scopeWave,
+                      color: canvasPalette.isLight ? "var(--ink-primary)" : canvasPalette.scopeWave,
+                    }
+                  : undefined
+              }
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  isBypassed
+                    ? "bg-[#5e6472]"
+                    : rawBypass
+                      ? "bg-amber-400"
+                      : isUnsupported
+                        ? "bg-amber-400"
+                        : isWsz
+                          ? ""
+                          : isWinamp
+                            ? "bg-[#00ff41] shadow-[0_0_6px_rgba(0,255,65,0.95)]"
+                            : "bg-emerald-400 shadow-[0_0_6px_rgba(16,185,129,0.9)]"
+                }`}
+                style={
+                  isWsz && !isBypassed && !rawBypass && !isUnsupported
+                    ? {
+                        backgroundColor: canvasPalette.isLight
+                          ? canvasPalette.knobPointer
+                          : canvasPalette.scopeWave,
+                        boxShadow: canvasPalette.isLight
+                          ? "none"
+                          : `0 0 6px ${canvasPalette.scopeWave}`,
+                      }
+                    : undefined
+                }
+              />
+              {isBypassed ? "BYP" : rawBypass ? "RAW" : isUnsupported ? "PASS" : "ON"}
+            </button>
+          )}
         </div>
 
         {/* Container-queried body: Scope + Dynamic Hardware Control Deck */}
@@ -1398,18 +1692,36 @@ export const Note = defineComponent({
   description: COMPONENT_DESCRIPTIONS.Note,
   props: notePropsSchema,
   component: ({ props, statementId }) => {
-    const { patchedIds } = useRackRuntime();
+    const { patchedIds, wszSkin, canvasPalette } = useRackRuntime();
     const isPatched = Boolean(statementId && patchedIds.has(statementId));
+    const wszTagColor = wszSkin
+      ? canvasPalette.isLight
+        ? canvasPalette.knobPointer
+        : wszSkin.accentSwatch
+      : undefined;
     return (
       <div
         className={`flex shrink-0 items-center gap-1.5 rounded border px-2 py-[3px] text-[10px] ${
-          isPatched ? "border-emerald-400/65 bg-emerald-500/15" : "hw-chip"
+          isPatched
+            ? canvasPalette.isLight
+              ? "border-emerald-600/60 bg-emerald-500/15"
+              : "border-emerald-400/65 bg-emerald-500/15"
+            : "hw-chip"
         }`}
       >
         <span
           className={`font-mono-tech shrink-0 text-[8.5px] font-bold tracking-wider uppercase ${
-            isPatched ? "text-emerald-400" : "text-amber-500"
+            isPatched
+              ? canvasPalette.isLight
+                ? "text-emerald-800"
+                : "text-emerald-400"
+              : wszTagColor
+                ? ""
+                : canvasPalette.isLight
+                  ? "text-amber-800"
+                  : "text-amber-500"
           }`}
+          style={!isPatched && wszTagColor ? { color: wszTagColor } : undefined}
         >
           {props.tag}
         </span>
@@ -1423,15 +1735,38 @@ export const Groove = defineComponent({
   name: "Groove",
   description: COMPONENT_DESCRIPTIONS.Groove,
   props: groovePropsSchema,
-  component: ({ props }) => (
-    <div className="font-mono-tech flex shrink-0 items-center gap-1.5 rounded border border-cyan-500/45 bg-cyan-500/12 px-2 py-0.5 text-[9px] font-semibold tracking-wider text-cyan-400 uppercase">
-      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-cyan-400" />
-      <span>GROOVE · {Math.round(props.bpm)} BPM</span>
-      <span className="hidden opacity-85 sm:inline">
-        · {props.instrument} / {props.drumStyle}
-      </span>
-    </div>
-  ),
+  component: ({ props }) => {
+    const { wszSkin, canvasPalette } = useRackRuntime();
+    const isLight = canvasPalette.isLight;
+    const wszAccent = wszSkin
+      ? isLight
+        ? canvasPalette.knobPointer
+        : wszSkin.accentSwatch
+      : undefined;
+    return (
+      <div
+        className={`font-mono-tech flex shrink-0 items-center gap-1.5 rounded border px-2 py-0.5 text-[9px] font-semibold tracking-wider uppercase ${
+          wszSkin
+            ? "hw-chip hw-text-primary"
+            : isLight
+              ? "border-cyan-700/45 bg-cyan-600/12 text-cyan-900"
+              : "border-cyan-500/45 bg-cyan-500/12 text-cyan-400"
+        }`}
+        style={wszAccent ? { borderColor: wszAccent } : undefined}
+      >
+        <span
+          className={`h-1.5 w-1.5 animate-pulse rounded-full ${
+            wszAccent ? "" : isLight ? "bg-cyan-700" : "bg-cyan-400"
+          }`}
+          style={wszAccent ? { backgroundColor: wszAccent } : undefined}
+        />
+        <span>GROOVE · {Math.round(props.bpm)} BPM</span>
+        <span className="hidden opacity-85 sm:inline">
+          · {props.instrument} / {props.drumStyle}
+        </span>
+      </div>
+    );
+  },
 });
 
 export const Rack = defineComponent({
@@ -1446,11 +1781,21 @@ export const Rack = defineComponent({
     source: z.optional(Groove.ref),
   }),
   component: ({ props, renderNode }) => {
-    const { rawBypass, isStreaming, demoRevealSecLeft, onEngageNow } = useRackRuntime();
+    const { rawBypass, isStreaming, demoRevealSecLeft, onEngageNow, wszSkin, canvasPalette } =
+      useRackRuntime();
     const hasNotes = Array.isArray(props.notes) && props.notes.length > 0;
+    const isWsz = Boolean(wszSkin);
+    const isLight = canvasPalette.isLight;
+    const wszAccent = isLight
+      ? canvasPalette.knobPointer
+      : (wszSkin?.accentSwatch ?? canvasPalette.scopeWave);
 
     return (
-      <div className="rack-faceplate flex h-full min-h-0 flex-col overflow-hidden border">
+      <div
+        className={`rack-faceplate flex h-full min-h-0 flex-col overflow-hidden border ${
+          isWsz ? "wsz-tiled-panel" : ""
+        }`}
+      >
         <div className="hw-border flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5">
           <div className="flex min-w-0 items-center gap-2">
             <span
@@ -1459,12 +1804,37 @@ export const Rack = defineComponent({
                   ? "animate-led-pulse bg-amber-400"
                   : isStreaming
                     ? "animate-led-pulse bg-emerald-400"
-                    : "bg-amber-400"
+                    : isWsz
+                      ? ""
+                      : "bg-amber-400"
               }`}
+              style={
+                isWsz && !rawBypass && !isStreaming
+                  ? {
+                      backgroundColor: wszAccent,
+                      boxShadow: isLight ? "none" : `0 0 6px ${wszAccent}`,
+                    }
+                  : undefined
+              }
             />
-            <h2 className="font-display hw-text-primary shrink-0 text-[12.5px] font-bold tracking-tight">
-              {props.title}
-            </h2>
+            {isWsz && wszSkin?.sprites.textSheetUrl ? (
+              <h2 className="flex min-w-0 shrink-0 items-center overflow-hidden">
+                <WszBitmapText
+                  text={props.title}
+                  textSheetUrl={wszSkin.sprites.textSheetUrl}
+                  textSheetWidth={wszSkin.sprites.textSheetWidth}
+                  textSheetHeight={wszSkin.sprites.textSheetHeight}
+                  scale={2}
+                  maxChars={28}
+                  className="shrink-0"
+                  fallbackClassName="font-display hw-text-primary shrink-0 text-[12.5px] font-bold tracking-tight"
+                />
+              </h2>
+            ) : (
+              <h2 className="font-display hw-text-primary shrink-0 text-[12.5px] font-bold tracking-tight">
+                {props.title}
+              </h2>
+            )}
             {props.subtitle && (
               <span className="hw-text-muted hidden truncate text-[11px] md:inline">
                 — {props.subtitle}
@@ -1477,7 +1847,11 @@ export const Rack = defineComponent({
               <button
                 type="button"
                 onClick={onEngageNow}
-                className="font-mono-tech flex cursor-pointer items-center gap-1.5 rounded border border-amber-400/65 bg-amber-500/18 px-2 py-0.5 text-[9px] font-semibold text-amber-400 uppercase hover:bg-amber-500/28"
+                className={`font-mono-tech flex cursor-pointer items-center gap-1.5 rounded border px-2 py-0.5 text-[9px] font-semibold uppercase ${
+                  isLight
+                    ? "border-amber-600/55 bg-amber-500/15 text-amber-900 hover:bg-amber-500/25"
+                    : "border-amber-400/65 bg-amber-500/18 text-amber-400 hover:bg-amber-500/28"
+                }`}
               >
                 <span>RAW PREVIEW · {demoRevealSecLeft.toFixed(1)}s</span>
                 <span className="underline">ENGAGE NOW</span>

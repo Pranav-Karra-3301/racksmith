@@ -43,7 +43,9 @@ import type { CompiledGrooveSpec } from "./audio/grooveSynth";
 import { DspStateBridge } from "./components/DspStateBridge";
 import { EARBUDS_SEEN_KEY, EarbudsModal } from "./components/EarbudsModal";
 import { OpenUIInspector } from "./components/OpenUIInspector";
+import { SkinBrowserModal } from "./components/SkinBrowserModal";
 import { SpectrumDeck } from "./components/SpectrumDeck";
+import { WszBitmapText } from "./components/WszBitmapText";
 import { rackLibrary } from "./lib/openui";
 import { EMPTY_COMPILED_GRAPH, RackRuntimeContext } from "./lib/rack-context";
 import {
@@ -56,7 +58,34 @@ import {
   STARTER_PODCAST_PROGRAM,
 } from "./lib/rack-presets";
 import { decodeRackFromHash, encodeRackToHash } from "./lib/share-hash";
-import { RACK_SKINS, type RackSkinId, readSavedSkin, SKIN_BY_ID, saveSkin } from "./lib/skins";
+import { type RackSkinId, SKIN_BY_ID } from "./lib/skins";
+import {
+  buildMuseumDownloadUrl,
+  buildMuseumScreenshotUrl,
+  type CompiledWszSkin,
+  CURATED_WSZ_SKINS,
+  type CuratedWszPreset,
+  compileWszBytes,
+  deleteUploadedWsz,
+  fetchMuseumSkinMeta,
+  fetchPopularMuseumSkins,
+  fetchRandomMuseumSkin,
+  fetchWszBytes,
+  findCuratedWszById,
+  findCuratedWszByMd5,
+  formatSkinDisplayName,
+  listUploadedWsz,
+  loadUploadedWszBytes,
+  type MuseumSkinItem,
+  type PersistedSkinSelection,
+  parseSkinInput,
+  readPersistedSkinSelection,
+  type SavedUploadMeta,
+  savePersistedSkinSelection,
+  saveUploadedWsz,
+  searchMuseumSkins,
+  type WszSkinSource,
+} from "./lib/wsz";
 import { classifyPromptMode } from "./server/rackApi";
 
 type ActiveClipId = DemoClipId | "custom" | "generated";
@@ -136,7 +165,9 @@ export function App() {
     initialShared && Object.keys(initialShared.state).length > 0 ? initialShared.state : undefined,
   );
   const [isStreaming, setIsStreaming] = useState<boolean>(false);
-  const [streamPhase, setStreamPhase] = useState<"idle" | "thinking" | "streaming">("idle");
+  const [streamPhase, setStreamPhase] = useState<"idle" | "thinking" | "searching" | "streaming">(
+    "idle",
+  );
   const [streamElapsedMs, setStreamElapsedMs] = useState<number>(0);
   const [liveStreamSnippet, setLiveStreamSnippet] = useState<string>("");
   const [activePromptLabel, setActivePromptLabel] = useState<string | null>(null);
@@ -178,7 +209,24 @@ export function App() {
       return false;
     }
   });
-  const [skin, setSkin] = useState<RackSkinId>(() => readSavedSkin());
+  const [skin, setSkin] = useState<RackSkinId>(() => {
+    const sharedSkin = initialShared?.skin;
+    if (
+      sharedSkin === "studio" ||
+      sharedSkin === "winamp" ||
+      sharedSkin === "te-silver" ||
+      sharedSkin === "vintage"
+    ) {
+      return sharedSkin;
+    }
+    const persisted = readPersistedSkinSelection();
+    return persisted.kind === "builtin" ? persisted.id : "studio";
+  });
+  const [wszSkin, setWszSkin] = useState<CompiledWszSkin | null>(null);
+  const [savedUploads, setSavedUploads] = useState<SavedUploadMeta[]>([]);
+  const [isLoadingSkin, setIsLoadingSkin] = useState<boolean>(false);
+  const [loadingSkinLabel, setLoadingSkinLabel] = useState<string | null>(null);
+  const [skinError, setSkinError] = useState<string | null>(null);
 
   const handleCloseEarbuds = useCallback(() => {
     setEarbudsOpen(false);
@@ -192,7 +240,9 @@ export function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const promptInputRef = useRef<HTMLInputElement | null>(null);
   const helpPopoverRef = useRef<HTMLDivElement | null>(null);
-  const skinPopoverRef = useRef<HTMLDivElement | null>(null);
+  const appliedWszCssKeysRef = useRef<string[]>([]);
+  const skinLoadSeqRef = useRef<number>(0);
+  const hasHydratedSkinRef = useRef<boolean>(false);
   const abortRef = useRef<AbortController | null>(null);
   const programRef = useRef<string>(program);
   programRef.current = program;
@@ -251,28 +301,414 @@ export function App() {
     return () => window.clearTimeout(t);
   }, [statusToast]);
 
-  // Sync skin attribute to documentElement + persist in localStorage
+  // Sync built-in or compiled Winamp .wsz skin CSS custom properties onto documentElement
   useEffect(() => {
-    document.documentElement.dataset.skin = skin;
-    saveSkin(skin);
-  }, [skin]);
+    const root = document.documentElement;
+    for (const key of appliedWszCssKeysRef.current) {
+      root.style.removeProperty(key);
+    }
+    appliedWszCssKeysRef.current = [];
 
-  // Close help & skin popovers on click outside or Escape
+    if (wszSkin) {
+      root.dataset.skin = "wsz";
+      const keys = Object.keys(wszSkin.cssVars);
+      for (const key of keys) {
+        const val = wszSkin.cssVars[key];
+        if (val !== undefined) root.style.setProperty(key, val);
+      }
+      appliedWszCssKeysRef.current = keys;
+    } else {
+      root.dataset.skin = skin;
+    }
+  }, [skin, wszSkin]);
+
+  const applyCompiledWsz = useCallback(
+    async (
+      bytes: Uint8Array,
+      source: WszSkinSource,
+      persistSelection: PersistedSkinSelection | null,
+      toastText?: string,
+    ): Promise<CompiledWszSkin | null> => {
+      const seq = ++skinLoadSeqRef.current;
+      setIsLoadingSkin(true);
+      setLoadingSkinLabel(source.name);
+      setSkinError(null);
+      try {
+        const compiled = await compileWszBytes(bytes, source);
+        if (seq !== skinLoadSeqRef.current) return null;
+        setWszSkin(compiled);
+        if (persistSelection) {
+          savePersistedSkinSelection(persistSelection);
+        }
+        if (toastText) showToast(toastText);
+        return compiled;
+      } catch (err) {
+        if (seq !== skinLoadSeqRef.current) return null;
+        const msg = err instanceof Error ? err.message : "Failed to load Winamp (.wsz) skin";
+        setSkinError(msg);
+        showToast(msg);
+        return null;
+      } finally {
+        if (seq === skinLoadSeqRef.current) {
+          setIsLoadingSkin(false);
+          setLoadingSkinLabel(null);
+        }
+      }
+    },
+    [showToast],
+  );
+
+  const handleSelectBuiltinSkin = useCallback(
+    (id: RackSkinId) => {
+      skinLoadSeqRef.current += 1;
+      setIsLoadingSkin(false);
+      setLoadingSkinLabel(null);
+      setSkinError(null);
+      setWszSkin(null);
+      setSkin(id);
+      savePersistedSkinSelection({ kind: "builtin", id });
+      showToast(`Skin switched to ${SKIN_BY_ID[id].label}`);
+    },
+    [showToast],
+  );
+
+  const handleSelectCuratedSkin = useCallback(
+    async (preset: CuratedWszPreset, silent = false) => {
+      const seq = ++skinLoadSeqRef.current;
+      setIsLoadingSkin(true);
+      setLoadingSkinLabel(preset.label);
+      setSkinError(null);
+      try {
+        const bytes = await fetchWszBytes(preset.url);
+        if (seq !== skinLoadSeqRef.current) return;
+        const compiled = await compileWszBytes(bytes, {
+          kind: "curated",
+          id: preset.id,
+          md5: preset.md5,
+          url: preset.url,
+          name: preset.label,
+          screenshotUrl: preset.screenshotUrl,
+        });
+        if (seq !== skinLoadSeqRef.current) return;
+        setWszSkin(compiled);
+        savePersistedSkinSelection({ kind: "curated", id: preset.id, md5: preset.md5 });
+        if (!silent) showToast(`Winamp skin loaded: ${preset.label}`);
+      } catch (err) {
+        if (seq !== skinLoadSeqRef.current) return;
+        const msg = err instanceof Error ? err.message : `Failed to load ${preset.label}`;
+        setSkinError(msg);
+        if (!silent) showToast(msg);
+      } finally {
+        if (seq === skinLoadSeqRef.current) {
+          setIsLoadingSkin(false);
+          setLoadingSkinLabel(null);
+        }
+      }
+    },
+    [showToast],
+  );
+
+  const handleSelectMuseumSkin = useCallback(
+    async (item: MuseumSkinItem, silent = false) => {
+      const curated = findCuratedWszByMd5(item.md5);
+      if (curated) {
+        await handleSelectCuratedSkin(curated, silent);
+        return;
+      }
+      const seq = ++skinLoadSeqRef.current;
+      setIsLoadingSkin(true);
+      setLoadingSkinLabel(item.displayName);
+      setSkinError(null);
+      try {
+        const bytes = await fetchWszBytes(item.downloadUrl);
+        if (seq !== skinLoadSeqRef.current) return;
+        const compiled = await compileWszBytes(bytes, {
+          kind: "museum",
+          md5: item.md5,
+          url: item.downloadUrl,
+          name: item.displayName,
+          screenshotUrl: item.screenshotUrl,
+        });
+        if (seq !== skinLoadSeqRef.current) return;
+        setWszSkin(compiled);
+        savePersistedSkinSelection({
+          kind: "museum",
+          md5: item.md5,
+          name: item.displayName,
+          screenshotUrl: item.screenshotUrl,
+        });
+        if (!silent) showToast(`Winamp skin loaded: ${compiled.name}`);
+      } catch (err) {
+        if (seq !== skinLoadSeqRef.current) return;
+        const msg = err instanceof Error ? err.message : "Failed to load skin from Winamp Museum";
+        setSkinError(msg);
+        if (!silent) showToast(msg);
+      } finally {
+        if (seq === skinLoadSeqRef.current) {
+          setIsLoadingSkin(false);
+          setLoadingSkinLabel(null);
+        }
+      }
+    },
+    [handleSelectCuratedSkin, showToast],
+  );
+
+  const handleLoadSkinFromUrl = useCallback(
+    async (rawInput: string) => {
+      const parsed = parseSkinInput(rawInput);
+      if (!parsed) {
+        setSkinError(
+          "Paste a skins.webamp.org URL, 32-character MD5 hash, or direct .wsz / .zip URL.",
+        );
+        return;
+      }
+
+      if (parsed.kind === "md5") {
+        const curated = findCuratedWszByMd5(parsed.md5);
+        if (curated) {
+          await handleSelectCuratedSkin(curated);
+          return;
+        }
+        const seq = ++skinLoadSeqRef.current;
+        setIsLoadingSkin(true);
+        setLoadingSkinLabel(`Museum ${parsed.md5.slice(0, 8)}…`);
+        setSkinError(null);
+        try {
+          const [meta, bytes] = await Promise.all([
+            fetchMuseumSkinMeta(parsed.md5).catch(() => null),
+            fetchWszBytes(buildMuseumDownloadUrl(parsed.md5)),
+          ]);
+          if (seq !== skinLoadSeqRef.current) return;
+          const displayName = meta?.displayName ?? `Winamp ${parsed.md5.slice(0, 8)}`;
+          const screenshotUrl = meta?.screenshotUrl ?? buildMuseumScreenshotUrl(parsed.md5);
+          const compiled = await compileWszBytes(bytes, {
+            kind: "museum",
+            md5: parsed.md5,
+            url: buildMuseumDownloadUrl(parsed.md5),
+            name: displayName,
+            screenshotUrl,
+          });
+          if (seq !== skinLoadSeqRef.current) return;
+          setWszSkin(compiled);
+          savePersistedSkinSelection({
+            kind: "museum",
+            md5: parsed.md5,
+            name: compiled.name,
+            screenshotUrl,
+          });
+          showToast(`Winamp skin loaded: ${compiled.name}`);
+        } catch (err) {
+          if (seq !== skinLoadSeqRef.current) return;
+          const msg = err instanceof Error ? err.message : "Could not load skin from URL";
+          setSkinError(msg);
+          showToast(msg);
+        } finally {
+          if (seq === skinLoadSeqRef.current) {
+            setIsLoadingSkin(false);
+            setLoadingSkinLabel(null);
+          }
+        }
+        return;
+      }
+
+      const seq = ++skinLoadSeqRef.current;
+      setIsLoadingSkin(true);
+      setLoadingSkinLabel(parsed.name);
+      setSkinError(null);
+      try {
+        const bytes = await fetchWszBytes(parsed.url);
+        if (seq !== skinLoadSeqRef.current) return;
+        await applyCompiledWsz(
+          bytes,
+          { kind: "url", url: parsed.url, name: parsed.name },
+          { kind: "url", url: parsed.url, name: parsed.name },
+          `Winamp skin loaded: ${parsed.name}`,
+        );
+      } catch (err) {
+        if (seq !== skinLoadSeqRef.current) return;
+        const msg = err instanceof Error ? err.message : "Could not fetch .wsz file from URL";
+        setSkinError(msg);
+        showToast(msg);
+        setIsLoadingSkin(false);
+        setLoadingSkinLabel(null);
+      }
+    },
+    [applyCompiledWsz, handleSelectCuratedSkin, showToast],
+  );
+
+  const handleUploadWszFile = useCallback(
+    async (file: File) => {
+      const seq = ++skinLoadSeqRef.current;
+      const cleanName = formatSkinDisplayName(file.name);
+      setIsLoadingSkin(true);
+      setLoadingSkinLabel(cleanName);
+      setSkinError(null);
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        // Validate & compile first so corrupt uploads never get persisted
+        const previewCompiled = await compileWszBytes(bytes, {
+          kind: "upload",
+          id: "pending",
+          name: cleanName,
+        });
+        if (seq !== skinLoadSeqRef.current) return;
+        const saved = await saveUploadedWsz(cleanName, bytes);
+        if (seq !== skinLoadSeqRef.current) return;
+        const nextList = await listUploadedWsz();
+        setSavedUploads(nextList);
+        setWszSkin({
+          ...previewCompiled,
+          id: `wsz:upload:${saved.id}`,
+          source: { kind: "upload", id: saved.id, name: saved.name },
+        });
+        savePersistedSkinSelection({ kind: "upload", id: saved.id, name: saved.name });
+        showToast(`Uploaded Winamp skin: ${saved.name}`);
+      } catch (err) {
+        if (seq !== skinLoadSeqRef.current) return;
+        const msg = err instanceof Error ? err.message : "Invalid .wsz skin archive";
+        setSkinError(msg);
+        showToast(msg);
+      } finally {
+        if (seq === skinLoadSeqRef.current) {
+          setIsLoadingSkin(false);
+          setLoadingSkinLabel(null);
+        }
+      }
+    },
+    [showToast],
+  );
+
+  const handleSelectUpload = useCallback(
+    async (upload: SavedUploadMeta, silent = false) => {
+      const bytes = await loadUploadedWszBytes(upload.id);
+      if (!bytes) {
+        setSkinError(`Saved upload "${upload.name}" is no longer available in browser storage.`);
+        return;
+      }
+      await applyCompiledWsz(
+        bytes,
+        { kind: "upload", id: upload.id, name: upload.name },
+        { kind: "upload", id: upload.id, name: upload.name },
+        silent ? undefined : `Winamp skin loaded: ${upload.name}`,
+      );
+    },
+    [applyCompiledWsz],
+  );
+
+  const handleDeleteUpload = useCallback(
+    async (id: string) => {
+      await deleteUploadedWsz(id);
+      const nextList = await listUploadedWsz();
+      setSavedUploads(nextList);
+      if (wszSkin?.source.kind === "upload" && wszSkin.source.id === id) {
+        setWszSkin(null);
+        savePersistedSkinSelection({ kind: "builtin", id: skin });
+      }
+      showToast("Removed uploaded skin");
+    },
+    [showToast, skin, wszSkin],
+  );
+
+  const handleBrowseMuseum = useCallback(
+    (offset: number) => fetchPopularMuseumSkins(24, offset),
+    [],
+  );
+
+  const handleSearchMuseum = useCallback(
+    (query: string, offset: number) => searchMuseumSkins(query, 24, offset),
+    [],
+  );
+
+  const handleSurpriseMuseum = useCallback(() => fetchRandomMuseumSkin(), []);
+
+  // Hydrate saved uploads list + active Winamp skin (from #rack= share hash or localStorage) on boot
   useEffect(() => {
-    if (!helpOpen && !skinOpen) return;
+    if (hasHydratedSkinRef.current) return;
+    hasHydratedSkinRef.current = true;
+
+    void listUploadedWsz().then((items) => {
+      setSavedUploads(items);
+    });
+
+    const sharedSkin = initialShared?.skin;
+    if (sharedSkin?.startsWith("wsz:")) {
+      const md5 = sharedSkin.slice(4).toLowerCase();
+      const curated = findCuratedWszByMd5(md5);
+      if (curated) {
+        void handleSelectCuratedSkin(curated, true);
+      } else {
+        void handleSelectMuseumSkin(
+          {
+            md5,
+            filename: `${md5}.wsz`,
+            displayName: `Winamp ${md5.slice(0, 8)}`,
+            downloadUrl: buildMuseumDownloadUrl(md5),
+            screenshotUrl: buildMuseumScreenshotUrl(md5),
+          },
+          true,
+        );
+      }
+      return;
+    }
+
+    if (
+      sharedSkin === "studio" ||
+      sharedSkin === "winamp" ||
+      sharedSkin === "te-silver" ||
+      sharedSkin === "vintage"
+    ) {
+      return;
+    }
+
+    const persisted = readPersistedSkinSelection();
+    if (persisted.kind === "curated") {
+      const preset = findCuratedWszById(persisted.id) ?? findCuratedWszByMd5(persisted.md5);
+      if (preset) void handleSelectCuratedSkin(preset, true);
+    } else if (persisted.kind === "museum") {
+      void handleSelectMuseumSkin(
+        {
+          md5: persisted.md5,
+          filename: `${persisted.name}.wsz`,
+          displayName: persisted.name,
+          downloadUrl: buildMuseumDownloadUrl(persisted.md5),
+          screenshotUrl: persisted.screenshotUrl,
+        },
+        true,
+      );
+    } else if (persisted.kind === "url") {
+      void fetchWszBytes(persisted.url)
+        .then((bytes) =>
+          applyCompiledWsz(bytes, { kind: "url", url: persisted.url, name: persisted.name }, null),
+        )
+        .catch(() => {
+          // Silently stay on built-in skin if remote URL is unreachable on boot
+        });
+    } else if (persisted.kind === "upload") {
+      void handleSelectUpload(
+        { id: persisted.id, name: persisted.name, sizeBytes: 0, addedAt: 0 },
+        true,
+      );
+    }
+  }, [
+    applyCompiledWsz,
+    handleSelectCuratedSkin,
+    handleSelectMuseumSkin,
+    handleSelectUpload,
+    initialShared?.skin,
+  ]);
+
+  // Close help popover on click outside or Escape
+  useEffect(() => {
+    if (!helpOpen) return;
     const onDown = (e: MouseEvent) => {
       const target = e.target as Node;
-      if (helpOpen && helpPopoverRef.current && !helpPopoverRef.current.contains(target)) {
+      if (helpPopoverRef.current && !helpPopoverRef.current.contains(target)) {
         setHelpOpen(false);
-      }
-      if (skinOpen && skinPopoverRef.current && !skinPopoverRef.current.contains(target)) {
-        setSkinOpen(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setHelpOpen(false);
-        setSkinOpen(false);
       }
     };
     window.addEventListener("mousedown", onDown);
@@ -281,7 +717,7 @@ export function App() {
       window.removeEventListener("mousedown", onDown);
       window.removeEventListener("keydown", onKey);
     };
-  }, [helpOpen, skinOpen]);
+  }, [helpOpen]);
 
   // Load initial podcast audio + check Gateway status
   useEffect(() => {
@@ -630,7 +1066,13 @@ export function App() {
   }, [activeClipId, customClipName, generatedGrooveMeta, isExporting, rawBypass, showToast]);
 
   const handleShareRack = useCallback(async () => {
-    const hash = encodeRackToHash(programRef.current, liveStateRef.current);
+    const shareSkin =
+      wszSkin?.source.kind === "curated" || wszSkin?.source.kind === "museum"
+        ? `wsz:${wszSkin.source.md5}`
+        : !wszSkin
+          ? skin
+          : undefined;
+    const hash = encodeRackToHash(programRef.current, liveStateRef.current, shareSkin);
     const shareUrl = `${window.location.origin}${window.location.pathname}${hash}`;
     window.history.replaceState(null, "", hash);
     try {
@@ -639,7 +1081,7 @@ export function App() {
     } catch {
       showToast("URL updated — copy from your address bar to share this rack");
     }
-  }, [showToast]);
+  }, [showToast, skin, wszSkin]);
 
   const pushRackHistory = useCallback(() => {
     const currentProg = programRef.current;
@@ -872,13 +1314,22 @@ export function App() {
 
           const reader = res.body.getReader();
           const decoder = new TextDecoder();
+          let rawStreamed = "";
           while (true) {
             const { done, value } = await reader.read();
             if (done) break;
-            streamedText += decoder.decode(value, { stream: true });
-            applyChunk(streamedText, isEdit);
+            rawStreamed += decoder.decode(value, { stream: true });
+            const hasSearchSignal = rawStreamed.includes("// @racksmith:searching");
+            const cleanText = rawStreamed.replace(/^\/\/ @racksmith:[^\n]*\n?/gm, "");
+            streamedText = cleanText;
+            if (cleanText.trim().length > 0) {
+              applyChunk(cleanText, isEdit);
+            } else if (hasSearchSignal) {
+              setStreamPhase("searching");
+            }
           }
-          streamedText += decoder.decode();
+          rawStreamed += decoder.decode();
+          streamedText = rawStreamed.replace(/^\/\/ @racksmith:[^\n]*\n?/gm, "");
         } else {
           const fallback = resolveDemoOpenUIResponse({
             prompt: trimmed,
@@ -994,6 +1445,11 @@ export function App() {
     [],
   );
 
+  const activeCanvasPalette = useMemo(
+    () => wszSkin?.canvas ?? SKIN_BY_ID[skin].canvas,
+    [skin, wszSkin],
+  );
+
   const rackRuntimeValue = useMemo(
     () => ({
       patchedIds,
@@ -1007,10 +1463,13 @@ export function App() {
       registerVarSetter,
       activeStageId,
       skin,
+      wszSkin,
+      canvasPalette: activeCanvasPalette,
       demoRevealSecLeft,
       onEngageNow: handleEngageNow,
     }),
     [
+      activeCanvasPalette,
       activeStageId,
       compiledGraph,
       declaredDefaults,
@@ -1024,10 +1483,11 @@ export function App() {
       rawBypass,
       registerVarSetter,
       skin,
+      wszSkin,
     ],
   );
 
-  // Global file drag-and-drop onto studio workspace
+  // Global file drag-and-drop onto studio workspace (accepts audio files OR .wsz Winamp skins!)
   useEffect(() => {
     const onDragOver = (e: DragEvent) => {
       e.preventDefault();
@@ -1040,7 +1500,13 @@ export function App() {
       e.preventDefault();
       setIsDraggingFile(false);
       const f = e.dataTransfer?.files?.[0];
-      if (f) void handleLoadAudioBlob(f, f.name);
+      if (!f) return;
+      const lower = f.name.toLowerCase();
+      if (lower.endsWith(".wsz") || lower.endsWith(".zip")) {
+        void handleUploadWszFile(f);
+      } else {
+        void handleLoadAudioBlob(f, f.name);
+      }
     };
     window.addEventListener("dragover", onDragOver);
     window.addEventListener("dragleave", onDragLeave);
@@ -1050,7 +1516,7 @@ export function App() {
       window.removeEventListener("dragleave", onDragLeave);
       window.removeEventListener("drop", onDrop);
     };
-  }, [handleLoadAudioBlob]);
+  }, [handleLoadAudioBlob, handleUploadWszFile]);
 
   const activeClipLabel = activeClipMeta
     ? `${activeClipMeta.shortName} · ${activeClipMeta.issueTag}`
@@ -1058,12 +1524,13 @@ export function App() {
       ? `${generatedGrooveMeta.title} · ${generatedGrooveMeta.bpm} BPM`
       : (customClipName ?? "Custom Audio");
 
-  const isLightSkin = SKIN_BY_ID[skin].canvas.isLight;
+  const isLightSkin = activeCanvasPalette.isLight;
   const activeSkinMeta = SKIN_BY_ID[skin];
+  const activeSkinButtonLabel = wszSkin ? wszSkin.shortLabel : activeSkinMeta.shortLabel;
 
   return (
     <div
-      data-skin={skin}
+      data-skin={wszSkin ? "wsz" : skin}
       className="studio-chassis relative flex min-h-screen w-full flex-col lg:h-screen lg:overflow-hidden"
     >
       {isDraggingFile && (
@@ -1071,7 +1538,7 @@ export function App() {
           <div className="rack-faceplate flex flex-col items-center gap-2 border-2 border-dashed border-amber-400/80 px-10 py-8 shadow-2xl">
             <Upload className="h-9 w-9 text-amber-400" />
             <p className="font-display hw-text-primary text-base font-bold">
-              Drop WAV / MP3 / M4A onto Racksmith
+              Drop Audio (WAV / MP3 / M4A) or Winamp Skin (.wsz) onto Racksmith
             </p>
           </div>
         </div>
@@ -1095,8 +1562,15 @@ export function App() {
           <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-amber-500/45 bg-amber-500/14">
             <AudioWaveform className="h-4 w-4 text-amber-500" />
           </div>
-          <h1 className="font-display hw-text-primary text-[14px] font-bold tracking-[0.12em] uppercase">
-            Racksmith
+          <h1 className="flex items-center">
+            <WszBitmapText
+              text="RACKSMITH"
+              textSheetUrl={wszSkin?.sprites.textSheetUrl}
+              textSheetWidth={wszSkin?.sprites.textSheetWidth}
+              textSheetHeight={wszSkin?.sprites.textSheetHeight}
+              scale={2}
+              fallbackClassName="font-display hw-text-primary text-[14px] font-bold tracking-[0.12em] uppercase"
+            />
           </h1>
           <span
             className={`font-mono-tech hidden items-center gap-1.5 rounded border px-2 py-0.5 text-[9px] font-semibold tracking-wider uppercase sm:flex ${
@@ -1192,70 +1666,35 @@ export function App() {
             <span className="hidden md:inline">EARBUDS</span>
           </button>
 
-          <div ref={skinPopoverRef} className="relative">
-            <button
-              type="button"
-              onClick={() => {
-                setSkinOpen((v) => !v);
-                setHelpOpen(false);
-              }}
-              aria-label="Switch hardware skin"
-              title="Switch hardware skin (Studio Dark, Winamp '98, TE Silver, Vintage Tape)"
-              className={`hw-button font-mono-tech flex cursor-pointer items-center gap-1.5 border px-2 py-1 text-[9.5px] font-semibold tracking-wider uppercase ${
-                skinOpen ? "border-amber-400" : ""
-              }`}
-            >
+          <button
+            type="button"
+            onClick={() => {
+              setSkinOpen(true);
+              setHelpOpen(false);
+            }}
+            aria-label="Browse hardware and Winamp skins"
+            title="Switch hardware skin or browse 80,000+ Winamp (.wsz) skins"
+            className={`hw-button font-mono-tech flex cursor-pointer items-center gap-1.5 border px-2 py-1 text-[9.5px] font-semibold tracking-wider uppercase ${
+              skinOpen || wszSkin ? "border-amber-400" : ""
+            }`}
+          >
+            {isLoadingSkin ? (
+              <Loader2 className="h-3 w-3 animate-spin text-amber-500" />
+            ) : wszSkin ? (
+              <span
+                className="flex h-3 w-3 shrink-0 items-center justify-center rounded-sm border border-black/40"
+                style={{ backgroundColor: wszSkin.swatch }}
+              >
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: wszSkin.accentSwatch }}
+                />
+              </span>
+            ) : (
               <Palette className="h-3 w-3 text-amber-500" />
-              <span className="hidden sm:inline">{activeSkinMeta.shortLabel}</span>
-            </button>
-
-            {skinOpen && (
-              <div className="rack-faceplate absolute top-9 right-0 z-50 w-[248px] border p-2 shadow-2xl">
-                <p className="font-mono-tech hw-text-muted mb-1.5 px-1.5 text-[8.5px] font-semibold tracking-[0.12em] uppercase">
-                  Hardware Skin
-                </p>
-                <div className="flex flex-col gap-1">
-                  {RACK_SKINS.map((item) => {
-                    const active = item.id === skin;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          setSkin(item.id);
-                          setSkinOpen(false);
-                          showToast(`Skin switched to ${item.label}`);
-                        }}
-                        className={`flex cursor-pointer items-center gap-2.5 rounded border px-2 py-1.5 text-left transition-colors ${
-                          active
-                            ? "border-amber-500/75 bg-amber-500/14"
-                            : "hw-chip hover:border-amber-400/45"
-                        }`}
-                      >
-                        <span
-                          className="relative flex h-5 w-5 shrink-0 items-center justify-center rounded border border-black/30"
-                          style={{ backgroundColor: item.swatch }}
-                        >
-                          <span
-                            className="h-2 w-2 rounded-full"
-                            style={{ backgroundColor: item.accentSwatch }}
-                          />
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="font-display hw-text-primary text-[11px] font-bold leading-tight">
-                            {item.label}
-                          </div>
-                          <div className="hw-text-muted truncate text-[9.5px]">
-                            {item.description}
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
             )}
-          </div>
+            <span className="hidden max-w-[116px] truncate sm:inline">{activeSkinButtonLabel}</span>
+          </button>
 
           <button
             type="button"
@@ -1339,18 +1778,34 @@ export function App() {
                     type="button"
                     onClick={() => void handleTogglePlay()}
                     className={`flex h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border transition-all ${
-                      isPlaying
-                        ? isLightSkin
-                          ? "border-emerald-600/60 bg-emerald-600/16 text-emerald-900"
-                          : "border-emerald-400/60 bg-emerald-500/18 text-emerald-200"
-                        : !hasPlayedDemo
+                      wszSkin
+                        ? "hw-button"
+                        : isPlaying
                           ? isLightSkin
-                            ? "border-[#ff5500] bg-[#ff5500] text-white shadow-[0_2px_12px_rgba(255,85,0,0.28)] hover:brightness-105"
-                            : "border-amber-400/75 bg-gradient-to-b from-amber-500/28 to-amber-600/12 text-amber-100 shadow-[0_0_16px_rgba(245,158,11,0.25)] hover:brightness-110"
-                          : "hw-button hover:border-amber-400/60"
+                            ? "border-emerald-600/60 bg-emerald-600/16 text-emerald-900"
+                            : "border-emerald-400/60 bg-emerald-500/18 text-emerald-200"
+                          : !hasPlayedDemo
+                            ? isLightSkin
+                              ? "border-[#ff5500] bg-[#ff5500] text-white shadow-[0_2px_12px_rgba(255,85,0,0.28)] hover:brightness-105"
+                              : "border-amber-400/75 bg-gradient-to-b from-amber-500/28 to-amber-600/12 text-amber-100 shadow-[0_0_16px_rgba(245,158,11,0.25)] hover:brightness-110"
+                            : "hw-button hover:border-amber-400/60"
                     }`}
                   >
-                    {isPlaying ? (
+                    {wszSkin &&
+                    (isPlaying
+                      ? wszSkin.sprites.transport.pause
+                      : wszSkin.sprites.transport.play) ? (
+                      <img
+                        src={
+                          isPlaying
+                            ? wszSkin.sprites.transport.pause
+                            : wszSkin.sprites.transport.play
+                        }
+                        alt=""
+                        aria-hidden="true"
+                        className="wsz-pixel h-[22px] w-auto shrink-0"
+                      />
+                    ) : isPlaying ? (
                       <Pause className="h-3.5 w-3.5 fill-current" />
                     ) : (
                       <Play
@@ -1482,7 +1937,16 @@ export function App() {
                     onClick={() => fileInputRef.current?.click()}
                     className="hw-button font-mono-tech flex h-[28px] cursor-pointer items-center justify-center gap-1 border px-1.5 text-[9px] font-semibold uppercase hover:border-amber-500/55"
                   >
-                    <Upload className="h-3 w-3 text-amber-500" />
+                    {wszSkin?.sprites.transport.eject ? (
+                      <img
+                        src={wszSkin.sprites.transport.eject}
+                        alt=""
+                        aria-hidden="true"
+                        className="wsz-pixel h-[16px] w-auto shrink-0"
+                      />
+                    ) : (
+                      <Upload className="h-3 w-3 text-amber-500" />
+                    )}
                     <span>Load</span>
                   </button>
 
@@ -1512,6 +1976,7 @@ export function App() {
                 faultPins={faultPins}
                 patchMarkers={patchMarkers}
                 skin={skin}
+                wszSkin={wszSkin}
                 onSeek={(sec) => dspEngine.seek(sec)}
                 onUpdateOpenUIVar={handleUpdateOpenUIVar}
                 onFixFault={handleFixFault}
@@ -1523,7 +1988,7 @@ export function App() {
           {/* One Smart Prompt Bar (full-width & usable on 390px iPhone!) */}
           <section
             data-tour="prompt-console"
-            className={`rack-faceplate relative flex shrink-0 flex-col gap-1.5 overflow-hidden border px-2.5 py-2 transition-all ${
+            className={`rack-faceplate wsz-tiled-panel relative flex shrink-0 flex-col gap-1.5 overflow-hidden border px-2.5 py-2 transition-all ${
               isStreaming ? "prompt-console-working border-amber-400/80" : ""
             }`}
           >
@@ -1564,9 +2029,11 @@ export function App() {
                 />
                 {isStreaming && (
                   <span className="font-mono-tech hidden shrink-0 items-center gap-1 rounded border border-emerald-500/50 bg-emerald-500/15 px-1.5 py-0.5 text-[8.5px] font-semibold text-emerald-400 uppercase sm:flex">
-                    {streamPhase === "thinking"
-                      ? `THINKING ${(streamElapsedMs / 1000).toFixed(1)}s`
-                      : `${liveStreamSnippet.split("\n").filter((l) => l.trim()).length}L · ${(streamElapsedMs / 1000).toFixed(1)}s`}
+                    {streamPhase === "searching"
+                      ? `SEARCHING WEB ${(streamElapsedMs / 1000).toFixed(1)}s`
+                      : streamPhase === "thinking"
+                        ? `THINKING ${(streamElapsedMs / 1000).toFixed(1)}s`
+                        : `${liveStreamSnippet.split("\n").filter((l) => l.trim()).length}L · ${(streamElapsedMs / 1000).toFixed(1)}s`}
                   </span>
                 )}
               </div>
@@ -1599,11 +2066,13 @@ export function App() {
                   type="submit"
                   disabled={isStreaming || !promptInput.trim()}
                   className={`font-display flex h-[34px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-3.5 text-[11px] font-bold tracking-[0.07em] uppercase hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45 sm:flex-none ${
-                    skin === "winamp"
-                      ? "border-[#00ff41]/80 bg-[#00d838] text-[#051208]"
-                      : skin === "te-silver"
-                        ? "border-[#ff5500] bg-[#ff5500] text-white"
-                        : "border-amber-400/60 bg-gradient-to-b from-amber-500 to-amber-600 text-[#111214]"
+                    wszSkin
+                      ? "hw-button"
+                      : skin === "winamp"
+                        ? "border-[#00ff41]/80 bg-[#00d838] text-[#051208]"
+                        : skin === "te-silver"
+                          ? "border-[#ff5500] bg-[#ff5500] text-white"
+                          : "border-amber-400/60 bg-gradient-to-b from-amber-500 to-amber-600 text-[#111214]"
                   }`}
                 >
                   {isStreaming ? (
@@ -1703,6 +2172,29 @@ export function App() {
       )}
 
       <EarbudsModal open={earbudsOpen} onClose={handleCloseEarbuds} skin={skin} />
+
+      <SkinBrowserModal
+        open={skinOpen}
+        onClose={() => setSkinOpen(false)}
+        activeBuiltinSkin={skin}
+        activeWszSkin={wszSkin}
+        curatedPresets={CURATED_WSZ_SKINS}
+        savedUploads={savedUploads}
+        isLoadingSkin={isLoadingSkin}
+        loadingLabel={loadingSkinLabel}
+        errorMessage={skinError}
+        onClearError={() => setSkinError(null)}
+        onSelectBuiltin={handleSelectBuiltinSkin}
+        onSelectCurated={(preset) => void handleSelectCuratedSkin(preset)}
+        onSelectMuseumItem={(item) => void handleSelectMuseumSkin(item)}
+        onLoadFromUrl={(input) => void handleLoadSkinFromUrl(input)}
+        onUploadFile={(file) => void handleUploadWszFile(file)}
+        onSelectUpload={(upload) => void handleSelectUpload(upload)}
+        onDeleteUpload={(id) => void handleDeleteUpload(id)}
+        onBrowseMuseum={handleBrowseMuseum}
+        onSearchMuseum={handleSearchMuseum}
+        onSurpriseMuseum={handleSurpriseMuseum}
+      />
     </div>
   );
 }

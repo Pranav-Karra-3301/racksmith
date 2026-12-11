@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
 import type { CompiledGraphSpec, ModuleAccent } from "../audio/graphCompiler";
-import type { RackSkinId } from "./skins";
+import { type RackSkinId, SKIN_BY_ID, type SkinCanvasPalette } from "./skins";
+import type { CompiledWszSkin } from "./wsz/types";
 
 export type { ModuleAccent };
 
@@ -27,6 +28,10 @@ export interface RackRuntimeContextValue {
   activeStageId: string | null;
   /** Active visual hardware skin */
   skin: RackSkinId;
+  /** Compiled Winamp .wsz skin when active (null for built-in hardware skins) */
+  wszSkin: CompiledWszSkin | null;
+  /** Resolved canvas & SVG hardware palette (from active .wsz or built-in skin) */
+  canvasPalette: SkinCanvasPalette;
   /** Remaining seconds during Play Demo raw-preview intro (null when inactive) */
   demoRevealSecLeft: number | null;
   /** Immediately engages processed rack during raw preview */
@@ -52,6 +57,8 @@ export const RackRuntimeContext = createContext<RackRuntimeContextValue>({
   registerVarSetter: () => () => {},
   activeStageId: null,
   skin: "studio",
+  wszSkin: null,
+  canvasPalette: SKIN_BY_ID.studio.canvas,
   demoRevealSecLeft: null,
   onEngageNow: () => {},
 });
