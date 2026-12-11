@@ -167,6 +167,7 @@ export default {
             },
             body: JSON.stringify({
               model,
+              ...(model.includes("gemini-4") ? { reasoning_effort: "low" } : {}),
               messages: buildMessages(body, prompt, isEditRequested),
               stream: true,
             }),

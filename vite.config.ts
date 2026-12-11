@@ -133,6 +133,7 @@ User request: "${prompt}"
 
               const stream = await gateway.chat.completions.create({
                 model,
+                ...(model.includes("gemini-4") ? { reasoning_effort: "low" as const } : {}),
                 messages,
                 stream: true,
               });
