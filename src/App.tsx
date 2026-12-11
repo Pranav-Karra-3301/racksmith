@@ -710,6 +710,9 @@ export function App() {
   const handleResetBlank = useCallback(() => {
     abortRef.current?.abort();
     autoEngageAtSecRef.current = null;
+    setDemoRevealSecLeft(null);
+    dspEngine.pause();
+    setIsPlaying(false);
     pushRackHistory();
     setIsStreaming(false);
     setStreamPhase("idle");

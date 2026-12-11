@@ -1,4 +1,4 @@
-import { Headphones, X } from "lucide-react";
+import { X } from "lucide-react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import type { RackSkinId } from "../lib/skins";
@@ -294,17 +294,10 @@ export function EarbudsModal({ open, onClose, skin }: EarbudsModalProps) {
           >
             Best with Earbuds
           </h2>
-          <p
-            className={`mx-auto mt-1.5 max-w-[260px] text-[13px] leading-[1.38] ${
-              isLight ? "text-black/60" : "text-white/65"
-            }`}
-          >
-            Spatial chorus, 4-stage phaser &amp; stereo hall reverb shine on headphones.
-          </p>
         </div>
 
         {/* Full-Size Real 3D AirPods Pro 3 GLB Showcase */}
-        <div className="relative mx-auto my-2 h-[224px] w-full select-none">
+        <div className="relative mx-auto my-3 h-[232px] w-full select-none">
           {loadFailed ? (
             <AirPodsLoadingFallback />
           ) : (
@@ -338,17 +331,13 @@ export function EarbudsModal({ open, onClose, skin }: EarbudsModalProps) {
         </div>
 
         <div
-          className={`mx-auto mb-4 flex items-center justify-center gap-4 text-[11px] font-medium ${
+          className={`mx-auto mb-4 flex items-center justify-center text-[11.5px] font-medium ${
             isLight ? "text-black/65" : "text-white/70"
           }`}
         >
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
             48kHz Stereo DSP
-          </span>
-          <span className="opacity-35">·</span>
-          <span className="inline-flex items-center gap-1">
-            <Headphones className="h-3 w-3 opacity-80" />L / R Wide Stage
           </span>
         </div>
 
@@ -363,10 +352,6 @@ export function EarbudsModal({ open, onClose, skin }: EarbudsModalProps) {
         >
           Continue
         </button>
-
-        <p className={`mt-2.5 text-[11px] ${isLight ? "text-black/40" : "text-white/40"}`}>
-          Drag to spin · Press Space to play
-        </p>
       </div>
     </div>
   );
