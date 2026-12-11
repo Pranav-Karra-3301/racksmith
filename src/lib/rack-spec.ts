@@ -18,7 +18,7 @@ const noop = () => null;
 const KnobSpec = defineComponent({
   name: "Knob",
   description:
-    "Rotary studio hardware encoder bound two-way to any reactive numeric $variable. param identifies the local DSP stage parameter (e.g. freq, gain, q, mix, drive, tone, time, feedback, damp, threshold, ratio, lowGain, midFreq, midGain, highGain) and is compiled directly into WebAudio AudioParams.",
+    "Rotary studio hardware encoder bound two-way to any reactive numeric $variable. param identifies the local DSP stage parameter (e.g. freq, gain, q, mix, drive, tone, time, feedback, damp, decay, predelay, rate, depth, threshold, ratio, lowGain, midFreq, midGain, highGain) and is compiled directly into WebAudio AudioParams.",
   props: z.object({
     param: z.string(),
     label: z.string(),
@@ -59,7 +59,7 @@ const MeterSpec = defineComponent({
 const ModuleSpec = defineComponent({
   name: "Module",
   description:
-    "Anodized 500-series studio rack module that compiles directly into a live WebAudio DSP processing stage in series order. stageType selects the actual WebAudio node topology: highpass, lowpass, notch, peaking, lowshelf, highshelf, bandpass, eq3, saturator, compressor, delay, lofi, or gain.",
+    "Anodized 500-series studio rack module that compiles directly into a live WebAudio DSP processing stage in series order. stageType selects the actual WebAudio node topology: highpass, lowpass, notch, peaking, lowshelf, highshelf, bandpass, eq3, saturator, compressor, delay, reverb, chorus, lofi, or gain.",
   props: z.object({
     id: z.string(),
     name: z.string(),
@@ -129,7 +129,7 @@ export function getRackLibrarySpec(): LibrarySpec {
           components: ["Rack", "Module", "Note", "Groove"],
           notes: [
             "Always start with root = Rack(title, subtitle, signalTag, [modules...], [notes...]) — or pass a 6th argument `groove` when composing brand-new original music/beats!",
-            "Every Module compiles directly into real WebAudio nodes in exact series order! Choose stageType from: highpass, lowpass, notch, peaking, lowshelf, highshelf, bandpass, eq3, saturator, compressor, delay, lofi, gain.",
+            "Every Module compiles directly into real WebAudio nodes in exact series order! Choose stageType from: highpass, lowpass, notch, peaking, lowshelf, highshelf, bandpass, eq3, saturator, compressor, delay, reverb, chorus, lofi, gain.",
             "Groove(title, bpm, instrument, drumStyle, melody, bass, chords, swing) synthesizes a brand-new 4-bar stereo track from scratch! instrument: marimba|brass|piano|rhodes|synth|chiptune|pluck|organ. drumStyle: swing|four-on-floor|boom-bap|bossa|chiptune|funk|none. melody & bass: 16 or 32 comma-separated note names like 'C5,E5,G5,.,A5' ('.' rest, '~' sustain). chords: 4 comma-separated bar chords like 'Cmaj7,Am7,Dm7,G7'. swing: 0..0.45.",
             "Keep module names crisp (<= 14 chars, e.g. \"HPF-95\", \"VISOR RING\", \"CANYON ECHO\", \"AM-94\", \"MASTER OUT\") so 500-series faceplates never truncate.",
           ],
@@ -139,7 +139,7 @@ export function getRackLibrarySpec(): LibrarySpec {
           components: ["Knob", "Toggle", "Meter"],
           notes: [
             "Bind every Knob and Toggle value to a unique reactive $variable (e.g. $hpfFreq, $visorFreq, $visorGain, $delayMs, $delayFb, $notch60Freq).",
-            "Use local stage param names matching stageType: highpass/lowpass/notch (freq, q), peaking/lowshelf/highshelf (freq, gain, q), bandpass (freq, q, mix, drive), eq3 (lowGain, midFreq, midGain, highGain), saturator (drive, tone, mix), compressor (threshold, ratio, makeup), delay (time, feedback, damp, mix), lofi (crackle, drive, tone, mix), gain (gain).",
+            "Use local stage param names matching stageType: highpass/lowpass/notch (freq, q), peaking/lowshelf/highshelf (freq, gain, q), bandpass (freq, q, mix, drive), eq3 (lowGain, midFreq, midGain, highGain), saturator (drive, tone, mix), compressor (threshold, ratio, makeup), delay (time, feedback, damp, mix), reverb (decay in s, predelay in ms, damp in Hz, mix in %), chorus (rate in Hz, depth in %, tone in Hz, mix in %), lofi (crackle, drive, tone, mix), gain (gain).",
             "Bind every Module bypassed prop to a unique reactive boolean like $bypassHpf = false.",
           ],
         },

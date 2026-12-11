@@ -27,6 +27,8 @@ export const DSP_STAGE_TYPES = [
   "saturator",
   "compressor",
   "delay",
+  "reverb",
+  "chorus",
   "lofi",
   "gain",
 ] as const;
@@ -54,7 +56,7 @@ export interface CompiledStageSpec {
   name: string;
   accent: ModuleAccent;
   stageType: DspStageType;
-  /** True when the AST specified an unrecognized stageType (e.g. "reverb") and runs as passthrough */
+  /** True when the AST specified an unrecognized stageType (e.g. "granular") and runs as passthrough */
   unsupported: boolean;
   /** Preserves the raw unrecognized stageType string when unsupported === true */
   requestedStageType?: string;
@@ -178,7 +180,7 @@ function resolveStageType(
       return { stageType: trimmed as DspStageType, unsupported: false };
     }
     if (trimmed.length > 0) {
-      // Explicit unrecognized stageType (e.g. "reverb", "chorus") -> honest passthrough flag!
+      // Explicit unrecognized stageType (e.g. "granular", "pitchshift") -> honest passthrough flag!
       return {
         stageType: "gain",
         unsupported: true,
@@ -194,6 +196,12 @@ function resolveStageType(
   if (lower.includes("lpf") || lower.includes("lowpass")) return { stageType: "lowpass", unsupported: false };
   if (lower.includes("delay") || lower.includes("echo") || lower.includes("slap")) {
     return { stageType: "delay", unsupported: false };
+  }
+  if (lower.includes("reverb") || lower.includes("hall") || lower.includes("plate") || lower.includes("verb")) {
+    return { stageType: "reverb", unsupported: false };
+  }
+  if (lower.includes("chorus") || lower.includes("flang") || lower.includes("shimmer") || lower.includes("ensemble")) {
+    return { stageType: "chorus", unsupported: false };
   }
   if (lower.includes("radio") || lower.includes("band")) return { stageType: "bandpass", unsupported: false };
   if (lower.includes("tape") || lower.includes("sat") || lower.includes("tube")) {
@@ -798,6 +806,31 @@ export function evaluateCompiledTransferCurveDb(
         }
         break;
       }
+      case "reverb": {
+        const mix = readNumParam(p, ["mix"], 36, 0, 100) / 100;
+        const damp = readNumParam(p, ["damp", "tone"], 6200, 1200, 14000);
+        if (mix > 0.04) {
+          const bodyOct = Math.log2(freqHz / 420);
+          db += mix * 1.35 * Math.exp(-(bodyOct * bodyOct) / 1.6);
+          if (damp < 13000) {
+            db += biquadMagDb("lowpass", freqHz, damp, 0.65) * mix * 0.42;
+          }
+        }
+        break;
+      }
+      case "chorus": {
+        const mix = readNumParam(p, ["mix"], 48, 0, 100) / 100;
+        const depth = readNumParam(p, ["depth"], 55, 0, 100) / 100;
+        const tone = readNumParam(p, ["tone", "damp"], 9500, 1500, 16000);
+        if (mix > 0.04) {
+          const shimmer = Math.cos(Math.log2(Math.max(40, freqHz) / 180) * Math.PI * 1.8);
+          db += shimmer * mix * depth * 1.1;
+          if (tone < 15000) {
+            db += biquadMagDb("lowpass", freqHz, tone, 0.7) * mix * 0.3;
+          }
+        }
+        break;
+      }
       case "gain": {
         const g = readNumParam(p, ["gain", "outputGain"], 0, -18, 15);
         db += g * 0.45;
@@ -821,7 +854,12 @@ export function isCreativeFxGraph(graph: CompiledGraphSpec): boolean {
   const active = graph.stages.filter((s) => !s.bypassed && !s.unsupported);
   if (
     active.some(
-      (s) => s.stageType === "bandpass" || s.stageType === "delay" || s.stageType === "lofi",
+      (s) =>
+        s.stageType === "bandpass" ||
+        s.stageType === "delay" ||
+        s.stageType === "reverb" ||
+        s.stageType === "chorus" ||
+        s.stageType === "lofi",
     )
   ) {
     return true;
@@ -884,13 +922,21 @@ export function summarizeCreativeTopology(graph: CompiledGraphSpec): CreativeTop
 
   const bandwidthLabel = `${formatCompactHz(lowHz)}–${formatCompactHz(highHz)}`;
 
+  const reverbStage = active.find((s) => s.stageType === "reverb");
+  const chorusStage = active.find((s) => s.stageType === "chorus");
   const delayStage = active.find((s) => s.stageType === "delay");
   const lofiStage = active.find((s) => s.stageType === "lofi");
   const bpStage = active.find((s) => s.stageType === "bandpass");
   const satStage = active.find((s) => s.stageType === "saturator");
 
   let fxTag = "CREATIVE FX";
-  if (delayStage) {
+  if (reverbStage) {
+    const decay = readNumParam(reverbStage.params, ["decay", "size", "time"], 2.2, 0.3, 6.0);
+    fxTag = `REVERB ${decay.toFixed(1)}s`;
+  } else if (chorusStage) {
+    const rate = readNumParam(chorusStage.params, ["rate", "freq"], 1.2, 0.1, 6.0);
+    fxTag = `CHORUS ${rate.toFixed(1)}Hz`;
+  } else if (delayStage) {
     const ms = Math.round(readNumParam(delayStage.params, ["time", "delayMs"], 140, 10, 1400));
     fxTag = `DELAY ${ms}ms`;
   } else if (lofiStage) {

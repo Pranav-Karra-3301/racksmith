@@ -2,6 +2,8 @@ export type PresetRackId = "clean-podcast" | "warm-analog" | "broadcast-voice";
 export type EditPatchId =
   | "am-radio"
   | "canyon-echo"
+  | "hall-reverb"
+  | "stereo-chorus"
   | "tape-crush"
   | "lofi-vinyl"
   | "surgical-dehum"
@@ -534,6 +536,44 @@ export function buildEditModePatch(
       ].join("\n");
     }
 
+    case "hall-reverb": {
+      const nextModules = insertModuleBeforeOutput(shape.modules, "modReverb");
+      const nextNotes = appendUnique(shape.notes, "noteReverb");
+      return [
+        `root = Rack("${baseTitle} · Studio Hall", "Mid-loop patch: stereo algorithmic ConvolverNode hall reverb", "48kHz · PATCHED", [${nextModules.join(", ")}], [${nextNotes.join(", ")}])`,
+        `$bypassReverb = false`,
+        `$revDecay = 2.6`,
+        `$revPredelay = 22`,
+        `$revDamp = 6400`,
+        `$revMix = 36`,
+        `modReverb = Module("reverb", "LEX HALL", "violet", "reverb", $bypassReverb, [kRevDecay, kRevPre, kRevDamp, kRevMix])`,
+        `kRevDecay = Knob("decay", "DECAY", "s", 0.4, 6.0, 0.2, $revDecay)`,
+        `kRevPre = Knob("predelay", "PRE-DELAY", "ms", 0, 140, 2, $revPredelay)`,
+        `kRevDamp = Knob("damp", "DAMPING", "Hz", 1500, 14000, 100, $revDamp)`,
+        `kRevMix = Knob("mix", "WET MIX", "%", 0, 100, 1, $revMix)`,
+        `noteReverb = Note("HALL 2.6s", "Spliced real stereo ConvolverNode hall IR")`,
+      ].join("\n");
+    }
+
+    case "stereo-chorus": {
+      const nextModules = insertModuleBeforeOutput(shape.modules, "modChorus");
+      const nextNotes = appendUnique(shape.notes, "noteChorus");
+      return [
+        `root = Rack("${baseTitle} · BBD Chorus", "Mid-loop patch: dual quadrature-LFO stereo analog chorus", "48kHz · PATCHED", [${nextModules.join(", ")}], [${nextNotes.join(", ")}])`,
+        `$bypassChorus = false`,
+        `$chorusRate = 1.2`,
+        `$chorusDepth = 60`,
+        `$chorusTone = 9600`,
+        `$chorusMix = 48`,
+        `modChorus = Module("chorus", "BBD CHORUS", "cyan", "chorus", $bypassChorus, [kChorusRate, kChorusDepth, kChorusTone, kChorusMix])`,
+        `kChorusRate = Knob("rate", "LFO RATE", "Hz", 0.1, 5.5, 0.1, $chorusRate)`,
+        `kChorusDepth = Knob("depth", "DEPTH", "%", 0, 100, 1, $chorusDepth)`,
+        `kChorusTone = Knob("tone", "BBD TONE", "Hz", 1800, 15000, 100, $chorusTone)`,
+        `kChorusMix = Knob("mix", "CHORUS MIX", "%", 0, 100, 1, $chorusMix)`,
+        `noteChorus = Note("CHORUS 1.2Hz", "Spliced dual-LFO stereo BBD modulation")`,
+      ].join("\n");
+    }
+
     case "tape-crush": {
       const nextModules = insertModuleBeforeOutput(shape.modules, "modTape");
       const nextNotes = appendUnique(shape.notes, "noteTapeCrush");
@@ -657,7 +697,7 @@ export function resolveDemoOpenUIResponse(input: {
     hasExisting &&
     (mode === "edit" ||
       lower.startsWith("+") ||
-      /\b(add|more|less|patch|splice|warmer|brighter|darker|radio|vinyl|lofi|lo-fi|crackle|crush|de-mud|demud|notch|echo|delay|slapback|canyon|tighten|tweak|boost|cut|strip|fix|remove)\b/.test(
+      /\b(add|more|less|patch|splice|warmer|brighter|darker|radio|vinyl|lofi|lo-fi|crackle|crush|de-mud|demud|notch|echo|delay|slapback|canyon|reverb|hall|plate|cathedral|chorus|shimmer|flange|tighten|tweak|boost|cut|strip|fix|remove)\b/.test(
         lower,
       ));
 
@@ -665,13 +705,24 @@ export function resolveDemoOpenUIResponse(input: {
     // Check compositional multi-stage edit requests (e.g. "surgical 60Hz hum notch + slapback delay")!
     const wantsNotch = /(notch|60\s*hz|50\s*hz|hum)/.test(lower);
     const wantsDelay = /(delay|echo|slapback|slap|canyon|cave|dub|tunnel)/.test(lower);
+    const wantsReverb = /(reverb|hall|plate|cathedral|chamber|ambient space|spacious)/.test(lower);
+    const wantsChorus = /(chorus|shimmer|80s wide|ensemble|detune|dreamy)/.test(lower);
     const wantsRadio = /(radio|am |90s|telephone|bandpass|vintage)/.test(lower);
     const wantsLofi = /(lofi|lo-fi|vinyl|crackle|dust|late[- ]?night|cassette)/.test(lower);
     const wantsTape = /(tape|warm|crush|saturat|drive|analog|tube|grit|dirty|thick)/.test(lower);
     const wantsMuffle = /(muffle|dark|lowpass|low-pass|underwater|wall|roll[- ]?off)/.test(lower);
 
     // Multi-stage compositional splice when prompt asks for 2+ distinct processors!
-    const multiCount = [wantsNotch, wantsDelay, wantsRadio, wantsLofi, wantsTape, wantsMuffle].filter(Boolean).length;
+    const multiCount = [
+      wantsNotch,
+      wantsDelay,
+      wantsReverb,
+      wantsChorus,
+      wantsRadio,
+      wantsLofi,
+      wantsTape,
+      wantsMuffle,
+    ].filter(Boolean).length;
     if (multiCount >= 2) {
       const shape = inspectRackRoot(currentProgram);
       const baseTitle = shape.title.split(" · ")[0];
@@ -770,6 +821,40 @@ export function resolveDemoOpenUIResponse(input: {
           `noteDelay = Note("ECHO ${ms}ms", "Live recursive feedback DelayNode spliced")`,
         );
       }
+      if (wantsChorus) {
+        nextModules = insertModuleBeforeOutput(nextModules, "modChorus");
+        nextNotes = appendUnique(nextNotes, "noteChorus");
+        stmts.push(
+          `$bypassChorus = false`,
+          `$chorusRate = 1.1`,
+          `$chorusDepth = 62`,
+          `$chorusMix = 48`,
+          `modChorus = Module("chorus", "BBD CHORUS", "cyan", "chorus", $bypassChorus, [kChorusRate, kChorusDepth, kChorusMix])`,
+          `kChorusRate = Knob("rate", "LFO RATE", "Hz", 0.1, 5.5, 0.1, $chorusRate)`,
+          `kChorusDepth = Knob("depth", "DEPTH", "%", 0, 100, 1, $chorusDepth)`,
+          `kChorusMix = Knob("mix", "CHORUS MIX", "%", 0, 100, 1, $chorusMix)`,
+          `noteChorus = Note("CHORUS 1.1Hz", "Wide quadrature stereo BBD shimmer spliced")`,
+        );
+      }
+      if (wantsReverb) {
+        const isBig = /(cathedral|church|arena|huge|ambient|dreamy)/.test(lower);
+        const decay = isBig ? 4.2 : 2.2;
+        nextModules = insertModuleBeforeOutput(nextModules, "modReverb");
+        nextNotes = appendUnique(nextNotes, "noteReverb");
+        stmts.push(
+          `$bypassReverb = false`,
+          `$revDecay = ${decay}`,
+          `$revPredelay = ${isBig ? 34 : 18}`,
+          `$revDamp = ${isBig ? 5400 : 7200}`,
+          `$revMix = ${isBig ? 46 : 34}`,
+          `modReverb = Module("reverb", "${isBig ? "CATHEDRAL" : "LEX HALL"}", "violet", "reverb", $bypassReverb, [kRevDecay, kRevPre, kRevDamp, kRevMix])`,
+          `kRevDecay = Knob("decay", "DECAY", "s", 0.4, 6.0, 0.2, $revDecay)`,
+          `kRevPre = Knob("predelay", "PRE-DELAY", "ms", 0, 140, 2, $revPredelay)`,
+          `kRevDamp = Knob("damp", "DAMPING", "Hz", 1500, 14000, 100, $revDamp)`,
+          `kRevMix = Knob("mix", "WET MIX", "%", 0, 100, 1, $revMix)`,
+          `noteReverb = Note("VERB ${decay}s", "Stereo convolution hall IR spliced live")`,
+        );
+      }
 
       return {
         isEdit: true,
@@ -822,6 +907,12 @@ export function resolveDemoOpenUIResponse(input: {
         code: buildFaultPinPatch(currentProgram, { hz, label: `${hz}Hz HUM`, faultKind: "hum" }),
         isEdit: true,
       };
+    }
+    if (wantsReverb) {
+      return { code: buildEditModePatch(currentProgram, "hall-reverb"), isEdit: true };
+    }
+    if (wantsChorus) {
+      return { code: buildEditModePatch(currentProgram, "stereo-chorus"), isEdit: true };
     }
     if (wantsDelay) {
       return { code: buildEditModePatch(currentProgram, "canyon-echo"), isEdit: true };
@@ -1028,6 +1119,50 @@ export function resolveDemoOpenUIResponse(input: {
         `mOut = Meter("OUTPUT", "output")`,
         `noteSrc = Note("LIVE GROOVE", "Fresh 4-bar procedural track synthesized from scratch")`,
         `noteFx = Note("TAPE + ECHO", "Warm console glue + stereo echo tail")`,
+      ].join("\n"),
+    };
+  }
+  if (/(reverb|cathedral|hall|church|shoegaze|dreamy|chorus|shimmer|80s)/.test(lower)) {
+    return {
+      isEdit: false,
+      code: [
+        `root = Rack("Cathedral Shimmer Hall", "Lush BBD stereo chorus into sweeping 4.2s stereo convolution hall", "48kHz · SPACE", [modEq, modChorus, modReverb, modOut], [noteChorus, noteRev])`,
+        `$bypassEq = false`,
+        `$lowGain = 1.5`,
+        `$midFreq = 2400`,
+        `$midGain = 2`,
+        `$highGain = 3`,
+        `modEq = Module("eq", "SILK EQ-3", "emerald", "eq3", $bypassEq, [kLow, kMidFreq, kMidGain, kHigh])`,
+        `kLow = Knob("lowGain", "WARMTH", "dB", -12, 12, 0.5, $lowGain)`,
+        `kMidFreq = Knob("midFreq", "AIR HZ", "Hz", 400, 4500, 50, $midFreq)`,
+        `kMidGain = Knob("midGain", "PRESENCE", "dB", -12, 12, 0.5, $midGain)`,
+        `kHigh = Knob("highGain", "SHEEN", "dB", -12, 12, 0.5, $highGain)`,
+        `$bypassChorus = false`,
+        `$chorusRate = 0.8`,
+        `$chorusDepth = 64`,
+        `$chorusMix = 44`,
+        `modChorus = Module("chorus", "JUNO CHORUS", "cyan", "chorus", $bypassChorus, [kChRate, kChDepth, kChMix])`,
+        `kChRate = Knob("rate", "LFO RATE", "Hz", 0.1, 5.5, 0.1, $chorusRate)`,
+        `kChDepth = Knob("depth", "DEPTH", "%", 0, 100, 1, $chorusDepth)`,
+        `kChMix = Knob("mix", "MIX", "%", 0, 100, 1, $chorusMix)`,
+        `$bypassReverb = false`,
+        `$revDecay = 4.2`,
+        `$revPredelay = 32`,
+        `$revDamp = 5800`,
+        `$revMix = 46`,
+        `modReverb = Module("reverb", "CATHEDRAL", "violet", "reverb", $bypassReverb, [kRevDecay, kRevPre, kRevDamp, kRevMix])`,
+        `kRevDecay = Knob("decay", "DECAY", "s", 0.4, 6.0, 0.2, $revDecay)`,
+        `kRevPre = Knob("predelay", "PRE-DELAY", "ms", 0, 140, 2, $revPredelay)`,
+        `kRevDamp = Knob("damp", "DAMPING", "Hz", 1500, 14000, 100, $revDamp)`,
+        `kRevMix = Knob("mix", "WET MIX", "%", 0, 100, 1, $revMix)`,
+        `$bypassOut = false`,
+        `$outputGain = 1`,
+        `modOut = Module("output", "MASTER OUT", "amber", "gain", $bypassOut, [kOut, mIn, mOut])`,
+        `kOut = Knob("gain", "MAKEUP", "dB", -12, 12, 0.5, $outputGain)`,
+        `mIn = Meter("INPUT", "input")`,
+        `mOut = Meter("OUTPUT", "output")`,
+        `noteChorus = Note("CHORUS 0.8Hz", "Wide dual-LFO stereo BBD motion")`,
+        `noteRev = Note("HALL 4.2s", "True stereo ConvolverNode cathedral tail")`,
       ].join("\n"),
     };
   }

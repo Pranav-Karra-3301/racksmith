@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="chassis" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1e222b"/>
+      <stop offset="100%" stop-color="#101216"/>
+    </linearGradient>
+    <radialGradient id="cap" cx="35%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#3a404e"/>
+      <stop offset="55%" stop-color="#1d2129"/>
+      <stop offset="100%" stop-color="#111318"/>
+    </radialGradient>
+    <linearGradient id="arc" x1="12" y1="48" x2="52" y2="16" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f59e0b"/>
+      <stop offset="65%" stop-color="#fbbf24"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#chassis)" stroke="#333947" stroke-width="2.5"/>
+  <circle cx="9.5" cy="9.5" r="2" fill="#2c3240"/>
+  <circle cx="54.5" cy="9.5" r="2" fill="#2c3240"/>
+  <circle cx="9.5" cy="54.5" r="2" fill="#2c3240"/>
+  <circle cx="54.5" cy="54.5" r="2" fill="#2c3240"/>
+  <!-- Inactive track arc -->
+  <path d="M 17.8 46.2 A 20 20 0 1 1 46.2 46.2" stroke="#252a35" stroke-width="4.5" stroke-linecap="round"/>
+  <!-- Illuminated amber-to-emerald LED arc -->
+  <path d="M 17.8 46.2 A 20 20 0 1 1 48.2 20.4" stroke="url(#arc)" stroke-width="4.5" stroke-linecap="round"/>
+  <!-- Machined rotary encoder cap -->
+  <circle cx="32" cy="32" r="13.5" fill="url(#cap)" stroke="#464d5c" stroke-width="1.5"/>
+  <circle cx="32" cy="32" r="10.2" fill="none" stroke="#ffffff" stroke-opacity="0.06" stroke-width="1"/>
+  <!-- Illuminated pointer notch -->
+  <line x1="32" y1="32" x2="40.5" y2="23.5" stroke="#fbbf24" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="32" cy="32" r="2.2" fill="#0d0f13"/>
+</svg>

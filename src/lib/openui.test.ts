@@ -104,6 +104,16 @@ function createInstrumentedAudioContext() {
         reduction: 0,
       }),
     createDelay: () => makeNode({ delayTime: makeParam(0) }),
+    createConvolver: () => makeNode({ buffer: null, normalize: true }),
+    createOscillator: () =>
+      makeNode({
+        type: "sine",
+        frequency: makeParam(440),
+        detune: makeParam(0),
+        start: () => {},
+        stop: () => {},
+      }),
+    createChannelMerger: () => makeNode({}),
     createAnalyser: () =>
       makeNode({
         fftSize: 2048,
@@ -154,6 +164,8 @@ describe("Racksmith OpenUI Lang library & dynamic DSP prompt contract", () => {
     expect(systemPrompt).toContain("Note(");
     expect(systemPrompt).toContain("highpass");
     expect(systemPrompt).toContain("delay");
+    expect(systemPrompt).toContain("reverb");
+    expect(systemPrompt).toContain("chorus");
     expect(systemPrompt).toContain("notch");
     expect(systemPrompt).toContain("saturator");
     expect(systemPrompt).toContain("1969 Apollo capsule");
@@ -226,6 +238,8 @@ describe("Racksmith OpenUI Lang library & dynamic DSP prompt contract", () => {
     const editIds: EditPatchId[] = [
       "am-radio",
       "canyon-echo",
+      "hall-reverb",
+      "stereo-chorus",
       "tape-crush",
       "lofi-vinyl",
       "surgical-dehum",
@@ -372,25 +386,47 @@ describe("Honest DSP Telemetry, Passthrough Flagging & Direction-Aware Fault Eva
     engine.dispose();
   });
 
-  it("flags unknown LLM stageType (e.g. 'reverb') as unsupported PASSTHROUGH instead of failing silently", () => {
-    const programWithReverb = [
-      `root = Rack("Hall Space", "Experimental reverb stage", "48kHz · CUSTOM", [modRev, modOut], [noteRev])`,
-      `$bypassRev = false`,
-      `$revSize = 72`,
-      `modRev = Module("hall_rev", "HALL REVERB", "violet", "reverb", $bypassRev, [kRevSize])`,
-      `kRevSize = Knob("size", "ROOM SIZE", "%", 0, 100, 1, $revSize)`,
+  it("compiles & instantiates REAL stereo ConvolverNode reverb and quadrature-LFO BBD chorus stages", () => {
+    const resolved = resolveDemoOpenUIResponse({
+      prompt: "cathedral reverb and 80s stereo chorus",
+      mode: "build",
+    });
+    expect(resolved.isEdit).toBe(false);
+    const parsed = expectCleanParse(resolved.code, "dsp:reverb+chorus");
+    const graph = compileRackGraph(parsed, parsed.stateDeclarations);
+
+    expect(graph.stages.map((s) => s.stageType)).toEqual(["eq3", "chorus", "reverb", "gain"]);
+    expect(graph.stages.every((s) => !s.unsupported)).toBe(true);
+    expect(isCreativeFxGraph(graph)).toBe(true);
+    expect(summarizeCreativeTopology(graph).fxTag).toBe("REVERB 4.2s");
+
+    const mock = createInstrumentedAudioContext();
+    const engine = new DspEngine(() => mock.ctx);
+    engine.syncGraph(graph);
+    // 2 chain bus + eq3(7) + chorus(13) + reverb(10) + gain(6) = 38 real WebAudio nodes!
+    expect(engine.getInstantiatedNodeCount()).toBe(38);
+    engine.dispose();
+  });
+
+  it("flags unknown LLM stageType (e.g. 'granular') as unsupported PASSTHROUGH instead of failing silently", () => {
+    const programWithUnknown = [
+      `root = Rack("Grain Space", "Experimental granular stage", "48kHz · CUSTOM", [modGrain, modOut], [noteGrain])`,
+      `$bypassGrain = false`,
+      `$grainSize = 72`,
+      `modGrain = Module("grain_fx", "GRAIN CLOUD", "violet", "granular", $bypassGrain, [kGrainSize])`,
+      `kGrainSize = Knob("size", "GRAIN SIZE", "%", 0, 100, 1, $grainSize)`,
       `$bypassOut = false`,
       `$outputGain = 0`,
       `modOut = Module("output", "MASTER OUT", "amber", "gain", $bypassOut, [kOut])`,
       `kOut = Knob("gain", "GAIN", "dB", -12, 12, 0.5, $outputGain)`,
-      `noteRev = Note("REVERB", "Unsupported stage should render as honest passthrough")`,
+      `noteGrain = Note("GRANULAR", "Unsupported stage should render as honest passthrough")`,
     ].join("\n");
 
-    const parsed = expectCleanParse(programWithReverb, "unsupported:reverb");
+    const parsed = expectCleanParse(programWithUnknown, "unsupported:granular");
     const graph = compileRackGraph(parsed, parsed.stateDeclarations);
 
     expect(graph.stages[0].unsupported).toBe(true);
-    expect(graph.stages[0].requestedStageType).toBe("reverb");
+    expect(graph.stages[0].requestedStageType).toBe("granular");
     expect(graph.stages[1].unsupported).toBe(false);
 
     // Unsupported stage contributes 0 dB flat transfer curve

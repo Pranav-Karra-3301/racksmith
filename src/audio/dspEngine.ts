@@ -172,6 +172,84 @@ function createVinylCrackleBuffer(ctx: BaseAudioContext): AudioBuffer {
   return buf;
 }
 
+const reverbIrCache = new WeakMap<BaseAudioContext, Map<string, AudioBuffer>>();
+
+/**
+ * Generates (and caches per AudioContext + quantized decay) a studio-grade stereo
+ * algorithmic Hall/Plate impulse response with early reflections + warm diffuse tail.
+ */
+function getStereoReverbIR(ctx: BaseAudioContext, decaySec: number): AudioBuffer {
+  const safeDecay = clamp(decaySec, 0.3, 6.0);
+  const quantKey = `${ctx.sampleRate}:${Math.round(safeDecay * 4)}`;
+  let ctxMap = reverbIrCache.get(ctx);
+  if (!ctxMap) {
+    ctxMap = new Map<string, AudioBuffer>();
+    reverbIrCache.set(ctx, ctxMap);
+  }
+  const cached = ctxMap.get(quantKey);
+  if (cached) return cached;
+
+  const sr = ctx.sampleRate;
+  const duration = clamp(safeDecay * 1.12, 0.4, 6.4);
+  const len = Math.floor(sr * duration);
+  const buf = ctx.createBuffer(2, len, sr);
+
+  // Asymmetric early reflections (first ~58ms) for believable room/hall depth
+  const earlyTaps = [
+    { ms: 8.5, gainL: 0.42, gainR: 0.14 },
+    { ms: 14.2, gainL: 0.16, gainR: 0.38 },
+    { ms: 21.7, gainL: 0.31, gainR: 0.12 },
+    { ms: 29.4, gainL: 0.11, gainR: 0.29 },
+    { ms: 37.8, gainL: 0.24, gainR: 0.17 },
+    { ms: 46.1, gainL: 0.13, gainR: 0.22 },
+    { ms: 55.3, gainL: 0.18, gainR: 0.15 },
+  ];
+
+  for (let ch = 0; ch < 2; ch++) {
+    const data = buf.getChannelData(ch);
+    let seed = ch === 0 ? 192837465 : 987654321;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+
+    // Soft one-pole darkening across the diffuse tail so reverb sounds silky, never harsh
+    let lp1 = 0;
+    let lp2 = 0;
+    const attackSamples = Math.max(1, Math.floor(sr * 0.014));
+
+    for (let i = 0; i < len; i++) {
+      const t = i / sr;
+      const white = rand() * 2 - 1;
+      // Progressive HF absorption as tail decays (just like air + walls in a real hall)
+      const alpha = 0.28 + 0.42 * Math.exp(-t / Math.max(0.35, safeDecay * 0.55));
+      lp1 += alpha * (white - lp1);
+      lp2 += alpha * 0.85 * (lp1 - lp2);
+
+      const env = Math.exp((-4.6 * t) / safeDecay) * Math.pow(Math.max(0, 1 - i / len), 1.35);
+      const fadeIn = i < attackSamples ? i / attackSamples : 1;
+      data[i] = lp2 * env * fadeIn * 0.62;
+    }
+
+    for (const tap of earlyTaps) {
+      const idx = Math.floor((tap.ms / 1000) * sr);
+      if (idx >= 0 && idx < len - 1) {
+        const g = ch === 0 ? tap.gainL : tap.gainR;
+        data[idx] += g * 0.48;
+        data[idx + 1] += g * 0.22;
+      }
+    }
+  }
+
+  // Keep per-context cache bounded cleanly
+  if (ctxMap.size > 24) {
+    const firstKey = ctxMap.keys().next().value;
+    if (firstKey) ctxMap.delete(firstKey);
+  }
+  ctxMap.set(quantKey, buf);
+  return buf;
+}
+
 /**
  * Instantiates ONE real WebAudio DSP processing stage matching an OpenUI Module's stageType!
  * Every stage supports smooth per-module bypass crossfading without glitching the audio stream.
@@ -191,7 +269,7 @@ function instantiateStage(
   const bypassDry = ctx.createGain();
   const bypassWet = ctx.createGain();
   const nodesToDisconnect: AudioNode[] = [input, output, bypassDry, bypassWet];
-  const sourcesToStop: AudioBufferSourceNode[] = [];
+  const sourcesToStop: Array<AudioBufferSourceNode | OscillatorNode> = [];
 
   input.connect(bypassDry);
   bypassDry.connect(output);
@@ -220,7 +298,7 @@ function instantiateStage(
     }
   };
 
-  // Explicit unity passthrough for any unsupported stageType emitted by a live LLM (e.g. "reverb")
+  // Explicit unity passthrough for any unsupported stageType emitted by a live LLM (e.g. "granular")
   if (spec.unsupported) {
     input.connect(bypassWet);
     return {
@@ -533,6 +611,150 @@ function instantiateStage(
           setSmooth(dampLP.frequency, damp, now, immediate);
           setSmooth(dryPath.gain, 1 - mix * 0.45, now, immediate);
           setSmooth(wetPath.gain, mix * 0.95, now, immediate);
+        },
+        dispose: cleanupAll,
+      };
+    }
+
+    case "reverb": {
+      // True stereo algorithmic convolution reverb: pre-delay -> ConvolverNode -> warm HF damping -> wet/dry blend
+      const dryPath = ctx.createGain();
+      const wetPath = ctx.createGain();
+      const predelayNode = ctx.createDelay(0.25);
+      const convolver = ctx.createConvolver();
+      const dampLP = ctx.createBiquadFilter();
+      dampLP.type = "lowpass";
+      dampLP.Q.value = 0.6;
+      const tailHP = ctx.createBiquadFilter();
+      tailHP.type = "highpass";
+      tailHP.frequency.value = 110;
+      tailHP.Q.value = 0.7;
+
+      const initDecay = readNum(spec.params, ["decay", "size", "time"], 2.2, 0.3, 6.0);
+      let lastQuantDecay = Math.round(initDecay * 4);
+      convolver.buffer = getStereoReverbIR(ctx, initDecay);
+
+      input.connect(dryPath);
+      dryPath.connect(bypassWet);
+
+      input.connect(predelayNode);
+      predelayNode.connect(convolver);
+      convolver.connect(tailHP);
+      tailHP.connect(dampLP);
+      dampLP.connect(wetPath);
+      wetPath.connect(bypassWet);
+
+      nodesToDisconnect.push(dryPath, wetPath, predelayNode, convolver, tailHP, dampLP);
+
+      return {
+        id: spec.id,
+        stageType: "reverb",
+        unsupported: false,
+        input,
+        output,
+        instantiatedNodeCount: nodesToDisconnect.length + sourcesToStop.length,
+        update: (st, now, immediate) => {
+          setBypassMix(st.bypassed, now, immediate);
+          const p = st.params;
+          // Normalize percentage-style `size` (0..100) cleanly into seconds if emitted by an LLM
+          const rawDecay = readNum(p, ["decay", "time"], -1, -1, 6.0);
+          const decaySec =
+            rawDecay > 0
+              ? clamp(rawDecay, 0.3, 6.0)
+              : 0.45 + (readNum(p, ["size"], 45, 0, 100) / 100) * 4.55;
+          const quant = Math.round(decaySec * 4);
+          if (quant !== lastQuantDecay) {
+            lastQuantDecay = quant;
+            convolver.buffer = getStereoReverbIR(ctx, decaySec);
+          }
+
+          const predelayMs = readNum(p, ["predelay", "preDelay"], 18, 0, 160);
+          const damp = readNum(p, ["damp", "tone"], 6200, 1200, 14500);
+          const mix = readNum(p, ["mix"], 36, 0, 100) / 100;
+
+          setSmooth(predelayNode.delayTime, predelayMs / 1000, now, immediate, 0.02);
+          setSmooth(dampLP.frequency, damp, now, immediate);
+          setSmooth(dryPath.gain, 1 - mix * 0.42, now, immediate);
+          setSmooth(wetPath.gain, mix * 1.15, now, immediate);
+        },
+        dispose: cleanupAll,
+      };
+    }
+
+    case "chorus": {
+      // True dual-voice quadrature-modulated stereo BBD chorus (Juno / CE-2 style wide shimmer)
+      const dryPath = ctx.createGain();
+      const wetPath = ctx.createGain();
+      const delayL = ctx.createDelay(0.12);
+      const delayR = ctx.createDelay(0.12);
+      delayL.delayTime.value = 0.016;
+      delayR.delayTime.value = 0.021;
+
+      const lfo = ctx.createOscillator();
+      lfo.type = "sine";
+      lfo.frequency.value = 1.2;
+
+      const depthGainL = ctx.createGain();
+      const depthGainR = ctx.createGain();
+      depthGainL.gain.value = 0.003;
+      depthGainR.gain.value = -0.003;
+
+      const merger = ctx.createChannelMerger(2);
+      const toneLP = ctx.createBiquadFilter();
+      toneLP.type = "lowpass";
+      toneLP.Q.value = 0.65;
+
+      input.connect(dryPath);
+      dryPath.connect(bypassWet);
+
+      input.connect(delayL);
+      input.connect(delayR);
+      lfo.connect(depthGainL);
+      lfo.connect(depthGainR);
+      depthGainL.connect(delayL.delayTime);
+      depthGainR.connect(delayR.delayTime);
+
+      delayL.connect(merger, 0, 0);
+      delayR.connect(merger, 0, 1);
+      merger.connect(toneLP);
+      toneLP.connect(wetPath);
+      wetPath.connect(bypassWet);
+
+      lfo.start(0);
+      sourcesToStop.push(lfo);
+      nodesToDisconnect.push(
+        dryPath,
+        wetPath,
+        delayL,
+        delayR,
+        depthGainL,
+        depthGainR,
+        merger,
+        toneLP,
+      );
+
+      return {
+        id: spec.id,
+        stageType: "chorus",
+        unsupported: false,
+        input,
+        output,
+        instantiatedNodeCount: nodesToDisconnect.length + sourcesToStop.length,
+        update: (st, now, immediate) => {
+          setBypassMix(st.bypassed, now, immediate);
+          const p = st.params;
+          const rate = readNum(p, ["rate", "freq", "speed"], 1.2, 0.1, 6.0);
+          const depthPct = readNum(p, ["depth", "width"], 55, 0, 100) / 100;
+          const tone = readNum(p, ["tone", "damp"], 9500, 1500, 16000);
+          const mix = readNum(p, ["mix"], 48, 0, 100) / 100;
+
+          const swingSec = 0.0005 + depthPct * 0.0055;
+          setSmooth(lfo.frequency, rate, now, immediate, 0.025);
+          setSmooth(depthGainL.gain, swingSec, now, immediate, 0.025);
+          setSmooth(depthGainR.gain, -swingSec, now, immediate, 0.025);
+          setSmooth(toneLP.frequency, tone, now, immediate);
+          setSmooth(dryPath.gain, 1 - mix * 0.35, now, immediate);
+          setSmooth(wetPath.gain, mix * 0.92, now, immediate);
         },
         dispose: cleanupAll,
       };

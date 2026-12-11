@@ -22,7 +22,20 @@ interface RackApiRequest {
   editId?: EditPatchId;
 }
 
-const DEFAULT_MODEL = "google/gemini-4-neon-free";
+const BUILD_MODEL = "google/gemini-4-neon-free";
+const EDIT_MODEL = "google/gemini-4-hydrogen-free";
+const FALLBACK_MODEL = "google/gemini-3.6-flash-free";
+
+function getModelCandidates(envModel: string | undefined, isEditRequested: boolean): string[] {
+  const ordered = isEditRequested
+    ? [EDIT_MODEL, FALLBACK_MODEL, BUILD_MODEL]
+    : [BUILD_MODEL, EDIT_MODEL, FALLBACK_MODEL];
+  if (envModel && envModel.trim()) {
+    const custom = envModel.trim();
+    return [custom, ...ordered.filter((m) => m !== custom)];
+  }
+  return ordered;
+}
 
 let cachedSystemPrompt: string | null = null;
 function getSystemPrompt(): string {
@@ -138,7 +151,8 @@ export default {
       const hasKey = Boolean(env.THESYS_API_KEY);
       return Response.json({
         mode: hasKey ? "gateway" : "demo",
-        model: env.OPENUI_MODEL || DEFAULT_MODEL,
+        model: env.OPENUI_MODEL || BUILD_MODEL,
+        editModel: EDIT_MODEL,
       });
     }
 
@@ -156,33 +170,41 @@ export default {
           (body.mode === "edit" || Boolean(body.editId) || prompt.startsWith("+"));
 
         const apiKey = env.THESYS_API_KEY;
-        const model = env.OPENUI_MODEL || DEFAULT_MODEL;
+        const candidates = getModelCandidates(env.OPENUI_MODEL, isEditRequested);
+        const messages = buildMessages(body, prompt, isEditRequested);
 
         if (apiKey) {
-          const upstream = await fetch("https://api.thesys.dev/v1/chat/completions", {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${apiKey}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              model,
-              ...(model.includes("gemini-4") ? { reasoning_effort: "low" } : {}),
-              messages: buildMessages(body, prompt, isEditRequested),
-              stream: true,
-            }),
-          });
+          for (const model of candidates) {
+            try {
+              const upstream = await fetch("https://api.thesys.dev/v1/chat/completions", {
+                method: "POST",
+                headers: {
+                  Authorization: `Bearer ${apiKey}`,
+                  "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                  model,
+                  ...(model.includes("gemini-4-neon") ? { reasoning_effort: "low" } : {}),
+                  messages,
+                  stream: true,
+                }),
+              });
 
-          if (upstream.ok && upstream.body) {
-            return new Response(createSseToTextStream(upstream.body), {
-              status: 200,
-              headers: {
-                "Content-Type": "text/plain; charset=utf-8",
-                "Cache-Control": "no-cache",
-                "X-Racksmith-Mode": "gateway",
-                "X-Racksmith-Edit": isEditRequested ? "true" : "false",
-              },
-            });
+              if (upstream.ok && upstream.body) {
+                return new Response(createSseToTextStream(upstream.body), {
+                  status: 200,
+                  headers: {
+                    "Content-Type": "text/plain; charset=utf-8",
+                    "Cache-Control": "no-cache",
+                    "X-Racksmith-Mode": "gateway",
+                    "X-Racksmith-Model": model,
+                    "X-Racksmith-Edit": isEditRequested ? "true" : "false",
+                  },
+                });
+              }
+            } catch {
+              // Try next failover model in the chain
+            }
           }
         }
 

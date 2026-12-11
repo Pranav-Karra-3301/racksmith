@@ -21,6 +21,21 @@ interface RackApiRequest {
   editId?: EditPatchId;
 }
 
+const BUILD_MODEL = "google/gemini-4-neon-free";
+const EDIT_MODEL = "google/gemini-4-hydrogen-free";
+const FALLBACK_MODEL = "google/gemini-3.6-flash-free";
+
+function getModelCandidates(envModel: string | undefined, isEditRequested: boolean): string[] {
+  const ordered = isEditRequested
+    ? [EDIT_MODEL, FALLBACK_MODEL, BUILD_MODEL]
+    : [BUILD_MODEL, EDIT_MODEL, FALLBACK_MODEL];
+  if (envModel && envModel.trim()) {
+    const custom = envModel.trim();
+    return [custom, ...ordered.filter((m) => m !== custom)];
+  }
+  return ordered;
+}
+
 function readJsonBody(req: IncomingMessage): Promise<RackApiRequest> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -62,7 +77,8 @@ function racksmithApiPlugin(): Plugin {
         res.end(
           JSON.stringify({
             mode: hasKey ? "gateway" : "demo",
-            model: process.env.OPENUI_MODEL || "google/gemini-4-neon-free",
+            model: process.env.OPENUI_MODEL || BUILD_MODEL,
+            editModel: EDIT_MODEL,
           }),
         );
       },
@@ -101,8 +117,7 @@ function racksmithApiPlugin(): Plugin {
                 baseURL: "https://api.thesys.dev/v1",
               });
 
-              const model =
-                process.env.OPENUI_MODEL || "google/gemini-4-neon-free";
+              const candidates = getModelCandidates(process.env.OPENUI_MODEL, isEditRequested);
 
               const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
                 { role: "system", content: systemPrompt },
@@ -131,29 +146,40 @@ User request: "${prompt}"
                 });
               }
 
-              const stream = await gateway.chat.completions.create({
-                model,
-                ...(model.includes("gemini-4") ? { reasoning_effort: "low" as const } : {}),
-                messages,
-                stream: true,
-              });
+              for (const model of candidates) {
+                try {
+                  const stream = await gateway.chat.completions.create({
+                    model,
+                    ...(model.includes("gemini-4-neon") ? { reasoning_effort: "low" as const } : {}),
+                    messages,
+                    stream: true,
+                  });
 
-              res.statusCode = 200;
-              res.setHeader("Content-Type", "text/plain; charset=utf-8");
-              res.setHeader("Cache-Control", "no-cache");
-              res.setHeader("X-Racksmith-Mode", "gateway");
-              res.setHeader(
-                "X-Racksmith-Edit",
-                isEditRequested ? "true" : "false",
-              );
+                  res.statusCode = 200;
+                  res.setHeader("Content-Type", "text/plain; charset=utf-8");
+                  res.setHeader("Cache-Control", "no-cache");
+                  res.setHeader("X-Racksmith-Mode", "gateway");
+                  res.setHeader("X-Racksmith-Model", model);
+                  res.setHeader(
+                    "X-Racksmith-Edit",
+                    isEditRequested ? "true" : "false",
+                  );
 
-              for await (const chunk of stream) {
-                if (res.writableEnded) break;
-                const delta = chunk.choices[0]?.delta?.content;
-                if (delta) res.write(delta);
+                  for await (const chunk of stream) {
+                    if (res.writableEnded) break;
+                    const delta = chunk.choices[0]?.delta?.content;
+                    if (delta) res.write(delta);
+                  }
+                  res.end();
+                  return;
+                } catch {
+                  if (res.headersSent) {
+                    res.end();
+                    return;
+                  }
+                  // Try next failover model in the chain
+                }
               }
-              res.end();
-              return;
             }
 
             // Demo Mode: stream real OpenUI Lang token-by-token so <Renderer isStreaming /> animates live

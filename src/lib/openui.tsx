@@ -101,6 +101,8 @@ const STAGE_TYPE_LABEL: Record<DspStageType, string> = {
   saturator: "SHAPER",
   compressor: "DYNAMICS",
   delay: "DELAY LINE",
+  reverb: "HALL REVERB",
+  chorus: "BBD CHORUS",
   lofi: "LO-FI TAPE",
   gain: "GAIN BUS",
 };
@@ -117,6 +119,8 @@ const STAGE_FOOTER_CODE: Record<DspStageType, string> = {
   saturator: "SAT",
   compressor: "COMP",
   delay: "DELAY",
+  reverb: "VERB",
+  chorus: "CHOR",
   lofi: "LO-FI",
   gain: "OUT",
 };
@@ -133,6 +137,8 @@ const STAGE_CIRCUIT_SPEC: Record<DspStageType, string> = {
   saturator: "2× OS · WAVESHAPER",
   compressor: "SOFT-KNEE · OPTO",
   delay: "FEEDBACK · DELAY",
+  reverb: "STEREO IR · CONVOLVER",
+  chorus: "QUAD LFO · BBD STEREO",
   lofi: "TAPE LP · CRACKLE",
   gain: "SOFT-CLIP · BUS OUT",
 };
@@ -1035,7 +1041,7 @@ function SignalFlowPatchRail() {
 export const Knob = defineComponent({
   name: "Knob",
   description:
-    "Rotary studio hardware encoder bound two-way to any reactive numeric $variable. param identifies the local DSP stage parameter (freq, gain, q, mix, drive, tone, time, feedback, damp, threshold, ratio, lowGain, midFreq, midGain, highGain) compiled directly into WebAudio AudioParams.",
+    "Rotary studio hardware encoder bound two-way to any reactive numeric $variable. param identifies the local DSP stage parameter (freq, gain, q, mix, drive, tone, time, feedback, damp, decay, predelay, rate, depth, threshold, ratio, lowGain, midFreq, midGain, highGain) compiled directly into WebAudio AudioParams.",
   props: z.object({
     param: z.string(),
     label: z.string(),
@@ -1314,7 +1320,7 @@ function ModuleFaceplate({
 export const Module = defineComponent({
   name: "Module",
   description:
-    "Anodized 500-series studio rack module that compiles directly into a live WebAudio DSP processing stage in series order. stageType selects the WebAudio node topology: highpass, lowpass, notch, peaking, lowshelf, highshelf, bandpass, eq3, saturator, compressor, delay, lofi, or gain.",
+    "Anodized 500-series studio rack module that compiles directly into a live WebAudio DSP processing stage in series order. stageType selects the WebAudio node topology: highpass, lowpass, notch, peaking, lowshelf, highshelf, bandpass, eq3, saturator, compressor, delay, reverb, chorus, lofi, or gain.",
   props: z.object({
     id: z.string(),
     name: z.string(),

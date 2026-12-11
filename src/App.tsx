@@ -13,6 +13,7 @@ import {
   Pause,
   Play,
   Sparkles,
+  Undo2,
   Upload,
   Wand2,
   Zap,
@@ -68,6 +69,11 @@ interface ProofMetrics {
   clarityDeltaDb: number;
 }
 
+interface RackSnapshot {
+  program: string;
+  state: Record<string, unknown>;
+}
+
 export function App() {
   // Audio transport & clip state
   const [activeClipId, setActiveClipId] = useState<DemoClipId | "custom" | "generated">("podcast-mic");
@@ -99,6 +105,7 @@ export function App() {
   const [parseResult, setParseResult] = useState<ParseResult | null>(null);
   const [openuiErrors, setOpenuiErrors] = useState<OpenUIError[]>([]);
   const [liveState, setLiveState] = useState<Record<string, unknown>>({});
+  const [rackHistory, setRackHistory] = useState<RackSnapshot[]>([]);
   const [compiledGraph, setCompiledGraph] = useState<CompiledGraphSpec>(EMPTY_COMPILED_GRAPH);
   const [liveNodeCount, setLiveNodeCount] = useState<number>(0);
 
@@ -129,6 +136,8 @@ export function App() {
   const abortRef = useRef<AbortController | null>(null);
   const programRef = useRef<string>(program);
   programRef.current = program;
+  const liveStateRef = useRef<Record<string, unknown>>(liveState);
+  liveStateRef.current = liveState;
   const patchCounterRef = useRef<number>(0);
   const autoEngageAtSecRef = useRef<number | null>(null);
 
@@ -446,7 +455,40 @@ export function App() {
     dspEngine.seek(timeSec);
   }, []);
 
-  // Keyboard shortcuts: Space = Play/Pause, B = A/B Raw Bypass, I = Inspector
+  const pushRackHistory = useCallback((prevProgram: string, prevState: Record<string, unknown>) => {
+    if (!prevProgram.trim()) return;
+    setRackHistory((prev) => {
+      const top = prev[prev.length - 1];
+      if (top && top.program === prevProgram) return prev;
+      return [...prev.slice(-9), { program: prevProgram, state: { ...prevState } }];
+    });
+  }, []);
+
+  const handleUndoRack = useCallback(() => {
+    setRackHistory((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      abortRef.current?.abort();
+      setIsStreaming(false);
+      setStreamPhase("idle");
+      lastAppliedGrooveSigRef.current = null;
+      setRackSessionKey((k) => k + 1);
+      setPatchedIds(new Set());
+      setLastPatchLineCount(0);
+      setProgram(last.program);
+      setStateOverrides(
+        Object.keys(last.state).length > 0 ? { ...last.state, __patchRev: Date.now() } : undefined,
+      );
+      showToast(
+        prev.length > 1
+          ? `Restored previous rack · ${prev.length - 1} more in Undo history`
+          : "Restored previous rack",
+      );
+      return prev.slice(0, -1);
+    });
+  }, [showToast]);
+
+  // Keyboard shortcuts: Space = Play/Pause, B = A/B Raw Bypass, I = Inspector, ⌘Z/Ctrl+Z = Undo
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -456,6 +498,13 @@ export function App() {
           target.tagName === "TEXTAREA" ||
           target.isContentEditable)
       ) {
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "z") {
+        if (rackHistory.length > 0) {
+          e.preventDefault();
+          handleUndoRack();
+        }
         return;
       }
       if (e.code === "Space") {
@@ -471,7 +520,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleTogglePlay, handleToggleBypass]);
+  }, [handleTogglePlay, handleToggleBypass, handleUndoRack, rackHistory.length]);
 
   /**
    * Streams OpenUI Lang (full bespoke DSP graph OR live Edit-Mode splice via mergeStatements)
@@ -492,6 +541,7 @@ export function App() {
       abortRef.current = controller;
 
       const baseProgram = programRef.current;
+      pushRackHistory(baseProgram, liveStateRef.current);
       const clipContext = activeClipMeta
         ? `${activeClipMeta.name} (${activeClipMeta.issueTag}): ${activeClipMeta.description}`
         : activeClipId === "generated" && generatedGrooveMeta
@@ -563,9 +613,13 @@ export function App() {
 
         if (!usedFallback && res && res.body) {
           const modeHeader = res.headers.get("X-Racksmith-Mode");
+          const modelHeader = res.headers.get("X-Racksmith-Model");
           const editHeader = res.headers.get("X-Racksmith-Edit");
           if (modeHeader === "gateway" || modeHeader === "demo") {
             setStreamMode(modeHeader);
+          }
+          if (modelHeader) {
+            setActiveModel(modelHeader);
           }
           if (editHeader === "true" || editHeader === "false") {
             isEdit = editHeader === "true";
@@ -674,7 +728,15 @@ export function App() {
         }
       }
     },
-    [activeClipId, activeClipMeta, customClipName, generatedGrooveMeta, rawBypass, showToast],
+    [
+      activeClipId,
+      activeClipMeta,
+      customClipName,
+      generatedGrooveMeta,
+      pushRackHistory,
+      rawBypass,
+      showToast,
+    ],
   );
 
   const handlePromptSubmit = (e: React.FormEvent) => {
@@ -1198,6 +1260,21 @@ export function App() {
               </div>
 
               <button
+                type="button"
+                onClick={handleUndoRack}
+                disabled={rackHistory.length === 0}
+                title={
+                  rackHistory.length > 0
+                    ? `Undo last rack change (⌘Z · ${rackHistory.length} saved)`
+                    : "Undo last rack change (⌘Z)"
+                }
+                aria-label="Undo last rack change"
+                className="hw-button flex h-[36px] w-[36px] shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[#323743] text-[#d8d4cb] transition-all hover:border-amber-500/50 hover:text-amber-200 disabled:cursor-not-allowed disabled:opacity-35"
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+              </button>
+
+              <button
                 type="submit"
                 disabled={isStreaming || !promptInput.trim()}
                 className="font-display flex h-[36px] shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-amber-400/60 bg-gradient-to-b from-amber-500 to-amber-600 px-4 text-[11.5px] font-bold tracking-[0.08em] text-[#111214] uppercase shadow-[0_6px_18px_-6px_rgba(245,158,11,0.65)] transition-all hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
@@ -1336,6 +1413,7 @@ export function App() {
             setIntroOpen(false);
             autoEngageAtSecRef.current = null;
             abortRef.current?.abort();
+            pushRackHistory(programRef.current, liveStateRef.current);
             setIsStreaming(false);
             setStreamPhase("idle");
             setRackSessionKey((k) => k + 1);
