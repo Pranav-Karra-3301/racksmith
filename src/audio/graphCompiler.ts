@@ -27,7 +27,7 @@ export function assertNever(x: never): never {
 }
 
 export interface CompiledStageControl {
-  kind: "Knob" | "Toggle";
+  kind: "Knob" | "Fader" | "Toggle";
   param: string;
   varName: string | null;
   label: string;
@@ -422,7 +422,7 @@ export function compileRackGraph(
       const param = String(evalProp(ctrl.props.param, liveState, defaults) ?? "");
       if (!param) continue;
 
-      if (ctrl.typeName === "Knob") {
+      if (ctrl.typeName === "Knob" || ctrl.typeName === "Fader") {
         const min = Number(evalProp(ctrl.props.min, liveState, defaults) ?? 0);
         const max = Number(evalProp(ctrl.props.max, liveState, defaults) ?? 100);
         const step = Number(evalProp(ctrl.props.step, liveState, defaults) ?? 1);
@@ -441,7 +441,7 @@ export function compileRackGraph(
         );
         params[param] = clamped;
         controls.push({
-          kind: "Knob",
+          kind: ctrl.typeName,
           param,
           varName: extractVarName(ctrl.props.value),
           label: String(evalProp(ctrl.props.label, liveState, defaults) ?? param),
@@ -648,158 +648,158 @@ function biquadMagDb(
   return 10 * Math.log10(Math.max(1e-6, magSq));
 }
 
+/** Evaluates a single compiled DSP stage's frequency response (dB) at freqHz. */
+export function evaluateStageTransferCurveDb(freqHz: number, stage: CompiledStageSpec): number {
+  if (stage.bypassed || stage.unsupported) return 0;
+  const p = stage.params;
+  let db = 0;
+
+  switch (stage.stageType) {
+    case "highpass": {
+      const fc = readNumParam(p, ["freq", "hpfFreq", "cutoff"], 120, 20, 4000);
+      const q = readNumParam(p, ["q", "resonance"], Math.SQRT1_2, 0.3, 12);
+      if (fc > 22) db += 2 * biquadMagDb("highpass", freqHz, fc, q);
+      break;
+    }
+    case "lowpass": {
+      const fc = readNumParam(p, ["freq", "cutoff", "tone"], 6000, 120, 18000);
+      const q = readNumParam(p, ["q", "resonance"], 0.85, 0.3, 12);
+      if (fc < 17500) db += biquadMagDb("lowpass", freqHz, fc, q);
+      break;
+    }
+    case "notch":
+      db += biquadMagDb(
+        "notch",
+        freqHz,
+        readNumParam(p, ["freq", "cutoff"], 60, 25, 16000),
+        readNumParam(p, ["q", "resonance"], 8, 1, 24),
+      );
+      break;
+    case "peaking": {
+      const gain = readNumParam(p, ["gain", "midGain"], 0, -24, 18);
+      if (Math.abs(gain) > 0.05) {
+        db += biquadMagDb(
+          "peaking",
+          freqHz,
+          readNumParam(p, ["freq", "midFreq"], 1500, 35, 16000),
+          readNumParam(p, ["q"], 1.8, 0.3, 16),
+          gain,
+        );
+      }
+      break;
+    }
+    case "lowshelf": {
+      const gain = readNumParam(p, ["gain", "lowGain"], 0, -18, 15);
+      if (Math.abs(gain) > 0.05) {
+        db += biquadMagDb("lowshelf", freqHz, readNumParam(p, ["freq"], 180, 40, 1000), 0.75, gain);
+      }
+      break;
+    }
+    case "highshelf": {
+      const gain = readNumParam(p, ["gain", "highGain"], 0, -18, 15);
+      if (Math.abs(gain) > 0.05) {
+        db += biquadMagDb(
+          "highshelf",
+          freqHz,
+          readNumParam(p, ["freq"], 5500, 1500, 14000),
+          0.75,
+          gain,
+        );
+      }
+      break;
+    }
+    case "bandpass": {
+      const mix = readNumParam(p, ["mix", "radioMix"], 82, 0, 100) / 100;
+      if (mix > 0.01) {
+        const bpDb =
+          biquadMagDb(
+            "bandpass",
+            freqHz,
+            readNumParam(p, ["freq"], 1350, 200, 6000),
+            readNumParam(p, ["q"], 2.2, 0.5, 10),
+          ) + 3.5;
+        const blended = 1 - mix * 0.92 + mix * 10 ** (bpDb / 20);
+        db += 20 * Math.log10(Math.max(0.03, blended));
+      }
+      break;
+    }
+    case "eq3": {
+      const low = readNumParam(p, ["lowGain", "low"], 0, -18, 15);
+      const midF = readNumParam(p, ["midFreq"], 1800, 250, 6500);
+      const mid = readNumParam(p, ["midGain", "mid"], 0, -15, 15);
+      const high = readNumParam(p, ["highGain", "high"], 0, -15, 15);
+      if (Math.abs(low) > 0.05) db += biquadMagDb("lowshelf", freqHz, 220, 0.75, low);
+      if (Math.abs(mid) > 0.05) db += biquadMagDb("peaking", freqHz, midF, 1.4, mid);
+      if (Math.abs(high) > 0.05) db += biquadMagDb("highshelf", freqHz, 5500, 0.75, high);
+      break;
+    }
+    case "saturator": {
+      const drive = readNumParam(p, ["drive", "tapeDrive"], 45, 0, 100) / 100;
+      const tone = readNumParam(p, ["tone"], 17500 - drive * 9200, 1200, 18000);
+      if (drive > 0.02) {
+        const oct = Math.log2(freqHz / 220);
+        db += drive * 1.8 * Math.exp(-(oct * oct) / 0.85);
+        if (tone < 16500)
+          db += biquadMagDb("lowpass", freqHz, tone, 0.65) * Math.min(1, drive * 1.15);
+      }
+      break;
+    }
+    case "lofi": {
+      const drive = readNumParam(p, ["drive", "tapeDrive"], 55, 0, 100) / 100;
+      const tone = readNumParam(p, ["tone"], 4200, 900, 14000);
+      const oct = Math.log2(freqHz / 240);
+      db +=
+        biquadMagDb("lowpass", freqHz, tone, 0.7) * 0.75 +
+        drive * 1.5 * Math.exp(-(oct * oct) / 0.9);
+      break;
+    }
+    case "delay": {
+      const mix = readNumParam(p, ["mix"], 30, 0, 100) / 100;
+      const timeMs = readNumParam(p, ["time"], 120, 10, 900);
+      const damp = readNumParam(p, ["damp"], 3800, 400, 14000);
+      if (mix > 0.05 && freqHz < damp) {
+        db += Math.cos((2 * Math.PI * freqHz * timeMs) / 1000) * mix * 1.4;
+      }
+      break;
+    }
+    case "reverb": {
+      const mix = readNumParam(p, ["mix"], 36, 0, 100) / 100;
+      const damp = readNumParam(p, ["damp", "tone"], 6200, 1200, 14000);
+      if (mix > 0.04) {
+        const oct = Math.log2(freqHz / 420);
+        db += mix * 1.35 * Math.exp(-(oct * oct) / 1.6);
+        if (damp < 13000) db += biquadMagDb("lowpass", freqHz, damp, 0.65) * mix * 0.42;
+      }
+      break;
+    }
+    case "chorus": {
+      const mix = readNumParam(p, ["mix"], 48, 0, 100) / 100;
+      const depth = readNumParam(p, ["depth"], 55, 0, 100) / 100;
+      const tone = readNumParam(p, ["tone", "damp"], 9500, 1500, 16000);
+      if (mix > 0.04) {
+        db += Math.cos(Math.log2(Math.max(40, freqHz) / 180) * Math.PI * 1.8) * mix * depth * 1.1;
+        if (tone < 15000) db += biquadMagDb("lowpass", freqHz, tone, 0.7) * mix * 0.3;
+      }
+      break;
+    }
+    case "gain":
+      db += readNumParam(p, ["gain", "outputGain"], 0, -18, 15) * 0.45;
+      break;
+    case "compressor":
+      break;
+    default:
+      assertNever(stage.stageType);
+  }
+
+  return clamp(db, -34, 18);
+}
+
 /** Evaluates summed frequency response (dB) of a compiled OpenUI DSP graph at freqHz. */
 export function evaluateCompiledTransferCurveDb(freqHz: number, graph: CompiledGraphSpec): number {
   let db = 0;
-
   for (const stage of graph.stages) {
-    if (stage.bypassed || stage.unsupported) continue;
-    const p = stage.params;
-
-    switch (stage.stageType) {
-      case "highpass": {
-        const fc = readNumParam(p, ["freq", "hpfFreq", "cutoff"], 120, 20, 4000);
-        const q = readNumParam(p, ["q", "resonance"], Math.SQRT1_2, 0.3, 12);
-        if (fc > 22) db += 2 * biquadMagDb("highpass", freqHz, fc, q);
-        break;
-      }
-      case "lowpass": {
-        const fc = readNumParam(p, ["freq", "cutoff", "tone"], 6000, 120, 18000);
-        const q = readNumParam(p, ["q", "resonance"], 0.85, 0.3, 12);
-        if (fc < 17500) db += biquadMagDb("lowpass", freqHz, fc, q);
-        break;
-      }
-      case "notch":
-        db += biquadMagDb(
-          "notch",
-          freqHz,
-          readNumParam(p, ["freq", "cutoff"], 60, 25, 16000),
-          readNumParam(p, ["q", "resonance"], 8, 1, 24),
-        );
-        break;
-      case "peaking": {
-        const gain = readNumParam(p, ["gain", "midGain"], 0, -24, 18);
-        if (Math.abs(gain) > 0.05) {
-          db += biquadMagDb(
-            "peaking",
-            freqHz,
-            readNumParam(p, ["freq", "midFreq"], 1500, 35, 16000),
-            readNumParam(p, ["q"], 1.8, 0.3, 16),
-            gain,
-          );
-        }
-        break;
-      }
-      case "lowshelf": {
-        const gain = readNumParam(p, ["gain", "lowGain"], 0, -18, 15);
-        if (Math.abs(gain) > 0.05) {
-          db += biquadMagDb(
-            "lowshelf",
-            freqHz,
-            readNumParam(p, ["freq"], 180, 40, 1000),
-            0.75,
-            gain,
-          );
-        }
-        break;
-      }
-      case "highshelf": {
-        const gain = readNumParam(p, ["gain", "highGain"], 0, -18, 15);
-        if (Math.abs(gain) > 0.05) {
-          db += biquadMagDb(
-            "highshelf",
-            freqHz,
-            readNumParam(p, ["freq"], 5500, 1500, 14000),
-            0.75,
-            gain,
-          );
-        }
-        break;
-      }
-      case "bandpass": {
-        const mix = readNumParam(p, ["mix", "radioMix"], 82, 0, 100) / 100;
-        if (mix > 0.01) {
-          const bpDb =
-            biquadMagDb(
-              "bandpass",
-              freqHz,
-              readNumParam(p, ["freq"], 1350, 200, 6000),
-              readNumParam(p, ["q"], 2.2, 0.5, 10),
-            ) + 3.5;
-          const blended = 1 - mix * 0.92 + mix * 10 ** (bpDb / 20);
-          db += 20 * Math.log10(Math.max(0.03, blended));
-        }
-        break;
-      }
-      case "eq3": {
-        const low = readNumParam(p, ["lowGain", "low"], 0, -18, 15);
-        const midF = readNumParam(p, ["midFreq"], 1800, 250, 6500);
-        const mid = readNumParam(p, ["midGain", "mid"], 0, -15, 15);
-        const high = readNumParam(p, ["highGain", "high"], 0, -15, 15);
-        if (Math.abs(low) > 0.05) db += biquadMagDb("lowshelf", freqHz, 220, 0.75, low);
-        if (Math.abs(mid) > 0.05) db += biquadMagDb("peaking", freqHz, midF, 1.4, mid);
-        if (Math.abs(high) > 0.05) db += biquadMagDb("highshelf", freqHz, 5500, 0.75, high);
-        break;
-      }
-      case "saturator": {
-        const drive = readNumParam(p, ["drive", "tapeDrive"], 45, 0, 100) / 100;
-        const tone = readNumParam(p, ["tone"], 17500 - drive * 9200, 1200, 18000);
-        if (drive > 0.02) {
-          const oct = Math.log2(freqHz / 220);
-          db += drive * 1.8 * Math.exp(-(oct * oct) / 0.85);
-          if (tone < 16500)
-            db += biquadMagDb("lowpass", freqHz, tone, 0.65) * Math.min(1, drive * 1.15);
-        }
-        break;
-      }
-      case "lofi": {
-        const drive = readNumParam(p, ["drive", "tapeDrive"], 55, 0, 100) / 100;
-        const tone = readNumParam(p, ["tone"], 4200, 900, 14000);
-        const oct = Math.log2(freqHz / 240);
-        db +=
-          biquadMagDb("lowpass", freqHz, tone, 0.7) * 0.75 +
-          drive * 1.5 * Math.exp(-(oct * oct) / 0.9);
-        break;
-      }
-      case "delay": {
-        const mix = readNumParam(p, ["mix"], 30, 0, 100) / 100;
-        const timeMs = readNumParam(p, ["time"], 120, 10, 900);
-        const damp = readNumParam(p, ["damp"], 3800, 400, 14000);
-        if (mix > 0.05 && freqHz < damp) {
-          db += Math.cos((2 * Math.PI * freqHz * timeMs) / 1000) * mix * 1.4;
-        }
-        break;
-      }
-      case "reverb": {
-        const mix = readNumParam(p, ["mix"], 36, 0, 100) / 100;
-        const damp = readNumParam(p, ["damp", "tone"], 6200, 1200, 14000);
-        if (mix > 0.04) {
-          const oct = Math.log2(freqHz / 420);
-          db += mix * 1.35 * Math.exp(-(oct * oct) / 1.6);
-          if (damp < 13000) db += biquadMagDb("lowpass", freqHz, damp, 0.65) * mix * 0.42;
-        }
-        break;
-      }
-      case "chorus": {
-        const mix = readNumParam(p, ["mix"], 48, 0, 100) / 100;
-        const depth = readNumParam(p, ["depth"], 55, 0, 100) / 100;
-        const tone = readNumParam(p, ["tone", "damp"], 9500, 1500, 16000);
-        if (mix > 0.04) {
-          db += Math.cos(Math.log2(Math.max(40, freqHz) / 180) * Math.PI * 1.8) * mix * depth * 1.1;
-          if (tone < 15000) db += biquadMagDb("lowpass", freqHz, tone, 0.7) * mix * 0.3;
-        }
-        break;
-      }
-      case "gain":
-        db += readNumParam(p, ["gain", "outputGain"], 0, -18, 15) * 0.45;
-        break;
-      case "compressor":
-        break;
-      default:
-        assertNever(stage.stageType);
-    }
+    db += evaluateStageTransferCurveDb(freqHz, stage);
   }
-
   return clamp(db, -34, 18);
 }
 

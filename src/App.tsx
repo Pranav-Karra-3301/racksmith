@@ -11,6 +11,7 @@ import {
   HelpCircle,
   Loader2,
   Mic,
+  Palette,
   Pause,
   Play,
   RotateCcw,
@@ -53,6 +54,7 @@ import {
   STARTER_PODCAST_PROGRAM,
 } from "./lib/rack-presets";
 import { decodeRackFromHash, encodeRackToHash } from "./lib/share-hash";
+import { RACK_SKINS, type RackSkinId, readSavedSkin, SKIN_BY_ID, saveSkin } from "./lib/skins";
 import { classifyPromptMode } from "./server/rackApi";
 
 type ActiveClipId = DemoClipId | "custom" | "generated";
@@ -153,14 +155,17 @@ export function App() {
     clarityDeltaDb: 6.4,
   });
 
-  // Prompt bar, Inspector drawer & Help popover
+  // Prompt bar, Inspector drawer, Skin selector & Help popover
   const [promptInput, setPromptInput] = useState<string>("");
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(false);
   const [helpOpen, setHelpOpen] = useState<boolean>(false);
+  const [skinOpen, setSkinOpen] = useState<boolean>(false);
+  const [skin, setSkin] = useState<RackSkinId>(() => readSavedSkin());
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const promptInputRef = useRef<HTMLInputElement | null>(null);
   const helpPopoverRef = useRef<HTMLDivElement | null>(null);
+  const skinPopoverRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const programRef = useRef<string>(program);
   programRef.current = program;
@@ -219,16 +224,29 @@ export function App() {
     return () => window.clearTimeout(t);
   }, [statusToast]);
 
-  // Close help popover on click outside or Escape
+  // Sync skin attribute to documentElement + persist in localStorage
   useEffect(() => {
-    if (!helpOpen) return;
+    document.documentElement.dataset.skin = skin;
+    saveSkin(skin);
+  }, [skin]);
+
+  // Close help & skin popovers on click outside or Escape
+  useEffect(() => {
+    if (!helpOpen && !skinOpen) return;
     const onDown = (e: MouseEvent) => {
-      if (helpPopoverRef.current && !helpPopoverRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (helpOpen && helpPopoverRef.current && !helpPopoverRef.current.contains(target)) {
         setHelpOpen(false);
+      }
+      if (skinOpen && skinPopoverRef.current && !skinPopoverRef.current.contains(target)) {
+        setSkinOpen(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setHelpOpen(false);
+      if (e.key === "Escape") {
+        setHelpOpen(false);
+        setSkinOpen(false);
+      }
     };
     window.addEventListener("mousedown", onDown);
     window.addEventListener("keydown", onKey);
@@ -236,7 +254,7 @@ export function App() {
       window.removeEventListener("mousedown", onDown);
       window.removeEventListener("keydown", onKey);
     };
-  }, [helpOpen]);
+  }, [helpOpen, skinOpen]);
 
   // Load initial podcast audio + check Gateway status
   useEffect(() => {
@@ -933,6 +951,7 @@ export function App() {
       liveNodeCount,
       registerVarSetter,
       activeStageId,
+      skin,
     }),
     [
       activeStageId,
@@ -945,6 +964,7 @@ export function App() {
       patchedIds,
       rawBypass,
       registerVarSetter,
+      skin,
     ],
   );
 
@@ -979,13 +999,21 @@ export function App() {
       ? `${generatedGrooveMeta.title} · ${generatedGrooveMeta.bpm} BPM`
       : (customClipName ?? "Custom Audio");
 
+  const isLightSkin = SKIN_BY_ID[skin].canvas.isLight;
+  const activeSkinMeta = SKIN_BY_ID[skin];
+
   return (
-    <div className="studio-chassis relative flex min-h-screen w-full flex-col text-[#f4f1ea] lg:h-screen lg:overflow-hidden">
+    <div
+      data-skin={skin}
+      className="studio-chassis relative flex min-h-screen w-full flex-col lg:h-screen lg:overflow-hidden"
+    >
       {isDraggingFile && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm">
-          <div className="flex flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-amber-400/80 bg-[#181b21] px-10 py-8 shadow-2xl">
+          <div className="rack-faceplate flex flex-col items-center gap-2 border-2 border-dashed border-amber-400/80 px-10 py-8 shadow-2xl">
             <Upload className="h-9 w-9 text-amber-400" />
-            <p className="font-display text-base font-bold">Drop WAV / MP3 / M4A onto Racksmith</p>
+            <p className="font-display hw-text-primary text-base font-bold">
+              Drop WAV / MP3 / M4A onto Racksmith
+            </p>
           </div>
         </div>
       )}
@@ -1002,65 +1030,83 @@ export function App() {
         }}
       />
 
-      {/* Clean 44px Studio Header — ONE telemetry badge, zero duplication */}
-      <header className="z-30 flex h-[44px] shrink-0 items-center justify-between gap-2 border-b border-[#242832] bg-[#111214]/95 px-3 sm:px-4">
+      {/* Clean 44px Studio Header — ONE telemetry badge, Skin switcher, zero duplication */}
+      <header className="studio-header relative z-50 flex h-[44px] shrink-0 items-center justify-between gap-2 border-b px-3 sm:px-4">
         <div className="flex min-w-0 items-center gap-2">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-amber-500/40 bg-amber-500/12">
-            <AudioWaveform className="h-4 w-4 text-amber-400" />
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-amber-500/45 bg-amber-500/14">
+            <AudioWaveform className="h-4 w-4 text-amber-500" />
           </div>
-          <h1 className="font-display text-[14px] font-bold tracking-[0.12em] uppercase">
+          <h1 className="font-display hw-text-primary text-[14px] font-bold tracking-[0.12em] uppercase">
             Racksmith
           </h1>
           <span
             className={`font-mono-tech hidden items-center gap-1.5 rounded border px-2 py-0.5 text-[9px] font-semibold tracking-wider uppercase sm:flex ${
               openuiErrors.length === 0
-                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                : "border-red-500/40 bg-red-500/15 text-red-300"
+                ? isLightSkin
+                  ? "border-emerald-600/35 bg-emerald-600/10 text-emerald-800"
+                  : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                : "border-red-500/40 bg-red-500/15 text-red-400"
             }`}
           >
             <span
-              className={`h-1.5 w-1.5 rounded-full ${openuiErrors.length === 0 ? "bg-emerald-400" : "bg-red-400"}`}
+              className={`h-1.5 w-1.5 rounded-full ${openuiErrors.length === 0 ? "bg-emerald-500" : "bg-red-500"}`}
             />
             {stmtCount} AST · {liveNodeCount} DSP NODES
           </span>
         </div>
 
         {/* Center Honest Proof / Creative Topology Summary (large screens) */}
-        <div className="font-mono-tech hidden items-center gap-2.5 rounded-md border border-[#282d37] bg-[#161920] px-2.5 py-1 text-[9.5px] xl:flex">
+        <div className="font-mono-tech hw-chip hidden items-center gap-2.5 rounded-md border px-2.5 py-1 text-[9.5px] xl:flex">
           {rawBypass ? (
-            <span className="font-semibold text-red-300 uppercase">BYPASSED · RAW INPUT</span>
+            <span className="font-semibold text-red-500 uppercase">BYPASSED · RAW INPUT</span>
           ) : isCreativeRack && creativeSummary ? (
             <>
-              <span className="font-semibold text-amber-300">
+              <span className="font-semibold text-amber-500">
                 {creativeSummary.stageCount} STAGES
               </span>
-              <span className="h-3 w-px bg-[#2b303c]" />
-              <span className="text-cyan-200">{creativeSummary.bandwidthLabel}</span>
-              <span className="h-3 w-px bg-[#2b303c]" />
-              <span className="font-semibold text-emerald-300">{creativeSummary.fxTag}</span>
+              <span className="hw-border h-3 w-px border-l" />
+              <span className={isLightSkin ? "text-sky-700" : "text-cyan-200"}>
+                {creativeSummary.bandwidthLabel}
+              </span>
+              <span className="hw-border h-3 w-px border-l" />
+              <span
+                className={
+                  isLightSkin ? "font-semibold text-emerald-700" : "font-semibold text-emerald-300"
+                }
+              >
+                {creativeSummary.fxTag}
+              </span>
             </>
           ) : (
             <>
-              <span className="text-[#8a8e98] uppercase">{proof.primaryLabel}</span>
-              <span className="text-[#b5b1a8]">
+              <span className="hw-text-muted uppercase">{proof.primaryLabel}</span>
+              <span className="hw-text-secondary">
                 {proof.beforeDb} →{" "}
                 <strong
                   className={
                     proof.primaryStatus === "resolved"
-                      ? "text-emerald-300"
+                      ? isLightSkin
+                        ? "text-emerald-700"
+                        : "text-emerald-300"
                       : proof.primaryStatus === "worsened"
-                        ? "text-red-400"
-                        : "text-amber-300"
+                        ? "text-red-500"
+                        : "text-amber-500"
                   }
                 >
                   {proof.afterDb} dB
                 </strong>
               </span>
-              <span className="h-3 w-px bg-[#2b303c]" />
-              <span className="text-[#8a8e98]">
+              <span className="hw-border h-3 w-px border-l" />
+              <span className="hw-text-muted">
                 CLARITY{" "}
                 <strong
-                  className={proof.clarityDeltaDb >= 0 ? "text-emerald-300" : "text-amber-300"}
+                  className={
+                    proof.clarityDeltaDb >= 0
+                      ? isLightSkin
+                        ? "text-emerald-700"
+                        : "text-emerald-300"
+                      : "text-amber-500"
+                  }
                 >
                   {proof.clarityDeltaDb >= 0 ? "+" : ""}
                   {proof.clarityDeltaDb.toFixed(1)} dB
@@ -1070,53 +1116,122 @@ export function App() {
           )}
         </div>
 
-        {/* Right Actions: Share + Shortcuts (?) + Inspector [I] */}
+        {/* Right Actions: Skin Switcher + Share + Shortcuts (?) + Inspector [I] */}
         <div className="relative flex shrink-0 items-center gap-1.5">
+          <div ref={skinPopoverRef} className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setSkinOpen((v) => !v);
+                setHelpOpen(false);
+              }}
+              aria-label="Switch hardware skin"
+              title="Switch hardware skin (Studio Dark, Winamp '98, TE Silver, Vintage Tape)"
+              className={`hw-button font-mono-tech flex cursor-pointer items-center gap-1.5 border px-2 py-1 text-[9.5px] font-semibold tracking-wider uppercase ${
+                skinOpen ? "border-amber-400" : ""
+              }`}
+            >
+              <Palette className="h-3 w-3 text-amber-500" />
+              <span className="hidden sm:inline">{activeSkinMeta.shortLabel}</span>
+            </button>
+
+            {skinOpen && (
+              <div className="rack-faceplate absolute top-9 right-0 z-50 w-[248px] border p-2 shadow-2xl">
+                <p className="font-mono-tech hw-text-muted mb-1.5 px-1.5 text-[8.5px] font-semibold tracking-[0.12em] uppercase">
+                  Hardware Skin
+                </p>
+                <div className="flex flex-col gap-1">
+                  {RACK_SKINS.map((item) => {
+                    const active = item.id === skin;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setSkin(item.id);
+                          setSkinOpen(false);
+                          showToast(`Skin switched to ${item.label}`);
+                        }}
+                        className={`flex cursor-pointer items-center gap-2.5 rounded border px-2 py-1.5 text-left transition-colors ${
+                          active
+                            ? "border-amber-500/75 bg-amber-500/14"
+                            : "hw-chip hover:border-amber-400/45"
+                        }`}
+                      >
+                        <span
+                          className="relative flex h-5 w-5 shrink-0 items-center justify-center rounded border border-black/30"
+                          style={{ backgroundColor: item.swatch }}
+                        >
+                          <span
+                            className="h-2 w-2 rounded-full"
+                            style={{ backgroundColor: item.accentSwatch }}
+                          />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="font-display hw-text-primary text-[11px] font-bold leading-tight">
+                            {item.label}
+                          </div>
+                          <div className="hw-text-muted truncate text-[9.5px]">
+                            {item.description}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
           <button
             type="button"
             onClick={() => void handleShareRack()}
-            className="font-mono-tech flex cursor-pointer items-center gap-1 rounded-md border border-[#2e333e] bg-[#181b21] px-2 py-1 text-[9.5px] font-semibold tracking-wider text-[#cfc9be] uppercase hover:border-amber-400/50 hover:text-amber-200"
+            className="hw-button font-mono-tech flex cursor-pointer items-center gap-1 border px-2 py-1 text-[9.5px] font-semibold tracking-wider uppercase hover:border-amber-400/60"
             title="Copy shareable link with this exact live rack & knob settings"
           >
-            <Share2 className="h-3 w-3 text-amber-400" />
+            <Share2 className="h-3 w-3 text-amber-500" />
             <span className="hidden sm:inline">Share</span>
           </button>
 
           <div ref={helpPopoverRef} className="relative">
             <button
               type="button"
-              onClick={() => setHelpOpen((v) => !v)}
+              onClick={() => {
+                setHelpOpen((v) => !v);
+                setSkinOpen(false);
+              }}
               aria-label="Keyboard shortcuts and tips"
-              className={`font-mono-tech flex cursor-pointer items-center justify-center rounded-md border px-2 py-1 text-[9.5px] font-semibold uppercase ${
-                helpOpen
-                  ? "border-amber-400/60 bg-amber-500/15 text-amber-200"
-                  : "border-[#2e333e] bg-[#181b21] text-[#cfc9be] hover:border-[#434a59]"
+              className={`hw-button font-mono-tech flex cursor-pointer items-center justify-center border px-2 py-1 text-[9.5px] font-semibold uppercase ${
+                helpOpen ? "border-amber-400" : ""
               }`}
             >
-              <HelpCircle className="h-3.5 w-3.5 text-amber-400" />
+              <HelpCircle className="h-3.5 w-3.5 text-amber-500" />
             </button>
 
             {helpOpen && (
-              <div className="font-mono-tech absolute top-9 right-0 z-50 w-[264px] rounded-lg border border-[#353b48] bg-[#14171e] p-3 text-[10.5px] text-[#d4d0c7] shadow-2xl">
-                <p className="font-display mb-2 text-[12px] font-bold text-[#f4f1ea]">
+              <div className="rack-faceplate font-mono-tech absolute top-9 right-0 z-50 w-[264px] border p-3 text-[10.5px] shadow-2xl">
+                <p className="font-display hw-text-primary mb-2 text-[12px] font-bold">
                   Quick Controls
                 </p>
-                <ul className="space-y-1.5 text-[10px]">
+                <ul className="hw-text-secondary space-y-1.5 text-[10px]">
                   <li>
-                    <span className="text-amber-300">Space</span> — Play / Pause loop
+                    <span className="font-semibold text-amber-500">Space</span> — Play / Pause loop
                   </li>
                   <li>
-                    <span className="text-emerald-300">B</span> — Compare Raw vs. Processed
+                    <span className="font-semibold text-emerald-500">B</span> — Compare Raw vs.
+                    Processed
                   </li>
                   <li>
-                    <span className="text-cyan-300">I</span> — Toggle OpenUI Compiler code
+                    <span className="font-semibold text-cyan-500">I</span> — Toggle OpenUI Compiler
+                    code
                   </li>
                   <li>
-                    <span className="text-amber-300">⌘Z</span> — Undo rack &amp; audio change
+                    <span className="font-semibold text-amber-500">⌘Z</span> — Undo rack &amp; audio
+                    change
                   </li>
-                  <li className="pt-1 text-[#9ca2ae]">
-                    Drag knobs vertically (Shift for fine, double-click to reset). Drag EQ dots on
-                    the spectrum or click red ⚡ fault pins.
+                  <li className="hw-text-muted pt-1">
+                    Drag knobs &amp; vertical faders (Shift for fine, double-click to reset). Drag
+                    EQ dots on the spectrum or click red ⚡ fault pins.
                   </li>
                 </ul>
               </div>
@@ -1126,14 +1241,12 @@ export function App() {
           <button
             type="button"
             onClick={() => setInspectorOpen((v) => !v)}
-            className={`font-mono-tech flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-[9.5px] font-semibold tracking-wider uppercase ${
-              inspectorOpen
-                ? "border-amber-400/55 bg-amber-500/18 text-amber-200"
-                : "border-[#2e333e] bg-[#181b21] text-[#cfc9be] hover:border-[#434a59]"
+            className={`hw-button font-mono-tech flex cursor-pointer items-center gap-1.5 border px-2 py-1 text-[9.5px] font-semibold tracking-wider uppercase ${
+              inspectorOpen ? "border-amber-400" : ""
             }`}
             title="Toggle OpenUI Compiler & live AST diff (I)"
           >
-            <Code2 className="h-3.5 w-3.5 text-amber-400" />
+            <Code2 className="h-3.5 w-3.5 text-amber-500" />
             <span className="hidden sm:inline">Inspector</span>
           </button>
         </div>
@@ -1143,26 +1256,32 @@ export function App() {
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row lg:overflow-hidden">
         <main className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 p-2.5 lg:overflow-hidden">
           {/* Top Deck: Responsive Stack on Mobile/Tablet, Clean Side-by-Side on Laptop/Desktop */}
-          <section className="rack-faceplate shrink-0 rounded-xl border border-[#2c303a] p-2.5 lg:h-[236px] 2xl:h-[272px]">
-            <div className="flex h-full min-h-0 flex-col gap-2.5 lg:grid lg:grid-cols-[264px_minmax(0,1fr)]">
+          <section className="rack-faceplate shrink-0 border p-2.5 lg:h-[228px] 2xl:h-[268px]">
+            <div className="flex h-full min-h-0 flex-col gap-2.5 lg:grid lg:grid-cols-[260px_minmax(0,1fr)]">
               {/* Transport, A/B Bypass, Audio Source Bus, Mic Record / Load / Export */}
-              <div data-tour="transport" className="flex min-h-0 flex-col justify-between gap-2">
+              <div data-tour="transport" className="flex min-h-0 flex-col justify-between gap-1.5">
                 <div className="grid shrink-0 grid-cols-2 gap-1.5">
                   <button
                     type="button"
                     onClick={() => void handleTogglePlay()}
-                    className={`flex h-[42px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border transition-all ${
+                    className={`flex h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border transition-all ${
                       isPlaying
-                        ? "border-emerald-400/60 bg-emerald-500/18 text-emerald-200"
+                        ? isLightSkin
+                          ? "border-emerald-600/60 bg-emerald-600/16 text-emerald-900"
+                          : "border-emerald-400/60 bg-emerald-500/18 text-emerald-200"
                         : !hasPlayedDemo
-                          ? "border-amber-400/75 bg-gradient-to-b from-amber-500/28 to-amber-600/12 text-amber-100 shadow-[0_0_16px_rgba(245,158,11,0.25)] hover:brightness-110"
-                          : "hw-button border-[#363b47] text-[#f4f1ea] hover:border-amber-400/50"
+                          ? isLightSkin
+                            ? "border-[#ff5500] bg-[#ff5500] text-white shadow-[0_2px_12px_rgba(255,85,0,0.28)] hover:brightness-105"
+                            : "border-amber-400/75 bg-gradient-to-b from-amber-500/28 to-amber-600/12 text-amber-100 shadow-[0_0_16px_rgba(245,158,11,0.25)] hover:brightness-110"
+                          : "hw-button hover:border-amber-400/60"
                     }`}
                   >
                     {isPlaying ? (
                       <Pause className="h-3.5 w-3.5 fill-current" />
                     ) : (
-                      <Play className="h-3.5 w-3.5 fill-current text-amber-400" />
+                      <Play
+                        className={`h-3.5 w-3.5 fill-current ${!hasPlayedDemo && isLightSkin ? "text-white" : "text-amber-500"}`}
+                      />
                     )}
                     <span className="font-display text-[11px] font-bold tracking-[0.06em] uppercase">
                       {isPlaying ? "Pause" : !hasPlayedDemo ? "Play Demo" : "Play"}
@@ -1172,15 +1291,19 @@ export function App() {
                   <button
                     type="button"
                     onClick={handleToggleBypass}
-                    className={`flex h-[42px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border transition-all ${
+                    className={`flex h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border transition-all ${
                       rawBypass
-                        ? "border-red-500/75 bg-red-500/20 text-red-200"
-                        : "border-emerald-500/45 bg-emerald-500/12 text-emerald-200"
+                        ? isLightSkin
+                          ? "border-red-600/65 bg-red-600/15 text-red-800"
+                          : "border-red-500/75 bg-red-500/20 text-red-200"
+                        : isLightSkin
+                          ? "border-emerald-600/50 bg-emerald-600/14 text-emerald-900"
+                          : "border-emerald-500/45 bg-emerald-500/12 text-emerald-200"
                     }`}
                     title="Instant A/B compare: Raw vs Processed (B)"
                   >
                     <span
-                      className={`h-1.5 w-1.5 rounded-full ${rawBypass ? "bg-red-400" : "bg-emerald-400"}`}
+                      className={`h-1.5 w-1.5 rounded-full ${rawBypass ? "bg-red-500" : "bg-emerald-500"}`}
                     />
                     <span className="font-display text-[11px] font-bold tracking-[0.06em] uppercase">
                       {rawBypass ? "Raw Input" : "Processed"}
@@ -1189,29 +1312,39 @@ export function App() {
                 </div>
 
                 {/* Source Audio Bus */}
-                <div className="rack-well flex min-h-0 flex-1 flex-col justify-center gap-1 rounded-lg border border-[#282c36] p-1.5">
+                <div className="rack-well flex min-h-0 flex-1 flex-col justify-center gap-1 border p-1.5">
                   {generatedGrooveMeta && (
                     <button
                       type="button"
                       onClick={handleSelectGeneratedGroove}
-                      className={`flex h-[26px] cursor-pointer items-center justify-between gap-2 rounded border px-2 text-left ${
+                      className={`flex h-[25px] cursor-pointer items-center justify-between gap-2 rounded border px-2 text-left ${
                         activeClipId === "generated"
-                          ? "border-cyan-400/65 bg-cyan-500/14 text-cyan-100"
-                          : "border-transparent bg-[#141a22] text-cyan-200/80 hover:border-cyan-400/40"
+                          ? isLightSkin
+                            ? "border-sky-600/70 bg-sky-500/15 text-sky-950"
+                            : "border-cyan-400/65 bg-cyan-500/14 text-cyan-100"
+                          : "hw-chip border-transparent hover:border-cyan-400/40"
                       }`}
                     >
                       <span className="truncate text-[10.5px] font-semibold">
                         {generatedGrooveMeta.title}
                       </span>
-                      <span className="font-mono-tech shrink-0 text-[8px] text-cyan-300">
+                      <span
+                        className={`font-mono-tech shrink-0 text-[8px] ${isLightSkin ? "text-sky-700" : "text-cyan-300"}`}
+                      >
                         {generatedGrooveMeta.bpm} BPM
                       </span>
                     </button>
                   )}
                   {activeClipId === "custom" && customClipName && (
-                    <div className="flex h-[26px] items-center justify-between gap-2 rounded border border-emerald-400/55 bg-emerald-500/14 px-2 text-emerald-100">
+                    <div
+                      className={`flex h-[25px] items-center justify-between gap-2 rounded border px-2 ${
+                        isLightSkin
+                          ? "border-emerald-600/60 bg-emerald-500/14 text-emerald-950"
+                          : "border-emerald-400/55 bg-emerald-500/14 text-emerald-100"
+                      }`}
+                    >
                       <span className="truncate text-[10.5px] font-semibold">{customClipName}</span>
-                      <span className="font-mono-tech shrink-0 text-[8px] text-emerald-300 uppercase">
+                      <span className="font-mono-tech shrink-0 text-[8px] text-emerald-500 uppercase">
                         YOUR AUDIO
                       </span>
                     </div>
@@ -1223,21 +1356,21 @@ export function App() {
                         key={clip.id}
                         type="button"
                         onClick={() => handleSelectDemoClip(clip.id)}
-                        className={`flex h-[27px] cursor-pointer items-center justify-between gap-2 rounded border px-2 text-left transition-colors ${
+                        className={`flex h-[26px] cursor-pointer items-center justify-between gap-2 rounded border px-2 text-left transition-colors ${
                           selected
-                            ? "border-amber-500/50 bg-amber-500/12 text-[#f4f1ea]"
-                            : "border-transparent bg-[#16191f] text-[#a8a49c] hover:border-[#2f3441] hover:text-[#e6e2d9]"
+                            ? "border-amber-500/65 bg-amber-500/15 hw-text-primary"
+                            : "hw-chip border-transparent hover:border-amber-500/30"
                         }`}
                       >
                         <div className="flex min-w-0 items-center gap-1.5">
                           <span
-                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${selected ? "bg-amber-400" : "bg-[#313641]"}`}
+                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${selected ? "bg-amber-500" : "bg-[#606775]/50"}`}
                           />
                           <span className="truncate text-[10.5px] font-semibold">
                             {clip.shortName}
                           </span>
                         </div>
-                        <span className="font-mono-tech shrink-0 text-[8px] text-[#878b96] uppercase">
+                        <span className="font-mono-tech hw-text-muted shrink-0 text-[8px] uppercase">
                           {clip.highlightFreqs[0]?.label}
                         </span>
                       </button>
@@ -1250,21 +1383,21 @@ export function App() {
                   <button
                     type="button"
                     onClick={() => void handleToggleMicRecord()}
-                    className={`font-mono-tech flex h-[30px] cursor-pointer items-center justify-center gap-1 rounded-md border px-1.5 text-[9px] font-semibold uppercase transition-colors ${
+                    className={`font-mono-tech flex h-[28px] cursor-pointer items-center justify-center gap-1 border px-1.5 text-[9px] font-semibold uppercase transition-colors ${
                       isRecordingMic
-                        ? "border-red-400 bg-red-500/25 text-red-200"
-                        : "hw-button border-[#323743] text-[#d8d4cb] hover:border-red-400/50 hover:text-red-200"
+                        ? "rounded-md border-red-500 bg-red-500/22 text-red-400"
+                        : "hw-button hover:border-red-400/60"
                     }`}
                     title="Record up to 6 seconds of your own voice to test Racksmith live"
                   >
                     {isRecordingMic ? (
                       <>
-                        <Square className="h-2.5 w-2.5 fill-current text-red-400" />
+                        <Square className="h-2.5 w-2.5 fill-current text-red-500" />
                         <span>{micElapsedSec.toFixed(1)}s</span>
                       </>
                     ) : (
                       <>
-                        <Mic className="h-3 w-3 text-red-400" />
+                        <Mic className="h-3 w-3 text-red-500" />
                         <span>Mic</span>
                       </>
                     )}
@@ -1273,9 +1406,9 @@ export function App() {
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="hw-button font-mono-tech flex h-[30px] cursor-pointer items-center justify-center gap-1 rounded-md border border-[#323743] px-1.5 text-[9px] font-semibold text-[#d8d4cb] uppercase hover:border-amber-500/45 hover:text-white"
+                    className="hw-button font-mono-tech flex h-[28px] cursor-pointer items-center justify-center gap-1 border px-1.5 text-[9px] font-semibold uppercase hover:border-amber-500/55"
                   >
-                    <Upload className="h-3 w-3 text-amber-400" />
+                    <Upload className="h-3 w-3 text-amber-500" />
                     <span>Load</span>
                   </button>
 
@@ -1283,12 +1416,12 @@ export function App() {
                     type="button"
                     onClick={() => void handleExportWav()}
                     disabled={isExporting}
-                    className="hw-button font-mono-tech flex h-[30px] cursor-pointer items-center justify-center gap-1 rounded-md border border-[#323743] px-1.5 text-[9px] font-semibold text-[#d8d4cb] uppercase hover:border-emerald-500/45 hover:text-emerald-200 disabled:opacity-50"
+                    className="hw-button font-mono-tech flex h-[28px] cursor-pointer items-center justify-center gap-1 border px-1.5 text-[9px] font-semibold uppercase hover:border-emerald-500/55 disabled:opacity-50"
                   >
                     {isExporting ? (
-                      <Loader2 className="h-3 w-3 animate-spin text-emerald-400" />
+                      <Loader2 className="h-3 w-3 animate-spin text-emerald-500" />
                     ) : (
-                      <Download className="h-3 w-3 text-emerald-400" />
+                      <Download className="h-3 w-3 text-emerald-500" />
                     )}
                     <span>WAV</span>
                   </button>
@@ -1304,6 +1437,7 @@ export function App() {
                 compiledGraph={compiledGraph}
                 faultPins={faultPins}
                 patchMarkers={patchMarkers}
+                skin={skin}
                 onSeek={(sec) => dspEngine.seek(sec)}
                 onUpdateOpenUIVar={handleUpdateOpenUIVar}
                 onFixFault={handleFixFault}
@@ -1315,8 +1449,8 @@ export function App() {
           {/* One Smart Prompt Bar (full-width & usable on 390px iPhone!) */}
           <section
             data-tour="prompt-console"
-            className={`rack-faceplate relative flex shrink-0 flex-col gap-1.5 overflow-hidden rounded-xl border px-2.5 py-2 transition-all ${
-              isStreaming ? "prompt-console-working border-amber-400/80" : "border-[#2c303a]"
+            className={`rack-faceplate relative flex shrink-0 flex-col gap-1.5 overflow-hidden border px-2.5 py-2 transition-all ${
+              isStreaming ? "prompt-console-working border-amber-400/80" : ""
             }`}
           >
             {isStreaming && (
@@ -1333,16 +1467,14 @@ export function App() {
               className="flex flex-wrap items-center gap-1.5 sm:flex-nowrap"
             >
               <div
-                className={`rack-well flex h-[36px] min-w-[200px] flex-1 items-center gap-2 rounded-lg border px-2.5 ${
-                  isStreaming
-                    ? "border-amber-400/75 bg-amber-500/[0.06]"
-                    : "border-[#2f3440] focus-within:border-amber-500/60"
+                className={`rack-well flex h-[34px] min-w-[200px] flex-1 items-center gap-2 border px-2.5 ${
+                  isStreaming ? "border-amber-400/75" : "focus-within:border-amber-500/65"
                 }`}
               >
                 {isStreaming ? (
-                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-emerald-400" />
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-emerald-500" />
                 ) : (
-                  <Wand2 className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                  <Wand2 className="h-3.5 w-3.5 shrink-0 text-amber-500" />
                 )}
                 <input
                   ref={promptInputRef}
@@ -1354,10 +1486,10 @@ export function App() {
                       ? `Compiling “${activePromptLabel ?? "rack"}”...`
                       : 'Describe a fix, vibe, or beat — "add hall reverb", "overcooked music"...'
                   }
-                  className="min-w-0 flex-1 bg-transparent text-[12.5px] text-[#f4f1ea] placeholder-[#727680] focus:outline-none"
+                  className="hw-text-primary min-w-0 flex-1 bg-transparent text-[12.5px] placeholder:opacity-55 focus:outline-none"
                 />
                 {isStreaming && (
-                  <span className="font-mono-tech hidden shrink-0 items-center gap-1 rounded border border-emerald-400/50 bg-emerald-500/15 px-1.5 py-0.5 text-[8.5px] font-semibold text-emerald-200 uppercase sm:flex">
+                  <span className="font-mono-tech hidden shrink-0 items-center gap-1 rounded border border-emerald-500/50 bg-emerald-500/15 px-1.5 py-0.5 text-[8.5px] font-semibold text-emerald-400 uppercase sm:flex">
                     {streamPhase === "thinking"
                       ? `THINKING ${(streamElapsedMs / 1000).toFixed(1)}s`
                       : `${liveStreamSnippet.split("\n").filter((l) => l.trim()).length}L · ${(streamElapsedMs / 1000).toFixed(1)}s`}
@@ -1372,7 +1504,7 @@ export function App() {
                   disabled={isStreaming}
                   title="Start from a blank clean bus"
                   aria-label="Start blank rack"
-                  className="hw-button font-mono-tech flex h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-[#323743] px-2.5 text-[9.5px] font-semibold text-[#c9c5bc] uppercase hover:border-cyan-400/50 hover:text-cyan-200 disabled:opacity-40"
+                  className="hw-button font-mono-tech flex h-[34px] cursor-pointer items-center gap-1 border px-2.5 text-[9.5px] font-semibold uppercase hover:border-cyan-400/60 disabled:opacity-40"
                 >
                   <RotateCcw className="h-3 w-3" />
                   <span>Blank</span>
@@ -1384,7 +1516,7 @@ export function App() {
                   disabled={rackHistory.length === 0}
                   title={rackHistory.length > 0 ? `Undo (⌘Z · ${rackHistory.length})` : "Undo (⌘Z)"}
                   aria-label="Undo last rack change"
-                  className="hw-button flex h-[36px] w-[36px] shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[#323743] text-[#d8d4cb] hover:border-amber-500/50 hover:text-amber-200 disabled:cursor-not-allowed disabled:opacity-35"
+                  className="hw-button flex h-[34px] w-[34px] shrink-0 cursor-pointer items-center justify-center border hover:border-amber-500/60 disabled:cursor-not-allowed disabled:opacity-35"
                 >
                   <Undo2 className="h-3.5 w-3.5" />
                 </button>
@@ -1392,7 +1524,13 @@ export function App() {
                 <button
                   type="submit"
                   disabled={isStreaming || !promptInput.trim()}
-                  className="font-display flex h-[36px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-amber-400/60 bg-gradient-to-b from-amber-500 to-amber-600 px-3.5 text-[11px] font-bold tracking-[0.07em] text-[#111214] uppercase hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45 sm:flex-none"
+                  className={`font-display flex h-[34px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-3.5 text-[11px] font-bold tracking-[0.07em] uppercase hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45 sm:flex-none ${
+                    skin === "winamp"
+                      ? "border-[#00ff41]/80 bg-[#00d838] text-[#051208]"
+                      : skin === "te-silver"
+                        ? "border-[#ff5500] bg-[#ff5500] text-white"
+                        : "border-amber-400/60 bg-gradient-to-b from-amber-500 to-amber-600 text-[#111214]"
+                  }`}
                 >
                   {isStreaming ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1406,7 +1544,7 @@ export function App() {
 
             {/* Clean horizontal suggestion row */}
             <div className="notes-scroll flex items-center gap-1.5 overflow-x-auto whitespace-nowrap">
-              <span className="font-mono-tech shrink-0 text-[8.5px] font-semibold tracking-[0.12em] text-[#6d707a] uppercase">
+              <span className="font-mono-tech hw-text-muted shrink-0 text-[8.5px] font-semibold tracking-[0.12em] uppercase">
                 TRY:
               </span>
               {PROMPT_SUGGESTION_CHIPS.map((chip) => (
@@ -1421,10 +1559,10 @@ export function App() {
                       editId: chip.editId,
                     })
                   }
-                  className="flex shrink-0 cursor-pointer items-center gap-1 rounded border border-[#2c313d] bg-[#15181e] px-2 py-[2px] text-[10.5px] text-[#c8c4bc] hover:border-amber-500/45 hover:bg-amber-500/10 hover:text-white disabled:opacity-45"
+                  className="hw-chip flex shrink-0 cursor-pointer items-center gap-1 rounded border px-2 py-[2px] text-[10.5px] hover:border-amber-500/55 disabled:opacity-45"
                 >
                   <span
-                    className={`font-mono-tech text-[8px] font-semibold ${chip.mode === "edit" ? "text-amber-400" : "text-emerald-400"}`}
+                    className={`font-mono-tech text-[8px] font-semibold ${chip.mode === "edit" ? "text-amber-500" : "text-emerald-500"}`}
                   >
                     {chip.tag}
                   </span>
@@ -1438,7 +1576,7 @@ export function App() {
           <section
             data-tour="rack-bay"
             aria-label="OpenUI Dynamic 500-Series Studio Rack"
-            className="min-h-[296px] flex-1 lg:min-h-0 lg:overflow-hidden"
+            className="min-h-[304px] flex-1 lg:min-h-0 lg:overflow-hidden"
           >
             <RackRuntimeContext.Provider value={rackRuntimeValue}>
               <Renderer.Root

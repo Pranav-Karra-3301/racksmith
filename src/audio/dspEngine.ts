@@ -26,6 +26,9 @@ export interface DspTelemetry {
   postClarityDb: number;
   preFft: Float32Array;
   postFft: Float32Array;
+  preTime: Float32Array;
+  postTime: Float32Array;
+  stageGrDb: Record<string, number>;
   sampleRate: number;
   activeStageCount: number;
   activeNodeCount: number;
@@ -59,6 +62,7 @@ interface CompiledChainRuntime {
   instantiatedNodeCount: number;
   update: (graph: CompiledGraphSpec, now: number, immediate: boolean, isPlaying: boolean) => void;
   getTotalGainReductionDb: () => number;
+  getStageGainReductionMap: () => Record<string, number>;
   dispose: () => void;
 }
 
@@ -769,6 +773,13 @@ function instantiateCompiledChain(
     },
     getTotalGainReductionDb: () =>
       stages.reduce((max, s) => Math.max(max, s.getGainReductionDb?.() ?? 0), 0),
+    getStageGainReductionMap: () => {
+      const map: Record<string, number> = {};
+      for (const s of stages) {
+        if (s.getGainReductionDb) map[s.id] = s.getGainReductionDb();
+      }
+      return map;
+    },
     dispose: () => {
       try {
         chainInput.disconnect();
@@ -1263,6 +1274,8 @@ export class DspEngine {
     if (!this.ctx || !this.shell || !this.isPlaying) {
       this.preFft.fill(-88);
       this.postFft.fill(-88);
+      this.preTime.fill(0);
+      this.postTime.fill(0);
       return {
         isPlaying: false,
         rawBypass: this.rawBypass,
@@ -1281,6 +1294,9 @@ export class DspEngine {
         postClarityDb: 0,
         preFft: this.preFft,
         postFft: this.postFft,
+        preTime: this.preTime,
+        postTime: this.postTime,
+        stageGrDb: {},
         sampleRate: this.ctx?.sampleRate ?? 48000,
         activeStageCount: this.compiledGraph.stages.length,
         activeNodeCount: this.getInstantiatedNodeCount(),
@@ -1329,6 +1345,9 @@ export class DspEngine {
       postClarityDb: postPresDb - postMudDb,
       preFft: this.preFft,
       postFft: this.postFft,
+      preTime: this.preTime,
+      postTime: this.postTime,
+      stageGrDb: this.rawBypass ? {} : (this.activeChain?.getStageGainReductionMap() ?? {}),
       sampleRate: sr,
       activeStageCount: this.compiledGraph.stages.length,
       activeNodeCount: this.getInstantiatedNodeCount(),

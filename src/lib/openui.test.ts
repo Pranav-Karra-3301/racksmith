@@ -6,6 +6,7 @@ import { analyzeAudioBufferFaults, evaluateFaultPinStatus } from "../audio/fault
 import {
   compileRackGraph,
   evaluateCompiledTransferCurveDb,
+  evaluateStageTransferCurveDb,
   isCreativeFxGraph,
   summarizeCreativeTopology,
 } from "../audio/graphCompiler";
@@ -162,6 +163,7 @@ describe("OpenUI Schema, Presets & Groove Preservation", () => {
       "Rack(",
       "Module(",
       "Knob(",
+      "Fader(",
       "Toggle(",
       "Meter(",
       "Note(",
@@ -174,17 +176,24 @@ describe("OpenUI Schema, Presets & Groove Preservation", () => {
     }
   });
 
-  it("validates all examples, starter podcast rack, and clean scratch bus cleanly", () => {
+  it("validates all examples, starter podcast rack, Fader controls, and clean scratch bus cleanly", () => {
     for (const [idx, example] of (promptOptions.examples ?? []).entries()) {
       expectCleanParse(example, `example[${idx}]`);
     }
     const starter = expectCleanParse(STARTER_PODCAST_PROGRAM, "starter");
     expect(Object.keys(starter.stateDeclarations).length).toBeGreaterThanOrEqual(8);
+    const starterGraph = compileRackGraph(starter, starter.stateDeclarations);
+    const outStage = starterGraph.stages.find((s) => s.id === "output");
+    expect(outStage?.controls.some((c) => c.kind === "Fader" && c.param === "gain")).toBe(true);
+    const hpfStage = starterGraph.stages.find((s) => s.id === "hpf");
+    expect(hpfStage).toBeDefined();
+    if (hpfStage) expect(evaluateStageTransferCurveDb(60, hpfStage)).toBeLessThan(-14);
 
     const blank = expectCleanParse(CLEAN_SCRATCH_PROGRAM, "blank");
     const graph = compileRackGraph(blank, blank.stateDeclarations);
     expect(graph.stages).toHaveLength(1);
     expect(graph.stages[0]?.stageType).toBe("gain");
+    expect(graph.stages[0]?.controls[0]?.kind).toBe("Fader");
   });
 
   it("compiles distinct bespoke creative topologies & compositional multi-stage edits", () => {

@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import type { CompiledGraphSpec, ModuleAccent } from "../audio/graphCompiler";
+import type { RackSkinId } from "./skins";
 
 export type { ModuleAccent };
 
@@ -24,6 +25,8 @@ export interface RackRuntimeContextValue {
   registerVarSetter: (varName: string, setter: (value: number) => void) => () => void;
   /** Optional focused EQ stage ID while dragging its node on the spectrum */
   activeStageId: string | null;
+  /** Active visual hardware skin */
+  skin: RackSkinId;
 }
 
 export const EMPTY_COMPILED_GRAPH: CompiledGraphSpec = {
@@ -44,6 +47,7 @@ export const RackRuntimeContext = createContext<RackRuntimeContextValue>({
   liveNodeCount: 0,
   registerVarSetter: () => () => {},
   activeStageId: null,
+  skin: "studio",
 });
 
 export function useRackRuntime(): RackRuntimeContextValue {
@@ -54,12 +58,14 @@ export interface ModuleVisualContextValue {
   accent: ModuleAccent;
   bypassed: boolean;
   stageId: string;
+  controlCount: number;
 }
 
 export const ModuleVisualContext = createContext<ModuleVisualContextValue>({
   accent: "amber",
   bypassed: false,
   stageId: "",
+  controlCount: 2,
 });
 
 export function useModuleVisual(): ModuleVisualContextValue {

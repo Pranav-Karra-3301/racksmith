@@ -35,6 +35,8 @@ export const VALID_ACCENT_SET = new Set<string>(MODULE_ACCENTS);
 
 export const COMPONENT_DESCRIPTIONS = {
   Knob: "Rotary studio hardware encoder bound two-way to a reactive numeric $variable. param identifies the local DSP stage parameter (freq, gain, q, mix, drive, tone, time, feedback, damp, decay, predelay, rate, depth, threshold, ratio, makeup, lowGain, midFreq, midGain, highGain) compiled directly into WebAudio AudioParams.",
+  Fader:
+    "Vertical machined studio channel fader bound two-way to a reactive numeric $variable (identical arguments to Knob). Ideal for master gain, wet/dry mix sends, and graphic EQ gain bands.",
   Toggle:
     'Illuminated hardware toggle switch bound two-way to a reactive boolean $variable (e.g. param "crackle" for vinyl crackle layer).',
   Meter:
@@ -60,9 +62,10 @@ export const RACK_COMPONENT_GROUPS = [
   },
   {
     name: "Controls & Telemetry",
-    components: ["Knob", "Toggle", "Meter"],
+    components: ["Knob", "Fader", "Toggle", "Meter"],
     notes: [
-      "Bind every Knob and Toggle value to a unique reactive $variable and every Module bypassed prop to a unique reactive boolean like $bypassHpf = false.",
+      "Bind every Knob, Fader, and Toggle value to a unique reactive $variable and every Module bypassed prop to a unique reactive boolean like $bypassHpf = false.",
+      "Use Fader(...) for vertical studio sliders like master output gain, wet/dry mix sends, or graphic EQ bands; use Knob(...) for rotary frequencies, Q, threshold, ratio, drive, and time.",
       "Local stage param names per stageType: highpass/lowpass/notch (freq, q); peaking/lowshelf/highshelf (freq, gain, q); bandpass (freq, q, mix, drive); eq3 (lowGain, midFreq, midGain, highGain); saturator (drive, tone, mix); compressor (threshold, ratio, makeup); delay (time, feedback, damp, mix); reverb (decay in s, predelay in ms, damp in Hz, mix in %); chorus (rate in Hz, depth in %, tone in Hz, mix in %); lofi (crackle, drive, tone, mix); gain (gain).",
     ],
   },
@@ -129,6 +132,12 @@ export function getRackLibrarySpec(): LibrarySpec {
       props: makeKnobProps(coreReactive(z.number())),
       component: noop,
     });
+    const FaderSpec = defineComponent({
+      name: "Fader",
+      description: COMPONENT_DESCRIPTIONS.Fader,
+      props: makeKnobProps(coreReactive(z.number())),
+      component: noop,
+    });
     const ToggleSpec = defineComponent({
       name: "Toggle",
       description: COMPONENT_DESCRIPTIONS.Toggle,
@@ -150,7 +159,7 @@ export function getRackLibrarySpec(): LibrarySpec {
         accent: z.enum(MODULE_ACCENTS),
         stageType: z.enum(DSP_STAGE_TYPES),
         bypassed: coreReactive(z.boolean()),
-        controls: z.array(z.union([KnobSpec.ref, ToggleSpec.ref, MeterSpec.ref])),
+        controls: z.array(z.union([KnobSpec.ref, FaderSpec.ref, ToggleSpec.ref, MeterSpec.ref])),
       }),
       component: noop,
     });
@@ -183,7 +192,16 @@ export function getRackLibrarySpec(): LibrarySpec {
     const coreLib = createLibrary({
       id: "racksmith-dsp-rack",
       root: "Rack",
-      components: [RackSpec, ModuleSpec, KnobSpec, ToggleSpec, MeterSpec, NoteSpec, GrooveSpec],
+      components: [
+        RackSpec,
+        ModuleSpec,
+        KnobSpec,
+        FaderSpec,
+        ToggleSpec,
+        MeterSpec,
+        NoteSpec,
+        GrooveSpec,
+      ],
       componentGroups: RACK_COMPONENT_GROUPS,
     });
     cachedLibrarySpec = {

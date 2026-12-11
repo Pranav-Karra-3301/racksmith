@@ -16,8 +16,9 @@ In edit mode, emit ONLY the changed or newly added statements (preserving any ex
     "Module signature: `Module(id, name, accent, stageType, $bypassVar, [controls...])`. Keep `name` concise (<= 14 chars) for crisp 500-series faceplates.",
     "Choose `stageType` from: `highpass`, `lowpass`, `notch`, `peaking`, `lowshelf`, `highshelf`, `bandpass`, `eq3`, `saturator`, `compressor`, `delay`, `reverb`, `chorus`, `lofi`, `gain`.",
     "You can stack MULTIPLE modules of the same stageType (e.g., two `lowpass` filters for a steep wall muffler, or `bandpass` + `peaking` + `delay` + `saturator` for a 1969 Apollo capsule) — just give each module a distinct `id`, statement name, and unique `$variables`.",
-    "Local Knob/Toggle `param` names per stageType: highpass/lowpass/notch (`freq`, `q`); peaking/lowshelf/highshelf (`freq`, `gain`, `q`); bandpass (`freq`, `q`, `mix`, `drive`); eq3 (`lowGain`, `midFreq`, `midGain`, `highGain`); saturator (`drive`, `tone`, `mix`); compressor (`threshold`, `ratio`, `makeup`); delay (`time` in ms, `feedback` in %, `damp` in Hz, `mix` in %); reverb (`decay` in s, `predelay` in ms, `damp` in Hz, `mix` in %); chorus (`rate` in Hz, `depth` in %, `tone` in Hz, `mix` in %); lofi (`crackle` bool, `drive`, `tone`, `mix`); gain (`gain` in dB).",
-    "Every Module MUST bind `bypassed` to a unique reactive boolean (`$bypass<Id> = false`), and every Knob/Toggle MUST bind `value` to a unique reactive `$variable`.",
+    "Local Knob/Fader/Toggle `param` names per stageType: highpass/lowpass/notch (`freq`, `q`); peaking/lowshelf/highshelf (`freq`, `gain`, `q`); bandpass (`freq`, `q`, `mix`, `drive`); eq3 (`lowGain`, `midFreq`, `midGain`, `highGain`); saturator (`drive`, `tone`, `mix`); compressor (`threshold`, `ratio`, `makeup`); delay (`time` in ms, `feedback` in %, `damp` in Hz, `mix` in %); reverb (`decay` in s, `predelay` in ms, `damp` in Hz, `mix` in %); chorus (`rate` in Hz, `depth` in %, `tone` in Hz, `mix` in %); lofi (`crackle` bool, `drive`, `tone`, `mix`); gain (`gain` in dB).",
+    "Use `Fader(param, label, unit, min, max, step, $var)` for tactile vertical studio faders on master output gain, wet/dry mix sends, or graphic EQ gain bands, and `Knob(...)` for rotary frequencies, Q, drive, threshold, ratio, and time.",
+    "Every Module MUST bind `bypassed` to a unique reactive boolean (`$bypass<Id> = false`), and every Knob/Fader/Toggle MUST bind `value` to a unique reactive `$variable`.",
     "Include 1–2 live `Meter` controls (`input`, `output`, `gr`, or `hum`) and 2–3 ultra-concise `Note` chips.",
     "In edit mode, keep untouched module references (and any `groove` 6th arg) in `root` and splice or update only the requested stages, `$variables`, and notes.",
   ],
@@ -47,8 +48,8 @@ kRatio = Knob("ratio", "RATIO", ":1", 1, 12, 0.2, $compRatio)
 mGr = Meter("GAIN RED", "gr")
 $bypassOut = false
 $outputGain = 1.5
-modOut = Module("output", "MASTER OUT", "amber", "gain", $bypassOut, [kOut, mIn, mOut])
-kOut = Knob("gain", "MAKEUP", "dB", -12, 12, 0.5, $outputGain)
+modOut = Module("output", "MASTER OUT", "amber", "gain", $bypassOut, [fOut, mIn, mOut])
+fOut = Fader("gain", "MASTER", "dB", -12, 12, 0.5, $outputGain)
 mIn = Meter("INPUT", "input")
 mOut = Meter("OUTPUT", "output")
 noteHpf = Note("HPF 95Hz", "Stripped 60Hz AC hum & desk rumble")
@@ -78,7 +79,7 @@ $helmetMix = 38
 modHelmetDelay = Module("helmet_echo", "CAPSULE ECHO", "violet", "delay", $bypassHelmetDelay, [kHelmetMs, kHelmetFb, kHelmetMix])
 kHelmetMs = Knob("time", "DELAY", "ms", 12, 480, 2, $helmetMs)
 kHelmetFb = Knob("feedback", "FEEDBACK", "%", 0, 80, 1, $helmetFb)
-kHelmetMix = Knob("mix", "ECHO MIX", "%", 0, 100, 1, $helmetMix)
+kHelmetMix = Fader("mix", "ECHO MIX", "%", 0, 100, 1, $helmetMix)
 $bypassSbandTx = false
 $sbandDrive = 62
 $sbandTone = 3400
@@ -87,8 +88,8 @@ kSbandDrive = Knob("drive", "TX CRUNCH", "%", 0, 100, 1, $sbandDrive)
 kSbandTone = Knob("tone", "HF ROLLOFF", "Hz", 1600, 12000, 100, $sbandTone)
 $bypassOut = false
 $outputGain = 2.5
-modOut = Module("output", "CAPCOM OUT", "emerald", "gain", $bypassOut, [kOut, mOut])
-kOut = Knob("gain", "GAIN", "dB", -12, 12, 0.5, $outputGain)
+modOut = Module("output", "CAPCOM OUT", "emerald", "gain", $bypassOut, [fOut, mOut])
+fOut = Fader("gain", "MASTER", "dB", -12, 12, 0.5, $outputGain)
 mOut = Meter("OUTPUT", "output")
 noteComm = Note("BP 1.18kHz", "Narrow headset transducer bandwidth")
 noteVisor = Note("RING +8.5dB", "Hollow polycarbonate visor cavity peak")
@@ -118,11 +119,11 @@ $slapMix = 20
 modDelay = Module("slap", "KITCHEN SLAP", "cyan", "delay", $bypassDelay, [kSlapMs, kSlapFb, kSlapMix])
 kSlapMs = Knob("time", "SLAPBACK", "ms", 20, 450, 2, $slapMs)
 kSlapFb = Knob("feedback", "FEEDBACK", "%", 0, 75, 1, $slapFb)
-kSlapMix = Knob("mix", "ROOM MIX", "%", 0, 100, 1, $slapMix)
+kSlapMix = Fader("mix", "ROOM MIX", "%", 0, 100, 1, $slapMix)
 $bypassOut = false
 $outputGain = 1.5
-modOut = Module("output", "MASTER OUT", "amber", "gain", $bypassOut, [kOut, mIn, mOut])
-kOut = Knob("gain", "MAKEUP", "dB", -12, 12, 0.5, $outputGain)
+modOut = Module("output", "MASTER OUT", "amber", "gain", $bypassOut, [fOut, mIn, mOut])
+fOut = Fader("gain", "MASTER", "dB", -12, 12, 0.5, $outputGain)
 mIn = Meter("INPUT", "input")
 mOut = Meter("OUTPUT", "output")
 noteGroove = Note("138 BPM SWING", "Bouncy marimba + woodblock kitchen groove")

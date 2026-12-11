@@ -57,7 +57,7 @@ export const PROMPT_SUGGESTION_CHIPS: PromptSuggestionChip[] = [
 
 type ControlSpec =
   | {
-      kind: "Knob";
+      kind: "Knob" | "Fader";
       stmt: string;
       varName: string;
       init: number;
@@ -103,6 +103,18 @@ const K = (
   step: number,
 ): ControlSpec => ({ kind: "Knob", stmt, varName, init, param, label, unit, min, max, step });
 
+const F = (
+  stmt: string,
+  varName: string,
+  init: number,
+  param: string,
+  label: string,
+  unit: string,
+  min: number,
+  max: number,
+  step: number,
+): ControlSpec => ({ kind: "Fader", stmt, varName, init, param, label, unit, min, max, step });
+
 const T = (
   stmt: string,
   varName: string,
@@ -141,17 +153,17 @@ function renderModuleLines(m: ModuleBlock): string[] {
   const ctrlLines: string[] = [];
   for (const c of m.controls) {
     ctrlIds.push(c.stmt);
-    if (c.kind === "Knob") {
+    if (c.kind === "Knob" || c.kind === "Fader") {
       lines.push(`${c.varName} = ${c.init}`);
       ctrlLines.push(
-        `${c.stmt} = Knob("${c.param}", "${c.label}", "${c.unit}", ${c.min}, ${c.max}, ${c.step}, ${c.varName})`,
+        `${c.stmt} = ${c.kind}("${c.param}", "${c.label}", "${c.unit}", ${c.min}, ${c.max}, ${c.step}, ${c.varName})`,
       );
     } else if (c.kind === "Toggle") {
       lines.push(`${c.varName} = ${c.init}`);
       ctrlLines.push(
         `${c.stmt} = Toggle("${c.param}", "${c.label}", "${c.onLabel}", "${c.offLabel}", ${c.varName})`,
       );
-    } else {
+    } else if (c.kind === "Meter") {
       ctrlLines.push(`${c.stmt} = Meter("${c.label}", "${c.source}")`);
     }
   }
@@ -200,7 +212,7 @@ function buildFullRack(
 
 const outMod = (name = "MASTER OUT", gain = 1.5, accent: ModuleAccent = "amber") =>
   mod("modOut", "output", name, accent, "gain", "$bypassOut", [
-    K("kOut", "$outputGain", gain, "gain", "MAKEUP", "dB", -12, 12, 0.5),
+    F("fOut", "$outputGain", gain, "gain", "MASTER", "dB", -12, 12, 0.5),
     M("mIn", "INPUT", "input"),
     M("mOut", "OUTPUT", "output"),
   ]);
@@ -383,7 +395,7 @@ const MOD = {
         K("kDelayMs", "$delayMs", ms, "time", "DELAY TIME", "ms", 20, 850, 5),
         K("kDelayFb", "$delayFb", fb, "feedback", "FEEDBACK", "%", 0, 80, 1),
         K("kDelayDamp", "$delayDamp", 3200, "damp", "DAMPING", "Hz", 600, 10000, 100),
-        K("kDelayMix", "$delayMix", 38, "mix", "ECHO MIX", "%", 0, 100, 1),
+        F("kDelayMix", "$delayMix", 38, "mix", "ECHO MIX", "%", 0, 100, 1),
       ],
       ["noteDelay", `DELAY ${ms}ms`, "Spliced feedback DelayNode mid-loop"],
     ),
@@ -399,7 +411,7 @@ const MOD = {
         K("kRevDecay", "$revDecay", decay, "decay", "DECAY", "s", 0.4, 6, 0.2),
         K("kRevPre", "$revPredelay", 22, "predelay", "PRE-DELAY", "ms", 0, 140, 2),
         K("kRevDamp", "$revDamp", 6400, "damp", "DAMPING", "Hz", 1500, 14000, 100),
-        K("kRevMix", "$revMix", 36, "mix", "WET MIX", "%", 0, 100, 1),
+        F("kRevMix", "$revMix", 36, "mix", "WET MIX", "%", 0, 100, 1),
       ],
       ["noteReverb", `HALL ${decay}s`, "Stereo ConvolverNode hall reverb"],
     ),
@@ -415,7 +427,7 @@ const MOD = {
         K("kChorusRate", "$chorusRate", 1.2, "rate", "LFO RATE", "Hz", 0.1, 5.5, 0.1),
         K("kChorusDepth", "$chorusDepth", 60, "depth", "DEPTH", "%", 0, 100, 1),
         K("kChorusTone", "$chorusTone", 9600, "tone", "BBD TONE", "Hz", 1800, 15000, 100),
-        K("kChorusMix", "$chorusMix", 48, "mix", "CHORUS MIX", "%", 0, 100, 1),
+        F("kChorusMix", "$chorusMix", 48, "mix", "CHORUS MIX", "%", 0, 100, 1),
       ],
       ["noteChorus", "CHORUS 1.2Hz", "Quadrature stereo BBD modulation"],
     ),

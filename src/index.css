@@ -1,12 +1,140 @@
 @import "tailwindcss";
 
 @layer base {
-  :root {
+  :root,
+  [data-skin="studio"] {
     --font-display: "Space Grotesk", "Inter", system-ui, sans-serif;
     --font-sans: "Inter", system-ui, -apple-system, sans-serif;
     --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
     --chassis-bg: #111214;
+    --chassis-glow: rgba(245, 158, 11, 0.055);
+    --header-bg: rgba(17, 18, 20, 0.96);
+    --panel-top: #22262e;
+    --panel-mid: #1b1e24;
+    --panel-bot: #171a20;
+    --panel-border: #2c303a;
+    --panel-bevel-hi: rgba(255, 255, 255, 0.08);
+    --panel-bevel-lo: rgba(0, 0, 0, 0.55);
+    --well-bg: #101216;
+    --well-bg-2: #14171c;
+    --well-border: #262a34;
+    --btn-top: #2a2e37;
+    --btn-bot: #1f2229;
+    --btn-border: #343946;
+    --chip-bg: #15181e;
+    --chip-border: #2c313d;
     --ink-primary: #f4f1ea;
+    --ink-secondary: #c8c4bc;
+    --ink-muted: #8a8e98;
+    --screen-bg: #0b0d11;
+    --screen-border: #252934;
+    --fader-slot: #090b0f;
+    --fader-cap-top: #4b5262;
+    --fader-cap-mid: #272b34;
+    --fader-cap-bot: #181b22;
+    --fader-line: #f59e0b;
+    --radius-panel: 10px;
+    --radius-control: 6px;
+  }
+
+  /* Winamp '98 — authentic beveled gunmetal steel, pure black LCD & neon phosphor green */
+  [data-skin="winamp"] {
+    --chassis-bg: #171923;
+    --chassis-glow: rgba(0, 255, 65, 0.075);
+    --header-bg: #232736;
+    --panel-top: #373c4f;
+    --panel-mid: #2a2e3d;
+    --panel-bot: #1e212e;
+    --panel-border: #505872;
+    --panel-bevel-hi: rgba(255, 255, 255, 0.24);
+    --panel-bevel-lo: rgba(0, 0, 0, 0.85);
+    --well-bg: #000000;
+    --well-bg-2: #060908;
+    --well-border: #40485e;
+    --btn-top: #434a61;
+    --btn-bot: #272b3b;
+    --btn-border: #636d8c;
+    --chip-bg: #12151f;
+    --chip-border: #49526c;
+    --ink-primary: #e8f5ec;
+    --ink-secondary: #a8f0bc;
+    --ink-muted: #76a688;
+    --screen-bg: #000000;
+    --screen-border: #4d5670;
+    --fader-slot: #000000;
+    --fader-cap-top: #6c7794;
+    --fader-cap-mid: #3a4052;
+    --fader-cap-bot: #1d212e;
+    --fader-line: #00ff41;
+    --radius-panel: 3px;
+    --radius-control: 2px;
+  }
+
+  /* TE Silver — Teenage Engineering Field bead-blasted light aluminum + jet OLED screens */
+  [data-skin="te-silver"] {
+    --chassis-bg: #d7d4cc;
+    --chassis-glow: rgba(255, 85, 0, 0.05);
+    --header-bg: #e7e4dd;
+    --panel-top: #f2f0ea;
+    --panel-mid: #eae7e0;
+    --panel-bot: #e0ddd5;
+    --panel-border: #c2beb4;
+    --panel-bevel-hi: rgba(255, 255, 255, 0.85);
+    --panel-bevel-lo: rgba(40, 42, 48, 0.16);
+    --well-bg: #dad7cf;
+    --well-bg-2: #e3e0d8;
+    --well-border: #bdb9ae;
+    --btn-top: #f6f4ef;
+    --btn-bot: #e3e0d8;
+    --btn-border: #b8b4a9;
+    --chip-bg: #e4e1d9;
+    --chip-border: #bcb8ad;
+    --ink-primary: #181a1f;
+    --ink-secondary: #3c404b;
+    --ink-muted: #656a76;
+    --screen-bg: #121418;
+    --screen-border: #2a2e38;
+    --fader-slot: #20232b;
+    --fader-cap-top: #ffffff;
+    --fader-cap-mid: #e4e1d8;
+    --fader-cap-bot: #c7c3b8;
+    --fader-line: #ff5500;
+    --radius-panel: 10px;
+    --radius-control: 6px;
+  }
+
+  /* Vintage Tape — 1974 Neve / Studer brushed bronze & tungsten amber studio console */
+  [data-skin="vintage"] {
+    --chassis-bg: #17120e;
+    --chassis-glow: rgba(255, 173, 51, 0.085);
+    --header-bg: rgba(28, 22, 17, 0.96);
+    --panel-top: #352b22;
+    --panel-mid: #2a221b;
+    --panel-bot: #211a14;
+    --panel-border: #4d3e30;
+    --panel-bevel-hi: rgba(255, 226, 178, 0.14);
+    --panel-bevel-lo: rgba(0, 0, 0, 0.72);
+    --well-bg: #14100c;
+    --well-bg-2: #1b1510;
+    --well-border: #423528;
+    --btn-top: #423529;
+    --btn-bot: #2b221a;
+    --btn-border: #594737;
+    --chip-bg: #1d1712;
+    --chip-border: #493b2d;
+    --ink-primary: #f7ebd7;
+    --ink-secondary: #d9c5a7;
+    --ink-muted: #9e8a70;
+    --screen-bg: #120e0a;
+    --screen-border: #47392c;
+    --fader-slot: #0d0a07;
+    --fader-cap-top: #6d5844;
+    --fader-cap-mid: #3f3226;
+    --fader-cap-bot: #231b14;
+    --fader-line: #ffbe55;
+    --radius-panel: 8px;
+    --radius-control: 5px;
   }
 
   * {
@@ -45,39 +173,221 @@
 }
 
 .studio-chassis {
-  background-color: #111214;
+  background-color: var(--chassis-bg);
+  color: var(--ink-primary);
   background-image: radial-gradient(
     ellipse 90% 45% at 50% -10%,
-    rgba(245, 158, 11, 0.055),
+    var(--chassis-glow),
     transparent 65%
   );
+  transition:
+    background-color 180ms ease,
+    color 180ms ease;
+}
+
+.studio-header {
+  background-color: var(--header-bg);
+  border-color: var(--panel-border);
 }
 
 .rack-faceplate {
-  background: linear-gradient(180deg, #22262e 0%, #1b1e24 22%, #171a20 100%);
+  background: linear-gradient(
+    180deg,
+    var(--panel-top) 0%,
+    var(--panel-mid) 24%,
+    var(--panel-bot) 100%
+  );
+  border-color: var(--panel-border);
+  border-radius: var(--radius-panel);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.55),
-    0 8px 22px -12px rgba(0, 0, 0, 0.78);
+    inset 0 1px 0 var(--panel-bevel-hi),
+    inset 0 -1px 0 var(--panel-bevel-lo),
+    0 8px 22px -12px rgba(0, 0, 0, 0.55);
+}
+
+/* Extra crisp retro chamfer bevel on Winamp '98 */
+[data-skin="winamp"] .rack-faceplate {
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.24),
+    inset -1px -1px 0 rgba(0, 0, 0, 0.88),
+    0 4px 12px rgba(0, 0, 0, 0.65);
 }
 
 .rack-well {
-  background: linear-gradient(180deg, #101216 0%, #14171c 100%);
+  background: linear-gradient(180deg, var(--well-bg) 0%, var(--well-bg-2) 100%);
+  border-color: var(--well-border);
+  border-radius: var(--radius-control);
   box-shadow:
-    inset 0 2px 6px rgba(0, 0, 0, 0.65),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+    inset 0 2px 5px rgba(0, 0, 0, 0.45),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.03);
+}
+
+[data-skin="te-silver"] .rack-well {
+  box-shadow:
+    inset 0 1px 3px rgba(0, 0, 0, 0.14),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.4);
+}
+
+.rack-screen {
+  background-color: var(--screen-bg);
+  border-color: var(--screen-border);
+  border-radius: var(--radius-control);
+  box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.72);
 }
 
 .hw-button {
-  background: linear-gradient(180deg, #2a2e37 0%, #1f2229 100%);
+  background: linear-gradient(180deg, var(--btn-top) 0%, var(--btn-bot) 100%);
+  border-color: var(--btn-border);
+  border-radius: var(--radius-control);
+  color: var(--ink-primary);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.09),
-    0 2px 4px rgba(0, 0, 0, 0.45);
+    inset 0 1px 0 var(--panel-bevel-hi),
+    0 2px 4px rgba(0, 0, 0, 0.32);
+}
+
+[data-skin="winamp"] .hw-button {
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.28),
+    inset -1px -1px 0 rgba(0, 0, 0, 0.85);
 }
 
 .hw-button:active {
-  background: linear-gradient(180deg, #1c1f25 0%, #22262e 100%);
-  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.6);
+  filter: brightness(0.94);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.5);
+}
+
+.hw-chip {
+  background-color: var(--chip-bg);
+  border-color: var(--chip-border);
+  color: var(--ink-secondary);
+}
+
+.hw-text-primary {
+  color: var(--ink-primary);
+}
+
+.hw-text-secondary {
+  color: var(--ink-secondary);
+}
+
+.hw-text-muted {
+  color: var(--ink-muted);
+}
+
+.hw-border {
+  border-color: var(--panel-border);
+}
+
+/* Height-aware hardware control scaling: zero clipping on 720px laptops, lush on 900px+ desktops */
+.hw-scope-box {
+  height: 34px;
+}
+.hw-knob-hero {
+  width: 58px;
+  height: 58px;
+}
+.hw-knob-grid {
+  width: 39px;
+  height: 39px;
+}
+.hw-fader-hero {
+  height: 88px;
+}
+.hw-fader-grid {
+  height: 56px;
+}
+.hw-vu-dial {
+  width: 136px;
+  height: 46px;
+}
+.hw-meter-seg-hero {
+  height: 3px;
+}
+.hw-meter-divider {
+  height: 70px;
+}
+.hw-controls-grid {
+  padding: 4px 8px;
+  row-gap: 4px;
+}
+
+@media (min-height: 780px) {
+  .hw-scope-box {
+    height: 58px;
+  }
+  .hw-knob-hero {
+    width: 74px;
+    height: 74px;
+  }
+  .hw-knob-grid {
+    width: 56px;
+    height: 56px;
+  }
+  .hw-fader-hero {
+    height: 132px;
+  }
+  .hw-fader-grid {
+    height: 82px;
+  }
+  .hw-vu-dial {
+    width: 164px;
+    height: 66px;
+  }
+  .hw-meter-seg-hero {
+    height: 4px;
+  }
+  .hw-meter-divider {
+    height: 100px;
+  }
+  .hw-controls-grid {
+    padding: 8px;
+    row-gap: 8px;
+  }
+}
+
+@media (min-height: 860px) {
+  .hw-scope-box {
+    height: 74px;
+  }
+  .hw-knob-hero {
+    width: 86px;
+    height: 86px;
+  }
+  .hw-knob-grid {
+    width: 66px;
+    height: 66px;
+  }
+  .hw-fader-hero {
+    height: 168px;
+  }
+  .hw-fader-grid {
+    height: 98px;
+  }
+  .hw-vu-dial {
+    width: 186px;
+    height: 78px;
+  }
+  .hw-meter-seg-hero {
+    height: 5px;
+  }
+  .hw-meter-divider {
+    height: 122px;
+  }
+}
+
+/* Machined vertical studio fader thumb */
+.fader-cap {
+  background: linear-gradient(
+    180deg,
+    var(--fader-cap-top) 0%,
+    var(--fader-cap-mid) 46%,
+    var(--fader-cap-bot) 54%,
+    var(--fader-cap-mid) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.55),
+    0 3px 6px rgba(0, 0, 0, 0.5);
 }
 
 @keyframes racksmith-patch-flash {
@@ -89,8 +399,8 @@
   }
   100% {
     box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.08),
-      0 8px 22px -12px rgba(0, 0, 0, 0.78);
+      inset 0 1px 0 var(--panel-bevel-hi),
+      0 8px 22px -12px rgba(0, 0, 0, 0.55);
     transform: translateY(0);
   }
 }
@@ -166,14 +476,11 @@
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #121418;
+  background: var(--well-bg);
 }
 ::-webkit-scrollbar-thumb {
-  background: #2b303a;
+  background: var(--panel-border);
   border-radius: 4px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: #3d4352;
 }
 
 .notes-scroll {

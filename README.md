@@ -11,7 +11,8 @@
 
 Racksmith doesn't render chat cards or mock sliders — every OpenUI Lang statement compiles directly into **real live WebAudio DSP nodes** (and optional procedural 4-bar stereo grooves) wired in series order:
 
-- **OpenUI AST → Live WebAudio Graph (`src/audio/graphCompiler.ts`, `src/audio/dspEngine.ts`)** — `Module(..., stageType, ...)` compiles into real `BiquadFilterNode` stages (`highpass`, `lowpass`, `notch`, `peaking`, `lowshelf`, `highshelf`, `bandpass`, `eq3`), `WaveShaperNode` (`saturator`), `DynamicsCompressorNode` (`compressor`), feedback `DelayNode` (`delay`), clickless dual-`ConvolverNode` stereo hall (`reverb`), true 90° quadrature-LFO stereo BBD (`chorus`), vinyl crackle (`lofi`), and master `gain` with calibrated 60fps LED telemetry meters.
+- **OpenUI AST → Live WebAudio Graph (`src/audio/graphCompiler.ts`, `src/audio/dspEngine.ts`)** — `Module(..., stageType, ...)` compiles into real `BiquadFilterNode` stages (`highpass`, `lowpass`, `notch`, `peaking`, `lowshelf`, `highshelf`, `bandpass`, `eq3`), `WaveShaperNode` (`saturator`), `DynamicsCompressorNode` (`compressor`), feedback `DelayNode` (`delay`), clickless dual-`ConvolverNode` stereo hall (`reverb`), true 90° quadrature-LFO stereo BBD (`chorus`), vinyl crackle (`lofi`), and master `gain` — controlled by OpenUI `Knob`, vertical `Fader`, `Toggle`, backlit analog VU needle (`gr`), and 16-segment peak-hold LED bridges.
+- **Per-Module Live Visualizers & 4 Hardware Skins (`src/components/ModuleScope.tsx`, `src/lib/skins.ts`)** — Every module embeds its own live 60fps screen (filter transfer curves, FabFilter-style rolling gain-reduction history, tape waveshaper + audio waveform, reverb decay tail, delay echo taps, 90° quadrature chorus LFOs, and master oscilloscope), with 1-click live skin switching between **Studio Dark**, **Winamp '98** (beveled steel + segmented phosphor peak-cap bars), **TE Silver**, and **Vintage Tape**.
 - **Zero-Drop Mid-Loop Patching (`mergeStatements`)** — Type any edit (or click a red `⚡` spectral fault pin) and OpenUI streams only the changed/added statements, crossfading the live WebAudio chain in 20ms with **0ms playhead interruption**.
 - **Two-Way Reactive `$variables` (`useStateField` + `useDataSources`)** — Dragging glowing EQ handles on the real-time Dual-Trace FFT spectrum rotates the OpenUI hardware knobs in sync, and turning any knob updates the WebAudio `AudioParam`s and transfer curve immediately.
 - **Procedural Music & Beats (`Groove(...)`)** — Describe a musical vibe or beat (e.g. `"overcooked music"`, `"rainy lo-fi hip hop beat"`, `"8-bit boss battle"`) and the model emits an OpenUI `Groove(...)` component that synthesizes a fresh 4-bar stereo 48kHz loop (`marimba`, `brass`, `piano`, `rhodes`, `synth`, `chiptune`, `pluck`, `organ` + 7 drum grooves) and pipes it straight into the freshly compiled studio rack.
@@ -46,8 +47,10 @@ pnpm preview    # Preview production build with /api/rack middleware
 
 | File | Responsibility |
 | --- | --- |
-| `src/lib/rack-schema.ts` | Single source of truth for OpenUI component schemas (`Rack`, `Module`, `Knob`, `Toggle`, `Meter`, `Note`, `Groove`) shared by browser & server |
-| `src/lib/openui.tsx` | Browser OpenUI React components (machined 500-series modules, touch-safe rotary encoders, unified 60fps LED meters) |
+| `src/lib/rack-schema.ts` | Single source of truth for OpenUI component schemas (`Rack`, `Module`, `Knob`, `Fader`, `Toggle`, `Meter`, `Note`, `Groove`) shared by browser & server |
+| `src/lib/openui.tsx` | Browser OpenUI React components (machined 500-series modules, auto-scaled rotary encoders, vertical studio faders, backlit analog VU meters, peak-hold LED bridges) |
+| `src/components/ModuleScope.tsx` | Per-module 60fps live visualizers driven by real DSP math and WebAudio telemetry |
+| `src/lib/skins.ts` | 4-skin hardware theme registry (`Studio Dark`, `Winamp '98`, `TE Silver`, `Vintage Tape`) |
 | `src/lib/prompt-options.ts` | OpenUI system prompt rules, DSP parameter contract, and few-shot examples |
 | `src/lib/share-hash.ts` | Stateless base64url `#rack=...` URL encoder/decoder for sharing live racks & knob states |
 | `src/server/rackApi.ts` | Unified Web-Standard `/api/rack` & `/api/rack/status` handler (smart mode classifier, fast `reasoning_effort`, SSE error detection, failover) |

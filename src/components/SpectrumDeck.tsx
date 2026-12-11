@@ -8,6 +8,7 @@ import {
   type SpectrumEqHandle,
 } from "../audio/graphCompiler";
 import { ACCENT_TOKENS } from "../lib/rack-context";
+import { type RackSkinId, SKIN_BY_ID } from "../lib/skins";
 
 interface SpectrumDeckProps {
   clipLabel: string;
@@ -18,6 +19,7 @@ interface SpectrumDeckProps {
   compiledGraph: CompiledGraphSpec;
   faultPins: AudioFaultPin[];
   patchMarkers: Array<{ pct: number; index: number }>;
+  skin: RackSkinId;
   onSeek: (timeSec: number) => void;
   onUpdateOpenUIVar: (varName: string, value: number) => void;
   onFixFault: (pin: AudioFaultPin) => void;
@@ -126,6 +128,7 @@ export function SpectrumDeck({
   compiledGraph,
   faultPins,
   patchMarkers,
+  skin,
   onSeek,
   onUpdateOpenUIVar,
   onFixFault,
@@ -136,6 +139,7 @@ export function SpectrumDeck({
   const playheadBarRef = useRef<HTMLDivElement | null>(null);
   const progressFillRef = useRef<HTMLDivElement | null>(null);
   const timecodeRef = useRef<HTMLSpanElement | null>(null);
+  const winampPeaksRef = useRef<Float32Array>(new Float32Array(36));
 
   const [canvasDims, setCanvasDims] = useState({ w: 760, h: 160 });
   const [draggingHandleId, setDraggingHandleId] = useState<string | null>(null);
@@ -147,6 +151,8 @@ export function SpectrumDeck({
   rawBypassRef.current = rawBypass;
   const faultPinsRef = useRef(faultPins);
   faultPinsRef.current = faultPins;
+  const skinRef = useRef(skin);
+  skinRef.current = skin;
 
   useEffect(() => {
     const el = overlayRef.current;
@@ -190,15 +196,16 @@ export function SpectrumDeck({
           ctx.save();
           ctx.scale(dpr, dpr);
 
+          const pal = SKIN_BY_ID[skinRef.current].canvas;
           const bg = ctx.createLinearGradient(0, 0, 0, h);
-          bg.addColorStop(0, "#0f1115");
-          bg.addColorStop(1, "#14171d");
+          bg.addColorStop(0, pal.bg);
+          bg.addColorStop(1, pal.bgGradientBottom);
           ctx.fillStyle = bg;
           ctx.fillRect(0, 0, w, h);
 
           // Graticule lines
           ctx.lineWidth = 1;
-          ctx.strokeStyle = "rgba(255,255,255,0.045)";
+          ctx.strokeStyle = pal.grid;
           for (const db of DB_LINES) {
             const y = Math.round(dbToY(db, h)) + 0.5;
             ctx.beginPath();
@@ -218,7 +225,7 @@ export function SpectrumDeck({
           for (const pin of faultPinsRef.current) {
             const mx = freqToX(pin.hz, w);
             ctx.strokeStyle =
-              pin.severity === "warn" ? "rgba(239,68,68,0.22)" : "rgba(34,211,238,0.18)";
+              pin.severity === "warn" ? "rgba(239,68,68,0.28)" : "rgba(34,211,238,0.24)";
             ctx.setLineDash([2, 3]);
             ctx.beginPath();
             ctx.moveTo(mx, 24);
@@ -252,19 +259,65 @@ export function SpectrumDeck({
             curvePts.push([x, dbToY(-34 + transferDb * 1.15, h)]);
           }
 
-          const firstPost = postPts[0];
-          const lastPost = postPts[postPts.length - 1];
-          if (firstPost && lastPost) {
-            ctx.beginPath();
-            ctx.moveTo(firstPost[0], h);
-            for (const [x, y] of postPts) ctx.lineTo(x, y);
-            ctx.lineTo(lastPost[0], h);
-            ctx.closePath();
-            const fill = ctx.createLinearGradient(0, 10, 0, h);
-            fill.addColorStop(0, bypassed ? "rgba(239,68,68,0.22)" : "rgba(245,158,11,0.3)");
-            fill.addColorStop(1, "rgba(0,0,0,0)");
-            ctx.fillStyle = fill;
-            ctx.fill();
+          // Winamp '98 iconic 36-band blocky phosphor green->yellow->red bars with white peak caps!
+          if (pal.winampBars) {
+            const bandCount = 36;
+            const gap = 2;
+            const bw = Math.max(3, (w - 8 - (bandCount - 1) * gap) / bandCount);
+            const peaks = winampPeaksRef.current;
+            const usableH = h - 22;
+            for (let b = 0; b < bandCount; b++) {
+              const bx = 4 + b * (bw + gap);
+              const freq = xToFreq(bx + bw / 2, w);
+              const transferDb = bypassed ? 0 : evaluateCompiledTransferCurveDb(freq, activeGraph);
+              const preDb = tel.isPlaying
+                ? sampleFftAtFreq(tel.preFft, freq, tel.sampleRate)
+                : sampleStandbySpectrum(standby, freq);
+              const postDb = tel.isPlaying
+                ? sampleFftAtFreq(tel.postFft, freq, tel.sampleRate)
+                : Math.max(-72, Math.min(-6, preDb + transferDb));
+              const norm = Math.max(0, Math.min(1, (postDb + 74) / 70));
+              const prevPk = peaks[b] ?? 0;
+              const nextPk = norm >= prevPk ? norm : Math.max(norm, prevPk - 0.012);
+              peaks[b] = nextPk;
+
+              const segStep = 4;
+              const maxSegs = Math.max(4, Math.floor(usableH / segStep));
+              const lit = Math.round(norm * maxSegs);
+              for (let s = 0; s < lit; s++) {
+                const frac = s / Math.max(1, maxSegs - 1);
+                ctx.fillStyle = bypassed
+                  ? "#ff3b30"
+                  : frac > 0.78
+                    ? "#ff3b30"
+                    : frac > 0.52
+                      ? "#ffde00"
+                      : "#00ff41";
+                ctx.globalAlpha = 0.72;
+                ctx.fillRect(bx, h - 16 - (s + 1) * segStep, bw, segStep - 1.5);
+              }
+              ctx.globalAlpha = 1;
+              const pkSeg = Math.min(maxSegs - 1, Math.round(nextPk * maxSegs));
+              if (pkSeg > 0) {
+                ctx.fillStyle = "#f8fafc";
+                ctx.fillRect(bx, h - 16 - (pkSeg + 1) * segStep, bw, 2);
+              }
+            }
+          } else {
+            const firstPost = postPts[0];
+            const lastPost = postPts[postPts.length - 1];
+            if (firstPost && lastPost) {
+              ctx.beginPath();
+              ctx.moveTo(firstPost[0], h);
+              for (const [x, y] of postPts) ctx.lineTo(x, y);
+              ctx.lineTo(lastPost[0], h);
+              ctx.closePath();
+              const fill = ctx.createLinearGradient(0, 10, 0, h);
+              fill.addColorStop(0, bypassed ? "rgba(239,68,68,0.22)" : pal.postFillTop);
+              fill.addColorStop(1, pal.postFillBottom);
+              ctx.fillStyle = fill;
+              ctx.fill();
+            }
           }
 
           const strokePts = (pts: Array<[number, number]>) => {
@@ -280,31 +333,33 @@ export function SpectrumDeck({
 
           // Raw pre-FX dashed trace
           ctx.save();
-          ctx.strokeStyle = "rgba(182,188,200,0.48)";
+          ctx.strokeStyle = pal.rawStroke;
           ctx.lineWidth = 1.25;
           ctx.setLineDash([4, 3]);
           strokePts(prePts);
           ctx.restore();
 
-          // Emerald transfer curve
+          // Filter transfer curve
           if (!bypassed) {
             ctx.save();
-            ctx.strokeStyle = "rgba(16,185,129,0.78)";
-            ctx.lineWidth = 1.5;
+            ctx.strokeStyle = pal.curveStroke;
+            ctx.lineWidth = 1.7;
+            ctx.shadowColor = pal.curveGlow;
+            ctx.shadowBlur = 5;
             strokePts(curvePts);
             ctx.restore();
           }
 
-          // Post-FX glow trace
+          // Post-FX glow trace (subtle outline over bars on Winamp)
           ctx.save();
-          ctx.strokeStyle = bypassed ? "#ef4444" : "#f59e0b";
-          ctx.lineWidth = 1.9;
-          ctx.shadowColor = bypassed ? "rgba(239,68,68,0.55)" : "rgba(245,158,11,0.7)";
+          ctx.strokeStyle = bypassed ? pal.bypassCurveStroke : pal.postStroke;
+          ctx.lineWidth = pal.winampBars ? 1.35 : 1.9;
+          ctx.shadowColor = bypassed ? pal.bypassCurveStroke : pal.postStroke;
           ctx.shadowBlur = 6;
           strokePts(postPts);
           ctx.restore();
 
-          // Crisp readable axis labels with dark backdrop
+          // Crisp readable axis labels with screen backdrop
           ctx.font = '600 9px "JetBrains Mono", monospace';
           ctx.textBaseline = "middle";
           for (const db of DB_LINES) {
@@ -312,9 +367,11 @@ export function SpectrumDeck({
             if (y < 28 || y > h - 22) continue;
             const text = `${db}`;
             const pw = Math.ceil(ctx.measureText(text).width + 6);
-            ctx.fillStyle = "rgba(15,17,21,0.85)";
+            ctx.fillStyle = pal.bg;
+            ctx.globalAlpha = 0.86;
             ctx.fillRect(4, y - 6, pw, 12);
-            ctx.fillStyle = "rgba(202,198,190,0.8)";
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = pal.gridText;
             ctx.fillText(text, 7, y + 0.5);
           }
 
@@ -324,9 +381,11 @@ export function SpectrumDeck({
             const text = formatFreqLabel(hz);
             const pw = Math.ceil(ctx.measureText(text).width + 6);
             const px = Math.max(28, Math.min(w - pw - 4, Math.round(x - pw / 2)));
-            ctx.fillStyle = "rgba(15,17,21,0.85)";
+            ctx.fillStyle = pal.bg;
+            ctx.globalAlpha = 0.86;
             ctx.fillRect(px, h - 15, pw, 12);
-            ctx.fillStyle = "rgba(210,206,198,0.88)";
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = pal.gridText;
             ctx.fillText(text, px + 3, h - 8.5);
           }
 
@@ -387,8 +446,11 @@ export function SpectrumDeck({
 
   return (
     <div data-tour="spectrum" className="flex h-full min-h-0 flex-col gap-1.5 overflow-hidden">
-      <div className="rack-well relative flex min-h-[168px] flex-1 flex-col overflow-hidden rounded-lg border border-[#2b303a] lg:min-h-0">
-        <div className="flex h-[24px] shrink-0 items-center justify-between gap-2 border-b border-white/[0.05] bg-[#13151a] px-2.5">
+      <div className="rack-screen relative flex min-h-[164px] flex-1 flex-col overflow-hidden border lg:min-h-0">
+        <div
+          className="flex h-[24px] shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] px-2.5"
+          style={{ backgroundColor: SKIN_BY_ID[skin].canvas.bg }}
+        >
           <div className="flex min-w-0 items-center gap-2">
             <span className="font-mono-tech whitespace-nowrap text-[9px] font-semibold tracking-[0.12em] text-[#b4b0a8] uppercase">
               SPECTRUM
@@ -551,8 +613,8 @@ export function SpectrumDeck({
         </div>
       </div>
 
-      {/* Seekable Waveform Bar (36px) */}
-      <div className="rack-well flex h-[36px] shrink-0 items-center gap-2 rounded-lg border border-[#2a2e38] px-2">
+      {/* Seekable Waveform Bar (34px) */}
+      <div className="rack-well flex h-[34px] shrink-0 items-center gap-2 border px-2">
         <div
           role="slider"
           aria-label="Audio playhead scrubber"
@@ -578,13 +640,17 @@ export function SpectrumDeck({
               onSeek(Math.max(0, now - 0.5));
             }
           }}
-          className="relative flex h-[24px] flex-1 cursor-pointer items-center overflow-hidden rounded bg-[#0d0f13] px-1"
+          className="rack-screen relative flex h-[22px] flex-1 cursor-pointer items-center overflow-hidden px-1"
           title="Click anywhere to seek"
         >
           <div
             ref={progressFillRef}
-            className="pointer-events-none absolute inset-y-0 left-0 bg-amber-500/[0.12]"
-            style={{ width: "0%" }}
+            className="pointer-events-none absolute inset-y-0 left-0"
+            style={{
+              width: "0%",
+              backgroundColor: SKIN_BY_ID[skin].canvas.postFillTop,
+              opacity: 0.45,
+            }}
           />
           <div className="relative z-10 flex h-full w-full items-center gap-[1.5px]">
             {(waveformPeaks.length > 0 ? waveformPeaks : Array.from({ length: 96 }, () => 0.25))
@@ -592,10 +658,11 @@ export function SpectrumDeck({
               .map(({ id, peak }) => (
                 <div
                   key={id}
-                  className="flex-1 rounded-full bg-[#525968]"
+                  className="flex-1 rounded-full"
                   style={{
                     height: `${Math.max(12, Math.round(peak * 90))}%`,
-                    opacity: 0.45 + peak * 0.45,
+                    opacity: 0.5 + peak * 0.45,
+                    backgroundColor: SKIN_BY_ID[skin].canvas.winampBars ? "#00ff41" : "#646d80",
                   }}
                 />
               ))}
@@ -614,13 +681,13 @@ export function SpectrumDeck({
           ))}
           <div
             ref={playheadBarRef}
-            className="pointer-events-none absolute inset-y-0 z-30 w-[2px] -translate-x-1/2 bg-amber-400"
-            style={{ left: "0%" }}
+            className="pointer-events-none absolute inset-y-0 z-30 w-[2px] -translate-x-1/2"
+            style={{ left: "0%", backgroundColor: SKIN_BY_ID[skin].canvas.postStroke }}
           />
         </div>
         <span
           ref={timecodeRef}
-          className="font-mono-tech shrink-0 text-[10px] font-semibold text-[#e6e2d9]"
+          className="font-mono-tech hw-text-primary shrink-0 text-[10px] font-semibold"
         >
           00:00.00 / {formatTimecode(durationSec)}
         </span>
