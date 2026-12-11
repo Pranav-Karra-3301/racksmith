@@ -91,7 +91,14 @@ function extractModuleIdsFromSnippet(snippet: string): string[] {
   return ids;
 }
 
-const MAX_MIC_SEC = 6.0;
+const MAX_MIC_SEC = 180; // 3 minutes max live mic take
+
+function formatMinSec(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${String(rem).padStart(2, "0")}`;
+}
 
 export function App() {
   // Check for shared `#rack=...` link on initial load
@@ -477,7 +484,9 @@ export function App() {
         }
         setLiveNodeCount(dspEngine.getInstantiatedNodeCount());
         showToast(
-          `Loaded "${loaded.name}" · Scanned ${detected.map((p) => p.shortLabel).join(", ")}`,
+          loaded.trimmed
+            ? `Loaded first 5:00 of "${loaded.name}" (5 min max) · Scanned ${detected.map((p) => p.shortLabel).join(", ")}`
+            : `Loaded "${loaded.name}" · Scanned ${detected.map((p) => p.shortLabel).join(", ")}`,
         );
       } catch (err) {
         showToast(
@@ -488,7 +497,7 @@ export function App() {
     [showToast],
   );
 
-  // 1-Click Mic Record (up to 6s, auto-pauses playback for zero feedback!)
+  // 1-Click Mic Record (up to 3 min, auto-pauses playback for zero feedback!)
   const stopMicRecording = useCallback(() => {
     if (micTimerRef.current !== null) {
       window.clearInterval(micTimerRef.current);
@@ -537,7 +546,7 @@ export function App() {
       setIsRecordingMic(true);
       setMicElapsedSec(0);
       recorder.start();
-      showToast("Recording mic (6s max) — speak now, click Stop early anytime");
+      showToast("Recording mic (3:00 max) — click Stop anytime");
 
       micTimerRef.current = window.setInterval(() => {
         const sec = (performance.now() - started) / 1000;
@@ -843,9 +852,17 @@ export function App() {
           const m = res.headers.get("X-Racksmith-Mode");
           const model = res.headers.get("X-Racksmith-Model");
           const editHdr = res.headers.get("X-Racksmith-Edit");
+          const fallbackHdr = res.headers.get("X-Racksmith-Fallback");
           if (m === "gateway" || m === "demo") setStreamMode(m);
           if (model) setActiveModel(model);
           if (editHdr === "true" || editHdr === "false") isEdit = editHdr === "true";
+          if (fallbackHdr === "quota") {
+            showToast(
+              "Free AI daily limit hit — playing local studio arrangement (resets 00:00 UTC)",
+            );
+          } else if (fallbackHdr === "gateway-error") {
+            showToast("AI gateway busy — loaded local studio rack");
+          }
 
           if (!isEdit) {
             setStateOverrides(undefined);
@@ -1435,7 +1452,7 @@ export function App() {
                   })}
                 </div>
 
-                {/* Record Mic (6s) + Load + Export WAV */}
+                {/* Record Mic (3 min max) + Load (5 min max) + Export WAV */}
                 <div className="grid shrink-0 grid-cols-3 gap-1.5">
                   <button
                     type="button"
@@ -1450,7 +1467,7 @@ export function App() {
                     {isRecordingMic ? (
                       <>
                         <Square className="h-2.5 w-2.5 fill-current text-red-500" />
-                        <span>{micElapsedSec.toFixed(1)}s</span>
+                        <span>{formatMinSec(micElapsedSec)}</span>
                       </>
                     ) : (
                       <>

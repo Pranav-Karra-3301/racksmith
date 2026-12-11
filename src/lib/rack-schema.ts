@@ -47,7 +47,7 @@ export const COMPONENT_DESCRIPTIONS = {
     "Anodized 500-series studio rack module compiled directly into a live WebAudio DSP processing stage in series order. stageType selects the WebAudio node topology: highpass, lowpass, notch, peaking, lowshelf, highshelf, bandpass, eq3, saturator, compressor, delay, reverb, chorus, phaser, tremolo, lofi, or gain.",
   Note: "Concise one-line audio engineering rationale chip explaining why a DSP stage or live edit patch was wired.",
   Groove:
-    "Procedural 4-bar stereo musical beat & synth loop compiled directly into a fresh WebAudio AudioBuffer. Emit as the 6th argument of Rack(..., source) whenever the user asks for original music, a beat, a soundtrack, or a musical vibe. Omit when processing existing audio.",
+    "Procedural stereo musical beat or full multi-section song (4 to 32 bars, up to 60s max) compiled directly into a fresh WebAudio AudioBuffer. Emit as the 6th argument of Rack(..., source) whenever the user asks for original music, a song cover/reimagining, a beat, or a musical vibe. Omit when processing existing audio.",
   Rack: "Root 500-series outboard studio rack chassis holding ordered signal-chain Modules compiled directly into WebAudio nodes, optional engineering Notes, and an optional procedural Groove music generator source.",
 } as const;
 
@@ -58,7 +58,7 @@ export const RACK_COMPONENT_GROUPS = [
     notes: [
       "Always start with root = Rack(title, subtitle, signalTag, [modules...], [notes...]) — or pass a 6th argument `groove` when composing brand-new original music/beats.",
       "Every Module compiles directly into real WebAudio nodes in exact series order. stageType: highpass, lowpass, notch, peaking, lowshelf, highshelf, bandpass, eq3, saturator, compressor, delay, reverb, chorus, phaser, tremolo, lofi, gain.",
-      "Groove(title, bpm, instrument, drumStyle, melody, bass, chords, swing) synthesizes a brand-new 4-bar stereo track. instrument: marimba|brass|piano|rhodes|wurlitzer|guitar|pad|arp|synth|chiptune|pluck|organ. drumStyle: swing|four-on-floor|disco|psych|boom-bap|bossa|chiptune|funk|none. melody & bass: 16 or 32 comma-separated note names like 'C5,E5,G5,.,A5' ('.' rest, '~' sustain). chords: 4 comma-separated bar chords (supports maj7, m7, maj9, m9, add9, 6, m6, 9, 7sus4, dim, aug). swing: 0..0.45.",
+      "Groove(title, bpm, instrument, drumStyle, melody, bass, chords, swing) synthesizes a stereo track from 4 bars (~8s) up to 24–32 bars (~45–60s max). Bar length scales automatically from the chord & melody length! instrument: marimba|brass|piano|rhodes|wurlitzer|guitar|pad|arp|synth|chiptune|pluck|organ. drumStyle: swing|four-on-floor|disco|psych|boom-bap|bossa|chiptune|funk|none. melody & bass: comma-separated note names (4 or 8 tokens per bar — e.g. 128–192 tokens for a 16–24 bar full song; '.' rest, '~' sustain). chords: comma-separated bar chords (4 for a short loop, or 16–24 bars for a full multi-section song; supports maj7, m7, maj9, m9, add9, 6, m6, 9, 7sus4, dim, aug). swing: 0..0.45.",
       'Keep module names crisp (<= 14 chars, e.g. "HPF-95", "VISOR RING", "LEX HALL", "MASTER OUT") so 500-series faceplates never truncate.',
     ],
   },

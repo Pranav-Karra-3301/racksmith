@@ -1,7 +1,7 @@
 import { createParser, generateSystemPrompt, mergeStatements } from "@openuidev/react-lang";
 import { describe, expect, it } from "vitest";
 import { DEMO_CLIPS } from "../audio/demoClips";
-import { DspEngine } from "../audio/dspEngine";
+import { DspEngine, MAX_UPLOAD_SEC } from "../audio/dspEngine";
 import { analyzeAudioBufferFaults, evaluateFaultPinStatus } from "../audio/faultAnalyzer";
 import {
   compileRackGraph,
@@ -13,6 +13,7 @@ import {
 import {
   GROOVE_DRUM_STYLES,
   GROOVE_INSTRUMENTS,
+  MAX_GROOVE_SEC,
   parseChordToFreqs,
   synthesizeGrooveBuffer,
 } from "../audio/grooveSynth";
@@ -21,6 +22,7 @@ import {
   classifyPromptMode,
   createSseToTextStream,
   getModelCandidates,
+  handleRackRequest,
 } from "../server/rackApi";
 import { rackLibrary } from "./openui";
 import { promptOptions } from "./prompt-options";
@@ -498,6 +500,78 @@ describe("Honest WebAudio DSP Engine, Quadrature Chorus, Clickless Reverb & Stan
     engine.dispose();
   });
 
+  it("supports multi-section songs up to 60s max and trims uploaded files cleanly at 5 min max", async () => {
+    const mock = createInstrumentedAudioContext();
+
+    // 1. 16-bar Hotel California piano arrangement (~50.5s at 76 BPM) synthesizes cleanly with comfortable RMS
+    const hotelChords = "Bm,F#7,A,E,G,D,Em,F#7,Bm,F#7,A,E,G,D,Em,F#7";
+    const hotelPhrase =
+      "F#4,B4,D5,F#5,E5,D5,C#5,A#4,E4,A4,C#5,E5,D5,C#5,B4,G#4,D4,G4,B4,D5,C#5,B4,A4,F#4,E4,G4,B4,E5,F#5,E5,D5,C#5";
+    const hotelBuf = synthesizeGrooveBuffer(mock.ctx, {
+      signature: "test:hotel-california-16bar",
+      title: "Hotel California Piano",
+      bpm: 76,
+      instrument: "piano",
+      drumStyle: "none",
+      melody: `${hotelPhrase},${hotelPhrase},${hotelPhrase},${hotelPhrase}`,
+      bass: "B2,F#2,A2,E2,G2,D2,E2,F#2,B2,F#2,A2,E2,G2,D2,E2,F#2",
+      chords: hotelChords,
+      swing: 0.04,
+    });
+    expect(hotelBuf.duration).toBeGreaterThan(45);
+    expect(hotelBuf.duration).toBeLessThanOrEqual(MAX_GROOVE_SEC + 0.01);
+    const hotelCh0 = hotelBuf.getChannelData(0);
+    let hotelPeak = 0;
+    let hotelSumSq = 0;
+    let hotelCount = 0;
+    for (let i = 0; i < hotelCh0.length; i += 64) {
+      const v = hotelCh0[i] ?? 0;
+      expect(Number.isFinite(v)).toBe(true);
+      hotelSumSq += v * v;
+      hotelCount += 1;
+      if (Math.abs(v) > hotelPeak) hotelPeak = Math.abs(v);
+    }
+    expect(hotelPeak).toBeGreaterThan(0.2);
+    expect(Math.sqrt(hotelSumSq / Math.max(1, hotelCount))).toBeLessThanOrEqual(0.19);
+
+    // 2. Overlong 48-bar spec at 120 BPM hard-caps cleanly at 60s max without speeding up
+    const cappedBuf = synthesizeGrooveBuffer(mock.ctx, {
+      signature: "test:capped-60s",
+      title: "Extended 48-Bar Track",
+      bpm: 120,
+      instrument: "synth",
+      drumStyle: "disco",
+      melody: Array(384).fill("C5").join(","),
+      bass: Array(192).fill("C2").join(","),
+      chords: Array(48).fill("Cmaj7").join(","),
+      swing: 0,
+    });
+    expect(cappedBuf.duration).toBeLessThanOrEqual(MAX_GROOVE_SEC + 0.01);
+    expect(cappedBuf.duration).toBeGreaterThan(55);
+
+    // 3. Uploaded audio > 5 minutes (360s) trims cleanly to MAX_UPLOAD_SEC (300s) with trimmed=true
+    const longMockCtx = {
+      ...mock.ctx,
+      decodeAudioData: async () => {
+        const len = 360 * 100; // 360s at 100 Hz lightweight mock sampleRate
+        const buf = mock.ctx.createBuffer(2, len, 100);
+        buf.getChannelData(0).fill(0.25);
+        buf.getChannelData(1).fill(0.25);
+        return buf;
+      },
+    } as unknown as AudioContext;
+    const uploadEngine = new DspEngine(() => longMockCtx);
+    const fakeBlob = new Blob([new Uint8Array(16)], { type: "audio/wav" });
+    const loaded = await uploadEngine.loadAudioBlob(fakeBlob, "long-mix.wav");
+    expect(loaded.trimmed).toBe(true);
+    expect(loaded.buffer.duration).toBeCloseTo(MAX_UPLOAD_SEC, 2);
+    // Smooth fade-out at the very end so trim never clicks
+    expect(Math.abs(loaded.buffer.getChannelData(0)[loaded.buffer.length - 1] ?? 1)).toBeLessThan(
+      0.05,
+    );
+    uploadEngine.dispose();
+  });
+
   it("evaluates fault pins direction-aware and tunes default Podcast rack accurately", () => {
     const acousticMeta = DEMO_CLIPS.find((c) => c.id === "bedroom-acoustic");
     const podcastMeta = DEMO_CLIPS.find((c) => c.id === "podcast-mic");
@@ -557,11 +631,15 @@ describe("Shared Server API, Reasoning Effort Speed Fix, SSE Error Handling & Sh
     expect(classifyPromptMode("Mesmerised by Scenic", STARTER_PODCAST_PROGRAM)).toBe("build");
     expect(classifyPromptMode("1969 Apollo capsule", STARTER_PODCAST_PROGRAM)).toBe("build");
     expect(classifyPromptMode("chill lo-fi jazz beat", STARTER_PODCAST_PROGRAM)).toBe("build");
+    expect(classifyPromptMode("Bohemian Rhapsody in synth pop", STARTER_PODCAST_PROGRAM)).toBe(
+      "build",
+    );
+    expect(classifyPromptMode("Hotel California piano", STARTER_PODCAST_PROGRAM)).toBe("build");
     expect(classifyPromptMode("add warmth", CLEAN_SCRATCH_PROGRAM)).toBe("build");
   });
 
-  it("detects in-stream OpenUI Gateway JSON error chunks instead of returning silent empty stream", async () => {
-    const ssePayload = `data: {"error":{"message":"Free model limit reached","type":"promotion_blocked","code":429}}\n\n`;
+  it("detects in-stream OpenUI Gateway JSON error chunks and fails over instead of returning silent empty 200", async () => {
+    const ssePayload = `data: {"error":{"message":"You've used today's free-model requests.","type":"promotion_blocked","code":429}}\n\n`;
     const upstream = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(new TextEncoder().encode(ssePayload));
@@ -570,7 +648,47 @@ describe("Shared Server API, Reasoning Effort Speed Fix, SSE Error Handling & Sh
     });
     const out = createSseToTextStream(upstream);
     const reader = out.getReader();
-    await expect(reader.read()).rejects.toThrow(/Free model limit reached/);
+    await expect(reader.read()).rejects.toThrow(/free-model requests/);
+
+    // Verify full handleRackRequest failover when gateway sends HTTP 200 + SSE error chunk
+    const origFetch = globalThis.fetch;
+    let fetchCalls = 0;
+    globalThis.fetch = (async () => {
+      fetchCalls += 1;
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(c) {
+            c.enqueue(new TextEncoder().encode(ssePayload));
+            c.close();
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "text/event-stream" } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const req = new Request("http://localhost/api/rack", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: "Bohemian Rhapsody in synth pop", mode: "build" }),
+      });
+      const res = await handleRackRequest(req, { THESYS_API_KEY: "test-key" });
+      expect(fetchCalls).toBe(3); // Tried all 3 models in failover chain
+      expect(res.status).toBe(200);
+      expect(res.headers.get("X-Racksmith-Mode")).toBe("demo");
+      expect(res.headers.get("X-Racksmith-Fallback")).toBe("quota");
+      const text = await res.text();
+      const parsed = expectCleanParse(text, "failover:bohemian");
+      const graph = compileRackGraph(parsed, parsed.stateDeclarations);
+      expect(graph.source?.title).toContain("Rhapsody");
+      const mock = createInstrumentedAudioContext();
+      if (!graph.source) throw new Error("Expected Groove source");
+      const buf = synthesizeGrooveBuffer(mock.ctx, graph.source);
+      expect(buf.duration).toBeGreaterThan(50);
+      expect(buf.duration).toBeLessThanOrEqual(MAX_GROOVE_SEC + 0.01);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 
   it("round-trips OpenUI Lang + reactive $state cleanly in stateless #rack= share URLs", () => {

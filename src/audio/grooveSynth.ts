@@ -1,3 +1,5 @@
+export const MAX_GROOVE_SEC = 60;
+
 export const GROOVE_INSTRUMENTS = [
   "marimba",
   "brass",
@@ -885,9 +887,9 @@ function finalizeGrooveChannel(
 }
 
 /**
- * Compiles an OpenUI `Groove(...)` AST spec directly into a real 4-bar stereo WebAudio AudioBuffer!
- * Runs in ~20ms in pure deterministic TypeScript so any creative music prompt ("overcooked music",
- * "lo-fi jazz beat", "8-bit boss battle") instantly produces a fresh musical loop!
+ * Compiles an OpenUI `Groove(...)` AST spec directly into a real stereo WebAudio AudioBuffer!
+ * Dynamically scales from compact 4-bar loops (~8s) up to full multi-section 16–32 bar songs
+ * (auto-capped at MAX_GROOVE_SEC = 60s) with natural verse/chorus lift and 8-bar turnaround fills!
  */
 export function synthesizeGrooveBuffer<
   TBuffer extends { copyToChannel(source: Float32Array<ArrayBuffer>, channelNumber: number): void },
@@ -901,21 +903,7 @@ export function synthesizeGrooveBuffer<
   const sampleRate = ctx.sampleRate;
   const bpm = Math.max(68, Math.min(180, Math.round(spec.bpm || 120)));
   const beatSec = 60 / bpm;
-  const totalBeats = 16; // 4 crisp 4/4 bars
-  const durationSec = totalBeats * beatSec;
-  const totalSamples = Math.floor(durationSec * sampleRate);
-
-  const left = new Float32Array(totalSamples);
-  const right = new Float32Array(totalSamples);
-
-  // Deterministic RNG seeded from the groove signature
-  let seed = 2166136261;
-  for (let i = 0; i < spec.signature.length; i++) {
-    seed = Math.imul(seed ^ spec.signature.charCodeAt(i), 16777619) >>> 0;
-  }
-  const rng = createRng(seed);
-
-  const swingAmount = Math.max(0, Math.min(0.48, spec.swing ?? 0));
+  const barSec = 4 * beatSec;
 
   const melodyTokens = spec.melody
     .split(/[\s,]+/)
@@ -930,36 +918,78 @@ export function synthesizeGrooveBuffer<
     .map((c) => c.trim())
     .filter(Boolean);
 
-  const bars = 4;
+  // Dynamically size bar count from chord progression & melody length, capped cleanly at 60s max.
+  // Compute note grid density from intendedBars FIRST so capping at 60s never speeds up melody/bass!
+  const intendedBars = Math.max(
+    4,
+    chordSymbols.length,
+    Math.ceil(melodyTokens.length / 8),
+    Math.ceil(bassTokens.length / 8),
+  );
+  const melStepsPerBar =
+    melodyTokens.length <= intendedBars * 2
+      ? 2
+      : melodyTokens.length <= intendedBars * 4
+        ? 4
+        : melodyTokens.length <= intendedBars * 8
+          ? 8
+          : 16;
+  const bassStepsPerBar =
+    bassTokens.length <= intendedBars
+      ? 1
+      : bassTokens.length <= intendedBars * 2
+        ? 2
+        : bassTokens.length <= intendedBars * 4
+          ? 4
+          : bassTokens.length <= intendedBars * 8
+            ? 8
+            : 16;
+  const maxBars = Math.max(4, Math.floor(MAX_GROOVE_SEC / barSec));
+  const bars = Math.min(maxBars, intendedBars);
+  const durationSec = Math.min(MAX_GROOVE_SEC, bars * barSec);
+  const totalSamples = Math.floor(durationSec * sampleRate);
+
+  const left = new Float32Array(totalSamples);
+  const right = new Float32Array(totalSamples);
+
+  // Deterministic RNG seeded from the groove signature
+  let seed = 2166136261;
+  for (let i = 0; i < spec.signature.length; i++) {
+    seed = Math.imul(seed ^ spec.signature.charCodeAt(i), 16777619) >>> 0;
+  }
+  const rng = createRng(seed);
+
+  const swingAmount = Math.max(0, Math.min(0.48, spec.swing ?? 0));
+
   const resolvedChords =
     chordSymbols.length > 0
       ? Array.from({ length: bars }, (_, b) =>
           parseChordToFreqs(chordSymbols[b % chordSymbols.length] ?? "Cmaj7"),
         )
-      : [
-          parseChordToFreqs("Cmaj7"),
-          parseChordToFreqs("Am7"),
-          parseChordToFreqs("Dm7"),
-          parseChordToFreqs("G7"),
-        ];
+      : Array.from({ length: bars }, (_, b) =>
+          parseChordToFreqs(["Cmaj7", "Am7", "Dm7", "G7"][b % 4] ?? "Cmaj7"),
+        );
 
-  // 1. Render rhythmic chord comping / Nile Rodgers guitar chops / Juno pads / Scenic stereo arps across 4 bars
+  // 1. Render rhythmic chord comping / Nile Rodgers guitar chops / Juno pads / Scenic stereo arps across all bars
   const usesSidechain = spec.drumStyle === "disco" || spec.drumStyle === "four-on-floor";
   for (let bar = 0; bar < bars; bar++) {
-    const barStart = bar * 4 * beatSec;
+    const barStart = bar * barSec;
     const freqs = resolvedChords[bar] ?? [261.63, 329.63, 392.0];
+    // Natural multi-section musical dynamics on longer 8..32 bar songs
+    const sectionLift =
+      bars >= 12 && bar < 4 ? 0.84 : bars >= 8 && bar >= 8 && bar < 16 ? 1.12 : 1.0;
     if (spec.instrument === "guitar") {
       // Nile Rodgers / Parcels crisp syncopated 16th-note disco-funk electric guitar strums + muted chickas!
       const chops: Array<{ step16: number; muted: boolean; dur: number; amp: number }> = [
-        { step16: 0, muted: false, dur: 0.42, amp: 0.26 },
-        { step16: 2, muted: true, dur: 0.18, amp: 0.18 },
-        { step16: 3, muted: false, dur: 0.34, amp: 0.22 },
-        { step16: 6, muted: false, dur: 0.38, amp: 0.24 },
-        { step16: 7, muted: true, dur: 0.18, amp: 0.17 },
-        { step16: 8, muted: true, dur: 0.18, amp: 0.18 },
-        { step16: 10, muted: false, dur: 0.36, amp: 0.23 },
-        { step16: 12, muted: true, dur: 0.18, amp: 0.17 },
-        { step16: 14, muted: false, dur: 0.42, amp: 0.25 },
+        { step16: 0, muted: false, dur: 0.42, amp: 0.26 * sectionLift },
+        { step16: 2, muted: true, dur: 0.18, amp: 0.18 * sectionLift },
+        { step16: 3, muted: false, dur: 0.34, amp: 0.22 * sectionLift },
+        { step16: 6, muted: false, dur: 0.38, amp: 0.24 * sectionLift },
+        { step16: 7, muted: true, dur: 0.18, amp: 0.17 * sectionLift },
+        { step16: 8, muted: true, dur: 0.18, amp: 0.18 * sectionLift },
+        { step16: 10, muted: false, dur: 0.36, amp: 0.23 * sectionLift },
+        { step16: 12, muted: true, dur: 0.18, amp: 0.17 * sectionLift },
+        { step16: 14, muted: false, dur: 0.42, amp: 0.25 * sectionLift },
       ];
       for (const c of chops) {
         renderGuitarStrum(
@@ -982,7 +1012,7 @@ export function synthesizeGrooveBuffer<
         barStart,
         3.85 * beatSec,
         freqs,
-        0.13,
+        0.13 * sectionLift,
         "wurlitzer",
         beatSec,
         usesSidechain,
@@ -996,7 +1026,7 @@ export function synthesizeGrooveBuffer<
         barStart,
         3.92 * beatSec,
         freqs,
-        0.3,
+        0.3 * sectionLift,
         spec.instrument,
         beatSec,
         usesSidechain,
@@ -1004,9 +1034,9 @@ export function synthesizeGrooveBuffer<
     } else if (spec.drumStyle === "swing") {
       // Bouncy Overcooked / upbeat jazz comping on 1, 2-and, 4!
       const hits = [
-        { beat: 0, dur: 0.72, amp: 0.24 },
-        { beat: 1.5 + swingAmount * 0.35, dur: 0.55, amp: 0.19 },
-        { beat: 3.0, dur: 0.65, amp: 0.21 },
+        { beat: 0, dur: 0.72, amp: 0.24 * sectionLift },
+        { beat: 1.5 + swingAmount * 0.35, dur: 0.55, amp: 0.19 * sectionLift },
+        { beat: 3.0, dur: 0.65, amp: 0.21 * sectionLift },
       ];
       for (const h of hits) {
         renderChordStab(
@@ -1024,9 +1054,9 @@ export function synthesizeGrooveBuffer<
       }
     } else if (spec.drumStyle === "bossa") {
       const hits = [
-        { beat: 0, dur: 0.9, amp: 0.24 },
-        { beat: 1.5, dur: 0.8, amp: 0.2 },
-        { beat: 3.0, dur: 0.85, amp: 0.22 },
+        { beat: 0, dur: 0.9, amp: 0.24 * sectionLift },
+        { beat: 1.5, dur: 0.8, amp: 0.2 * sectionLift },
+        { beat: 3.0, dur: 0.85, amp: 0.22 * sectionLift },
       ];
       for (const h of hits) {
         renderChordStab(
@@ -1048,9 +1078,9 @@ export function synthesizeGrooveBuffer<
       spec.drumStyle === "four-on-floor"
     ) {
       const hits = [
-        { beat: 0, dur: 0.78, amp: 0.23 },
-        { beat: 1.5, dur: 0.52, amp: 0.19 },
-        { beat: 2.5, dur: 0.72, amp: 0.21 },
+        { beat: 0, dur: 0.78, amp: 0.23 * sectionLift },
+        { beat: 1.5, dur: 0.52, amp: 0.19 * sectionLift },
+        { beat: 2.5, dur: 0.72, amp: 0.21 * sectionLift },
       ];
       for (const h of hits) {
         renderChordStab(
@@ -1067,7 +1097,7 @@ export function synthesizeGrooveBuffer<
         );
       }
     } else {
-      // Warm sustained pad across bar (psych, boom-bap, chiptune, none)
+      // Warm sustained pad / piano arpeggiated chord bed across bar
       renderChordStab(
         left,
         right,
@@ -1075,7 +1105,7 @@ export function synthesizeGrooveBuffer<
         barStart,
         3.85 * beatSec,
         freqs,
-        0.27,
+        0.27 * sectionLift,
         spec.instrument,
         beatSec,
         false,
@@ -1083,9 +1113,9 @@ export function synthesizeGrooveBuffer<
     }
   }
 
-  // 2. Render Lead Melody (16 eighth-notes or 32 eighth/16th steps cleanly fitted across 4 bars)
-  const melStepCount = melodyTokens.length >= 24 ? 32 : 16;
-  const melStepSec = durationSec / melStepCount;
+  // 2. Render Lead Melody across ALL bars (locked to intended grid density — never double-times on 60s cap!)
+  const melStepCount = bars * melStepsPerBar;
+  const melStepSec = barSec / melStepsPerBar;
   for (let s = 0; s < melStepCount; s++) {
     const tok = melodyTokens[s % Math.max(1, melodyTokens.length)] ?? ".";
     const hz = parseNoteToHz(tok);
@@ -1094,7 +1124,7 @@ export function synthesizeGrooveBuffer<
     const swingOffset = isOffbeat ? melStepSec * swingAmount * 0.45 : 0;
     const startSec = s * melStepSec + swingOffset;
 
-    // Extend duration cleanly across trailing "~" sustain tokens or rests
+    // Extend duration cleanly across trailing "~" sustain tokens
     let span = 1;
     while (s + span < melStepCount) {
       const nextTok = melodyTokens[(s + span) % melodyTokens.length];
@@ -1103,9 +1133,11 @@ export function synthesizeGrooveBuffer<
     }
     const durSec = Math.min(
       durationSec - startSec,
-      span * melStepSec * (spec.instrument === "marimba" ? 1.18 : 1.05),
+      span * melStepSec * (spec.instrument === "marimba" ? 1.18 : 1.06),
     );
-    const accent = s % 4 === 0 ? 0.56 : s % 2 === 0 ? 0.48 : 0.42;
+    const barIdx = Math.floor(s / melStepsPerBar);
+    const lift = bars >= 8 && barIdx >= 8 && barIdx < 16 ? 1.08 : 1.0;
+    const accent = (s % 4 === 0 ? 0.56 : s % 2 === 0 ? 0.48 : 0.42) * lift;
     const pan = Math.sin(s * 0.7) * 0.22;
     renderLeadNote(
       left,
@@ -1121,36 +1153,56 @@ export function synthesizeGrooveBuffer<
     );
   }
 
-  // 3. Render Bassline across 16 steps (quarter/eighth grid over 4 bars)
-  const bassStepCount = bassTokens.length >= 24 ? 32 : 16;
-  const bassStepSec = durationSec / bassStepCount;
+  // 3. Render Bassline across ALL bars (locked to intended grid density)
+  const bassStepCount = bars * bassStepsPerBar;
+  const bassStepSec = barSec / bassStepsPerBar;
   for (let s = 0; s < bassStepCount; s++) {
     const tok = bassTokens[s % Math.max(1, bassTokens.length)] ?? ".";
     const hz = parseNoteToHz(tok);
     if (!hz) continue;
     const swingOffset = s % 2 === 1 ? bassStepSec * swingAmount * 0.4 : 0;
     const startSec = s * bassStepSec + swingOffset;
-    const durSec = Math.min(durationSec - startSec, bassStepSec * 1.35);
+    const durSec = Math.min(
+      durationSec - startSec,
+      bassStepSec * (bassStepsPerBar <= 2 ? 0.96 : 1.35),
+    );
     renderBassNote(left, right, sampleRate, startSec, durSec, hz, 0.62, spec.drumStyle);
   }
 
-  // 4. Render Drum & Percussion Groove (32 eighth-note or 64 16th-note grid over 4 bars)
+  // 4. Render Drum & Percussion Groove across all bars (with 8-bar section lifts & turnaround fills!)
   if (spec.drumStyle !== "none") {
     const sixteenth = beatSec / 4;
-    for (let step = 0; step < 64; step++) {
+    const totalSixteenths = bars * 16;
+    for (let step = 0; step < totalSixteenths; step++) {
+      const barIdx = Math.floor(step / 16);
       const inBar = step % 16;
       const isSwungEighth = step % 4 === 2;
       const swingShift = isSwungEighth ? (beatSec / 2) * swingAmount * 0.42 : 0;
       const t = step * sixteenth + swingShift;
+      // Subtle intro restraint on multi-section songs (bars 0..3) + dynamic chorus energy + 8-bar turnaround fills
+      const dyn =
+        bars >= 12 && barIdx < 4 ? 0.78 : bars >= 8 && barIdx >= 8 && barIdx < 16 ? 1.06 : 1.0;
+      const isTurnaroundFill = bars >= 8 && barIdx % 8 === 7 && inBar >= 12;
+      const hit = (kind: Parameters<typeof renderDrumHit>[4], amp: number, pan: number) =>
+        renderDrumHit(left, right, sampleRate, t, kind, amp * dyn, pan, rng);
+
+      if (isTurnaroundFill) {
+        const hitKind = spec.drumStyle === "psych" ? "psychsnare" : "snare";
+        hit(hitKind, 0.36 + (inBar - 12) * 0.1, (inBar - 13.5) * 0.14);
+        if (inBar === 12 || inBar === 14) {
+          hit("kick", 0.56, 0);
+        }
+        continue;
+      }
 
       switch (spec.drumStyle) {
         case "swing": {
           // Overcooked-style bouncy jazz/kitchen groove: kick + crisp brush snare + swing ride + playful woodblock!
           if (inBar === 0 || inBar === 8 || inBar === 14) {
-            renderDrumHit(left, right, sampleRate, t, "kick", inBar === 14 ? 0.44 : 0.62, 0, rng);
+            hit("kick", inBar === 14 ? 0.44 : 0.62, 0);
           }
           if (inBar === 4 || inBar === 12) {
-            renderDrumHit(left, right, sampleRate, t, "snare", 0.5, -0.08, rng);
+            hit("snare", 0.5, -0.08);
           }
           if (
             inBar === 0 ||
@@ -1160,173 +1212,110 @@ export function synthesizeGrooveBuffer<
             inBar === 12 ||
             inBar === 14
           ) {
-            renderDrumHit(
-              left,
-              right,
-              sampleRate,
-              t,
-              "ride",
-              inBar % 4 === 0 ? 0.32 : 0.22,
-              0.28,
-              rng,
-            );
+            hit("ride", inBar % 4 === 0 ? 0.32 : 0.22, 0.28);
           }
           // Playful kitchen woodblock syncopation!
           if (inBar === 2 || inBar === 10 || (step >= 48 && inBar === 15)) {
-            renderDrumHit(
-              left,
-              right,
-              sampleRate,
-              t,
-              "woodblock",
-              0.34,
-              inBar === 2 ? -0.35 : 0.35,
-              rng,
-            );
+            hit("woodblock", 0.34, inBar === 2 ? -0.35 : 0.35);
           }
           break;
         }
         case "four-on-floor": {
           if (inBar % 4 === 0) {
-            renderDrumHit(left, right, sampleRate, t, "kick", 0.72, 0, rng);
+            hit("kick", 0.72, 0);
           }
           if (inBar === 4 || inBar === 12) {
-            renderDrumHit(left, right, sampleRate, t, "snare", 0.54, 0.05, rng);
+            hit("snare", 0.54, 0.05);
           }
           if (inBar % 4 === 2) {
-            renderDrumHit(left, right, sampleRate, t, "openhat", 0.34, 0.22, rng);
+            hit("openhat", 0.34, 0.22);
           } else if (inBar % 2 === 1) {
-            renderDrumHit(left, right, sampleRate, t, "hat", 0.18, -0.2, rng);
+            hit("hat", 0.18, -0.2);
           }
           break;
         }
         case "disco": {
           // Parcels / Scenic "Mesmerised" / French-Touch crisp 4-on-floor + layered handclap + offbeat openhat + 16th shaker!
           if (inBar % 4 === 0) {
-            renderDrumHit(left, right, sampleRate, t, "kick", 0.74, 0, rng);
+            hit("kick", 0.74, 0);
           }
           if (inBar === 4 || inBar === 12) {
-            renderDrumHit(left, right, sampleRate, t, "snare", 0.48, -0.05, rng);
-            renderDrumHit(left, right, sampleRate, t, "clap", 0.52, 0.12, rng);
+            hit("snare", 0.48, -0.05);
+            hit("clap", 0.52, 0.12);
           }
           if (inBar % 4 === 2) {
-            renderDrumHit(left, right, sampleRate, t, "openhat", 0.38, 0.26, rng);
+            hit("openhat", 0.38, 0.26);
           } else if (inBar % 2 === 0) {
-            renderDrumHit(left, right, sampleRate, t, "hat", 0.24, 0.22, rng);
+            hit("hat", 0.24, 0.22);
           }
-          renderDrumHit(
-            left,
-            right,
-            sampleRate,
-            t,
-            "shaker",
-            inBar % 2 === 0 ? 0.2 : 0.13,
-            -0.32,
-            rng,
-          );
+          hit("shaker", inBar % 2 === 0 ? 0.2 : 0.13, -0.32);
           break;
         }
         case "psych": {
           // Tame Impala crushed Ludwig psych-rock/synth breakbeat: heavy punchy kick + fat saturated snare + wash ride!
           if (inBar === 0 || inBar === 7 || inBar === 10 || (step >= 48 && inBar === 14)) {
-            renderDrumHit(left, right, sampleRate, t, "kick", inBar === 0 ? 0.76 : 0.62, 0, rng);
+            hit("kick", inBar === 0 ? 0.76 : 0.62, 0);
           }
           if (inBar === 4 || inBar === 12) {
-            renderDrumHit(left, right, sampleRate, t, "psychsnare", 0.74, -0.04, rng);
+            hit("psychsnare", 0.74, -0.04);
           } else if (inBar === 9 || inBar === 15) {
-            renderDrumHit(left, right, sampleRate, t, "psychsnare", 0.26, -0.08, rng);
+            hit("psychsnare", 0.26, -0.08);
           }
           if (inBar % 2 === 0) {
-            renderDrumHit(
-              left,
-              right,
-              sampleRate,
-              t,
-              inBar % 8 === 0 ? "ride" : "openhat",
-              inBar % 4 === 0 ? 0.3 : 0.2,
-              0.24,
-              rng,
-            );
+            hit(inBar % 8 === 0 ? "ride" : "openhat", inBar % 4 === 0 ? 0.3 : 0.2, 0.24);
           }
           break;
         }
         case "boom-bap": {
           if (inBar === 0 || inBar === 7 || inBar === 10) {
-            renderDrumHit(left, right, sampleRate, t, "kick", inBar === 0 ? 0.72 : 0.56, 0, rng);
+            hit("kick", inBar === 0 ? 0.72 : 0.56, 0);
           }
           if (inBar === 4 || inBar === 12) {
-            renderDrumHit(left, right, sampleRate, t, "snare", 0.6, -0.05, rng);
+            hit("snare", 0.6, -0.05);
           }
           if (inBar % 2 === 0) {
-            renderDrumHit(
-              left,
-              right,
-              sampleRate,
-              t,
-              "hat",
-              inBar % 4 === 0 ? 0.32 : 0.22,
-              0.2,
-              rng,
-            );
+            hit("hat", inBar % 4 === 0 ? 0.32 : 0.22, 0.2);
           }
           break;
         }
         case "bossa": {
           if (inBar === 0 || inBar === 6 || inBar === 8 || inBar === 14) {
-            renderDrumHit(left, right, sampleRate, t, "kick", 0.56, 0, rng);
+            hit("kick", 0.56, 0);
           }
           if (inBar === 0 || inBar === 3 || inBar === 6 || inBar === 10 || inBar === 12) {
-            renderDrumHit(left, right, sampleRate, t, "rim", 0.44, -0.25, rng);
+            hit("rim", 0.44, -0.25);
           }
           if (inBar % 2 === 0) {
-            renderDrumHit(left, right, sampleRate, t, "hat", 0.18, 0.3, rng);
+            hit("hat", 0.18, 0.3);
           }
           break;
         }
         case "chiptune": {
           if (inBar === 0 || inBar === 6 || inBar === 8 || inBar === 14) {
-            renderDrumHit(left, right, sampleRate, t, "kick", 0.64, 0, rng);
+            hit("kick", 0.64, 0);
           }
           if (inBar === 4 || inBar === 12) {
-            renderDrumHit(left, right, sampleRate, t, "snare", 0.52, 0, rng);
+            hit("snare", 0.52, 0);
           }
           if (inBar % 2 === 0) {
-            renderDrumHit(
-              left,
-              right,
-              sampleRate,
-              t,
-              "hat",
-              0.24,
-              inBar % 4 === 0 ? -0.2 : 0.2,
-              rng,
-            );
+            hit("hat", 0.24, inBar % 4 === 0 ? -0.2 : 0.2);
           }
           break;
         }
         case "funk": {
           if (inBar === 0 || inBar === 6 || inBar === 10) {
-            renderDrumHit(left, right, sampleRate, t, "kick", 0.68, 0, rng);
+            hit("kick", 0.68, 0);
           }
           if (inBar === 4 || inBar === 12) {
-            renderDrumHit(left, right, sampleRate, t, "snare", 0.58, -0.06, rng);
+            hit("snare", 0.58, -0.06);
           } else if (inBar === 7 || inBar === 15) {
-            renderDrumHit(left, right, sampleRate, t, "snare", 0.22, -0.1, rng);
+            hit("snare", 0.22, -0.1);
           }
           if (inBar % 2 === 0) {
-            renderDrumHit(
-              left,
-              right,
-              sampleRate,
-              t,
-              "hat",
-              inBar % 4 === 0 ? 0.3 : 0.18,
-              0.24,
-              rng,
-            );
+            hit("hat", inBar % 4 === 0 ? 0.3 : 0.18, 0.24);
           }
           if (inBar === 2 || inBar === 14) {
-            renderDrumHit(left, right, sampleRate, t, "woodblock", 0.26, 0.32, rng);
+            hit("woodblock", 0.26, 0.32);
           }
           break;
         }
@@ -1336,6 +1325,17 @@ export function synthesizeGrooveBuffer<
 
   finalizeGrooveChannel(left, sampleRate, 0.145, 0.64);
   finalizeGrooveChannel(right, sampleRate, 0.145, 0.64);
+
+  // Smooth 80ms fade-out when an overlong song was capped at 60s max
+  if (bars < intendedBars) {
+    const fadeSamples = Math.min(totalSamples, Math.floor(sampleRate * 0.08));
+    for (let i = 0; i < fadeSamples; i++) {
+      const idx = totalSamples - fadeSamples + i;
+      const g = 1 - i / fadeSamples;
+      left[idx] = (left[idx] ?? 0) * g;
+      right[idx] = (right[idx] ?? 0) * g;
+    }
+  }
 
   const buffer = ctx.createBuffer(2, totalSamples, sampleRate);
   buffer.copyToChannel(left as Float32Array<ArrayBuffer>, 0);

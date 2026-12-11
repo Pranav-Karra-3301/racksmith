@@ -30,7 +30,7 @@ const EDIT_LEAD_RE =
   /^(\+|add\b|fix\b|remove\b|cut\b|boost\b|more\b|less\b|tame\b(?!\s+impala)|make it\b|patch\b|splice\b|strip\b|de-ess\b|de-mud\b|demud\b)/i;
 
 const NEW_WORLD_OR_MUSIC_RE =
-  /\b(music|beat|song|track|soundtrack|theme|groove|jam|loop|overcooked|chiptune|8-bit|8bit|bossa|synthwave|lo-fi|lofi|jazz|funk|disco|nu-disco|tame impala|parcels|scenic|mesmerised|mesmerized|daft punk|khruangbin|mac demarco|men i trust|psych|psychedelic|indie|dream[- ]?pop|shoegaze|chillwave|french touch|vibe|sound like|inspired by|apollo|capsule|astronaut|spacesuit|helmet|drive[- ]?thru|intercom|through a wall|next room|underwater|submarine|hydrophone|haunted|cathedral)\b/i;
+  /\b(music|beat|song|track|soundtrack|theme|groove|jam|loop|cover|remix|version|ballad|rhapsody|california|piano|synth[- ]?pop|rock|pop|classical|minute|extended|full|overcooked|chiptune|8-bit|8bit|bossa|synthwave|lo-fi|lofi|jazz|funk|disco|nu-disco|tame impala|parcels|scenic|mesmerised|mesmerized|daft punk|khruangbin|mac demarco|men i trust|psych|psychedelic|indie|dream[- ]?pop|shoegaze|chillwave|french touch|vibe|sound like|inspired by|apollo|capsule|astronaut|spacesuit|helmet|drive[- ]?thru|intercom|through a wall|next room|underwater|submarine|hydrophone|haunted|cathedral)\b/i;
 
 /** Classifies whether a user prompt should edit the current rack mid-loop or compile a fresh rack. */
 export function classifyPromptMode(
@@ -194,6 +194,57 @@ export function handleStatusRequest(env: RackApiEnv): Response {
   });
 }
 
+/**
+ * Verifies the SSE stream emits at least one non-empty text chunk BEFORE committing HTTP 200.
+ * OpenUI Gateway sends 429/quota errors as SSE events inside an HTTP 200 response; peeking the
+ * first chunk lets handleRackRequest cleanly fail over to backup models or local fallback.
+ */
+async function openVerifiedTextStream(
+  upstreamBody: ReadableStream<Uint8Array>,
+): Promise<ReadableStream<Uint8Array>> {
+  const textStream = createSseToTextStream(upstreamBody);
+  const reader = textStream.getReader();
+  try {
+    let firstChunk: Uint8Array | null = null;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        firstChunk = value;
+        break;
+      }
+    }
+    if (!firstChunk) {
+      reader.releaseLock();
+      throw new Error("Upstream model returned an empty stream");
+    }
+    const seed = firstChunk;
+    return new ReadableStream<Uint8Array>({
+      async start(controller) {
+        controller.enqueue(seed);
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value && value.byteLength > 0) controller.enqueue(value);
+          }
+          controller.close();
+        } catch (err) {
+          controller.error(err);
+        } finally {
+          reader.releaseLock();
+        }
+      },
+      cancel() {
+        return reader.cancel();
+      },
+    });
+  } catch (err) {
+    await reader.cancel().catch(() => {});
+    throw err;
+  }
+}
+
 export async function handleRackRequest(request: Request, env: RackApiEnv): Promise<Response> {
   try {
     const body = (await request.json().catch(() => ({}))) as RackApiRequest;
@@ -216,6 +267,7 @@ export async function handleRackRequest(request: Request, env: RackApiEnv): Prom
     const apiKey = env.THESYS_API_KEY?.trim();
     const candidates = getModelCandidates(env.OPENUI_MODEL, isEdit);
     const messages = buildMessages(body, prompt, isEdit);
+    let gatewayFailureReason: string | null = null;
 
     if (apiKey) {
       for (const model of candidates) {
@@ -230,7 +282,8 @@ export async function handleRackRequest(request: Request, env: RackApiEnv): Prom
           });
 
           if (upstream.ok && upstream.body) {
-            return new Response(createSseToTextStream(upstream.body), {
+            const verifiedStream = await openVerifiedTextStream(upstream.body);
+            return new Response(verifiedStream, {
               status: 200,
               headers: {
                 "Content-Type": "text/plain; charset=utf-8",
@@ -241,7 +294,9 @@ export async function handleRackRequest(request: Request, env: RackApiEnv): Prom
               },
             });
           }
-        } catch {
+          gatewayFailureReason = `HTTP ${upstream.status}`;
+        } catch (err) {
+          gatewayFailureReason = err instanceof Error ? err.message : "Gateway unavailable";
           // Try next model in failover chain
         }
       }
@@ -254,14 +309,23 @@ export async function handleRackRequest(request: Request, env: RackApiEnv): Prom
       editId: body.editId,
     });
 
+    const fallbackHeaders: Record<string, string> = {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Cache-Control": "no-cache",
+      "X-Racksmith-Mode": "demo",
+      "X-Racksmith-Edit": resolved.isEdit ? "true" : "false",
+    };
+    if (gatewayFailureReason) {
+      fallbackHeaders["X-Racksmith-Fallback"] = /free-model|429|limit|quota|credit/i.test(
+        gatewayFailureReason,
+      )
+        ? "quota"
+        : "gateway-error";
+    }
+
     return new Response(createDemoTextStream(resolved.code), {
       status: 200,
-      headers: {
-        "Content-Type": "text/plain; charset=utf-8",
-        "Cache-Control": "no-cache",
-        "X-Racksmith-Mode": "demo",
-        "X-Racksmith-Edit": resolved.isEdit ? "true" : "false",
-      },
+      headers: fallbackHeaders,
     });
   } catch (err) {
     return Response.json(

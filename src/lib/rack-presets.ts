@@ -841,15 +841,64 @@ export function resolveDemoOpenUIResponse(input: {
   }
 
   if (
-    /(tame impala|parcels|scenic|mesmerised|mesmerized|nu-disco|psych|psychedelic|daft punk|khruangbin|mac demarco|men i trust|french touch|overcooked|kitchen|music|beat|song|track|soundtrack|groove|jazz|lo-fi|lofi|8-bit|chiptune|funk|disco|synthwave|indie)/.test(
+    /(hotel california|bohemian rhapsody|tame impala|parcels|scenic|mesmerised|mesmerized|nu-disco|psych|psychedelic|daft punk|khruangbin|mac demarco|men i trust|french touch|overcooked|kitchen|music|beat|song|track|soundtrack|groove|jazz|lo-fi|lofi|8-bit|chiptune|funk|disco|synthwave|synth[- ]?pop|piano|ballad|cover|remix|indie)/.test(
       lower,
     )
   ) {
+    const isHotel = /(hotel california|california.*piano|piano.*california)/.test(lower);
+    const isBohemian = /(bohemian|rhapsody)/.test(lower);
     const isTame = /(tame impala|psych|psychedelic|lonerism|currents)/.test(lower);
     const isParcels = /(parcels|daft punk|french touch|nile rodgers)/.test(lower);
     const isScenic = /(scenic|mesmerised|mesmerized|nu-disco|balearic|chillwave)/.test(lower);
     const isLofi = /(lo-fi|lofi|chill|rainy|study)/.test(lower);
     const isChip = /(8-bit|8bit|chiptune|arcade|boss)/.test(lower);
+
+    if (isHotel) {
+      // 16-bar (~50.5s at 76 BPM) acoustic grand piano arrangement: descending intro arpeggios + rising chorus
+      const introMelody =
+        "F#4,B4,D5,F#5,D5,B4,F#4,B4,F#4,A#4,C#5,F#5,C#5,A#4,F#4,A#4,E4,A4,C#5,E5,C#5,A4,E4,A4,E4,G#4,B4,E5,B4,G#4,E4,G#4,D4,G4,B4,D5,B4,G4,D4,G4,D4,F#4,A4,D5,A4,F#4,D4,F#4,E4,G4,B4,E5,B4,G4,E4,G4,F#4,A#4,C#5,F#5,E5,D5,C#5,A#4";
+      const verseMelody =
+        "F#5,~,D5,B4,D5,F#5,E5,D5,C#5,~,A#4,F#4,A#4,C#5,D5,C#5,E5,~,C#5,A4,C#5,E5,D5,C#5,B4,~,G#4,E4,G#4,B4,C#5,B4,D5,~,B4,G4,B4,D5,C#5,B4,A4,~,F#4,D4,F#4,A4,B4,A4,G4,B4,E5,~,G5,F#5,E5,D5,C#5,~,A#4,C#5,F#5,~,D5,C#5";
+      return {
+        isEdit: false,
+        code: buildFullRack(
+          "Hotel California Piano",
+          "16-bar concert grand piano ballad — descending arpeggios into soaring chorus (~51s)",
+          "48kHz · PIANO",
+          [MOD.tape(24), MOD.chorus(), MOD.reverb(3.2, "CONCERT HALL"), outMod("MASTER OUT", 1.0)],
+          {
+            grooveLine: `groove = Groove("Desert Highway Piano", 76, "piano", "none", "${introMelody},${verseMelody}", "B2,F#2,A2,E2,G2,D2,E2,F#2,B2,F#2,A2,E2,G2,D2,E2,F#2", "Bm,F#7,A,E,G,D,Em,F#7,Bm,F#7,A,E,G,D,Em,F#7", 0.04)`,
+          },
+        ),
+      };
+    }
+    if (isBohemian) {
+      // 24-bar (~55.4s at 104 BPM) synth-pop anthem: dreamy ballad synth intro -> rising pre-chorus -> driving modulated synth-pop hook
+      const partA =
+        "D5,~,F5,D5,C5,~,D5,.,D5,F5,G5,F5,D5,~,C5,.,C5,~,Eb5,G5,F5,Eb5,D5,C5,D5,~,Bb4,.,G4,A4,Bb4,C5,D5,~,F5,G5,A5,G5,F5,D5,Eb5,~,D5,C5,Bb4,~,A4,.,G4,Bb4,D5,G5,F5,Eb5,D5,C5,C5,~,D5,Eb5,F5,~,.,.";
+      const partB =
+        "Bb5,~,A5,G5,F5,~,D5,.,G5,~,F5,Eb5,D5,~,Bb4,.,Eb5,G5,Bb5,G5,F5,Eb5,D5,C5,D5,F5,Bb5,A5,G5,~,F5,.,Eb5,~,G5,Bb5,C6,Bb5,G5,Eb5,F5,~,A5,C6,Bb5,A5,G5,F5,G5,Bb5,D6,C6,Bb5,A5,G5,F5,F5,~,G5,A5,Bb5,~,.,.";
+      const partC =
+        "Bb5,Bb5,A5,G5,F5,.,D5,F5,G5,G5,F5,Eb5,D5,.,Bb4,D5,Eb5,.,G5,Bb5,C6,Bb5,G5,Eb5,F5,.,A5,C6,Bb5,~,G5,F5,G5,Bb5,D6,~,C6,Bb5,A5,G5,Eb5,G5,Bb5,~,A5,G5,F5,Eb5,D5,F5,Bb5,A5,G5,F5,Eb5,D5,C5,Eb5,F5,A5,Bb5,~,~,.";
+      return {
+        isEdit: false,
+        code: buildFullRack(
+          "Bohemian Synth-Pop",
+          "24-bar multi-section synth-pop anthem — ballad verse to driving 80s Juno chorus (~55s)",
+          "48kHz · SYNTH-POP",
+          [
+            MOD.chorus(),
+            MOD.phaser(0.32, 46, 38, "JUNO PHASE"),
+            MOD.delay(288, 38, "NEON ECHO"),
+            MOD.reverb(3.0, "ARENA PLATE"),
+            outMod("MASTER OUT", 1.0),
+          ],
+          {
+            grooveLine: `groove = Groove("Rhapsody Neon Synth-Pop", 104, "synth", "disco", "${partA},${partB},${partC}", "Bb1,Bb2,G1,G2,C2,C3,F1,F2,Bb1,Bb2,Eb2,Eb3,G1,G2,F1,F2,Bb1,Bb2,G1,G2,Eb2,Eb3,Bb1,Bb2,Eb2,Eb3,F1,F2,G1,G2,F1,F2,Bb1,Bb2,G1,G2,Eb2,Eb3,F1,F2,G1,G2,Eb2,Eb3,Bb1,Bb2,F1,F2", "Bb,Gm7,Cm7,F7,Bb,Eb,Gm7,F7,Bb,Gm7,Eb,Bb,Eb,F7,Gm7,F7,Bb,Gm7,Eb,F7,Gm7,Eb,Bb,F7", 0.06)`,
+          },
+        ),
+      };
+    }
 
     if (isTame) {
       return {

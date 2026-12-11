@@ -74,6 +74,8 @@ interface Curves {
   safetyCurve: Float32Array<ArrayBuffer>;
 }
 
+export const MAX_UPLOAD_SEC = 300; // 5 minutes max uploaded audio buffer
+
 const STANDBY_BANDS = 64;
 const STANDBY_MIN_HZ = 35;
 const STANDBY_MAX_HZ = 16000;
@@ -1306,12 +1308,45 @@ export class DspEngine {
   public async loadAudioBlob(
     blob: Blob,
     name: string,
-  ): Promise<{ name: string; duration: number; peaks: number[]; buffer: AudioBuffer }> {
+  ): Promise<{
+    name: string;
+    duration: number;
+    peaks: number[];
+    buffer: AudioBuffer;
+    trimmed: boolean;
+  }> {
     const ctx = this.ensureContext();
     if (!ctx) throw new Error("WebAudio AudioContext unavailable in this browser.");
     const decoded = await ctx.decodeAudioData((await blob.arrayBuffer()).slice(0));
-    this.setBuffer(decoded, this.isPlaying);
-    return { name, duration: decoded.duration, peaks: this.waveformPeaks, buffer: decoded };
+    let finalBuffer = decoded;
+    let trimmed = false;
+
+    if (decoded.duration > MAX_UPLOAD_SEC) {
+      trimmed = true;
+      const maxFrames = Math.floor(MAX_UPLOAD_SEC * decoded.sampleRate);
+      const channels = Math.min(2, decoded.numberOfChannels);
+      const sliced = ctx.createBuffer(channels, maxFrames, decoded.sampleRate);
+      const fadeLen = Math.min(Math.floor(decoded.sampleRate * 0.06), Math.floor(maxFrames / 10));
+      for (let c = 0; c < channels; c++) {
+        const src = decoded.getChannelData(c).subarray(0, maxFrames);
+        const dst = sliced.getChannelData(c);
+        dst.set(src);
+        for (let i = 0; i < fadeLen; i++) {
+          const tail = maxFrames - 1 - i;
+          dst[tail] = (dst[tail] ?? 0) * (i / fadeLen);
+        }
+      }
+      finalBuffer = sliced;
+    }
+
+    this.setBuffer(finalBuffer, this.isPlaying);
+    return {
+      name,
+      duration: finalBuffer.duration,
+      peaks: this.waveformPeaks,
+      buffer: finalBuffer,
+      trimmed,
+    };
   }
 
   public restoreAudioBuffer(buffer: AudioBuffer): { duration: number; peaks: number[] } {
