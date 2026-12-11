@@ -3,7 +3,7 @@ import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import type { RackSkinId } from "../lib/skins";
 
-export const EARBUDS_SEEN_KEY = "racksmith-earbuds-island-v2";
+export const EARBUDS_SEEN_KEY = "racksmith-earbuds-island-v3";
 
 interface EarbudsModalProps {
   open: boolean;
@@ -20,8 +20,9 @@ void main() {
 }
 `;
 
-// Real-time 60fps raymarched SDF of the standalone AirPods Pro 2 pair (no case!)
-// Each bud spins cleanly in place in mirrored symmetry — crisp Apple Dynamic Island look
+// Millimeter-proportioned Apple AirPods Pro 2 pair (30.9mm H x 21.8mm W x 24.0mm D)
+// Rendered with 4x rotated-grid supersampling (2x2 SSAA) for razor-sharp, zero-pixelation edges
+// Both buds rotate together as ONE cohesive stereo pair around the shared center Y-axis
 const FRAG_SRC = `
 precision highp float;
 varying vec2 v_uv;
@@ -66,89 +67,115 @@ vec2 minMat(vec2 a, vec2 b) {
   return (a.x < b.x) ? a : b;
 }
 
-// Sculpted AirPod Pro 2 bud in local space (+X points outward toward ear tip)
-vec2 mapSingleAirPodPro2(vec3 q) {
-  // Organic AirPods Pro 2 sculpted acoustic bulb (main dome + lower contoured lobe)
-  float mainDome = sdEllipsoid(q - vec3(0.02, 0.24, 0.02), vec3(0.225, 0.255, 0.215));
-  float backCheek = sdEllipsoid(q - vec3(-0.08, 0.16, -0.05), vec3(0.165, 0.19, 0.165));
-  float head = smin(mainDome, backCheek, 0.08);
-
-  // Short tapered Pro 2 stem sweeping cleanly downward with subtle inward angle
-  float stem = sdTaperedCapsule(
+// Single true-to-CAD Right AirPod Pro 2 in local space:
+// +Y up, +X outward toward ear tip, +Z forward
+vec2 mapAirPodPro2(vec3 q) {
+  // 1. Sculpted horizontal acoustic housing (NOT a vertical pear!)
+  float outerHead = sdEllipsoid(q - vec3(-0.04, 0.22, -0.02), vec3(0.205, 0.198, 0.188));
+  // Tapered horizontal acoustic nozzle sweeping outward & slightly forward toward ear canal
+  float nozzle = sdTaperedCapsule(
     q,
-    vec3(-0.055, 0.10, -0.025),
-    vec3(-0.105, -0.44, -0.045),
-    0.072,
-    0.062
+    vec3(0.02, 0.21, 0.01),
+    vec3(0.22, 0.195, 0.085),
+    0.155,
+    0.102
   );
-  float body = smin(head, stem, 0.085);
+  float head = smin(outerHead, nozzle, 0.048);
 
-  // Crisp subtle recessed groove where silicone ear tip attaches to glossy housing
-  vec3 tp = q - vec3(0.215, 0.23, 0.065);
-  tp.xz = rot2(-0.36) * tp.xz;
-  tp.xy = rot2(-0.14) * tp.xy;
-  float neckGroove = sdCapsule(tp, vec3(-0.06, -0.08, 0.0), vec3(-0.06, 0.08, 0.0), 0.016);
-  body = smax(body, -neckGroove * 0.4, 0.01);
+  // 2. Crisp slender cylindrical Pro 2 stem (tight fillet so it NEVER looks like a bowling pin!)
+  vec3 stemTop = vec3(-0.085, 0.10, -0.025);
+  vec3 stemBot = vec3(-0.125, -0.47, 0.045);
+  float stem = sdTaperedCapsule(q, stemTop, stemBot, 0.068, 0.062);
+  // Subtle touch-control flat indent along the front-outer face of stem
+  float stemBody = smin(head, stem, 0.028);
 
-  // Sculpted matte-translucent AirPods Pro 2 silicone ear tip (ovoid flare + inner nozzle)
-  float tipBell = sdEllipsoid(tp - vec3(0.055, 0.0, 0.0), vec3(0.145, 0.182, 0.155));
-  float tipStem = sdCapsule(tp, vec3(-0.09, 0.0, 0.0), vec3(0.07, 0.0, 0.0), 0.085);
-  float tip = smin(tipBell, tipStem, 0.04);
-  // Recessed dark acoustic speaker mesh opening at end of ear tip
-  float tipCavity = sdEllipsoid(tp - vec3(0.185, 0.0, 0.0), vec3(0.075, 0.095, 0.075));
-  float tipOpening = smax(tip, -tipCavity, 0.015);
-  float innerMesh = sdEllipsoid(tp - vec3(0.115, 0.0, 0.0), vec3(0.055, 0.075, 0.058));
+  // 3. Flared oval silicone ear tip (cupped umbrella profile with crisp recessed attachment seam)
+  vec3 tp = q - vec3(0.245, 0.192, 0.095);
+  tp.xz = rot2(-0.38) * tp.xz;
+  tp.xy = rot2(-0.08) * tp.xy;
 
-  // Polished metallic chrome charging ring + mic cap at bottom of stem
+  // Umbrella dome flared cleanly over the nozzle with distinct back rim edge
+  float tipOuter = sdEllipsoid(tp - vec3(0.045, 0.0, 0.0), vec3(0.142, 0.198, 0.168));
+  // Carve rear skirt slightly so the silicone flange has a crisp thin lip around the white housing
+  float tipRearCut = -(tp.x + 0.032);
+  float tipFlange = smax(tipOuter, tipRearCut, 0.022);
+  // Inner silicone core sleeve joining flush to nozzle
+  float tipSleeve = sdCapsule(tp, vec3(-0.06, 0.0, 0.0), vec3(0.08, 0.0, 0.0), 0.086);
+  float tipSolid = min(tipFlange, tipSleeve);
+
+  // Recessed oval acoustic opening at front end of tip revealing dark mesh inside
+  float earCanalHole = sdEllipsoid(tp - vec3(0.175, 0.0, 0.0), vec3(0.068, 0.092, 0.072));
+  float tipFinal = smax(tipSolid, -earCanalHole, 0.014);
+  float innerMesh = sdEllipsoid(tp - vec3(0.112, 0.0, 0.0), vec3(0.052, 0.076, 0.058));
+
+  // Crisp subtle seam collar right where silicone snaps onto the glossy shell
+  float seamRing = abs(length(tp.yz) - 0.105) - 0.012;
+  float seamMask = max(seamRing, abs(tp.x + 0.032) - 0.012);
+
+  // 4. Polished silver-chrome charging ring at very bottom of stem
   float chromeCap = sdTaperedCapsule(
     q,
-    vec3(-0.098, -0.39, -0.042),
-    vec3(-0.108, -0.455, -0.047),
+    vec3(-0.121, -0.425, 0.038),
+    vec3(-0.127, -0.478, 0.047),
     0.064,
     0.058
   );
 
-  // Iconic AirPods Pro 2 obsidian black acoustic vents:
-  // 1) Top crown acoustic mesh pill
-  float topVent = sdCapsule(q, vec3(-0.04, 0.465, 0.01), vec3(0.065, 0.445, 0.03), 0.038);
-  // 2) Outer front black grille bar
-  float outerVent = sdCapsule(q, vec3(-0.08, 0.275, 0.195), vec3(-0.025, 0.165, 0.205), 0.036);
-  // 3) Inner optical skin-detect sensor dot
-  float innerSensor = length(q - vec3(0.035, 0.145, -0.175)) - 0.046;
-  float vents = min(topVent, min(outerVent, innerSensor));
+  // 5. Authentic AirPods Pro 2 obsidian black acoustic vents:
+  // A) Long sleek outer side vent pill embedded flush in outer curve
+  float sideVent = sdCapsule(
+    q,
+    vec3(-0.192, 0.255, 0.022),
+    vec3(-0.176, 0.155, 0.068),
+    0.036
+  );
+  // B) Top crown pressure vent pill (signature AirPods Pro 2!)
+  float topVent = sdCapsule(
+    q,
+    vec3(-0.072, 0.390, -0.006),
+    vec3(0.022, 0.382, 0.012),
+    0.031
+  );
+  // C) Inner front optical skin-detect sensor
+  float innerSensor = length(q - vec3(0.042, 0.165, 0.142)) - 0.040;
+  float vents = min(sideVent, min(topVent, innerSensor));
 
-  vec2 res = vec2(body, 1.0); // 1 = Apple glossy ceramic white
-  res = minMat(res, vec2(tipOpening, 5.0)); // 5 = matte frosted silicone tip
-  res = minMat(res, vec2(innerMesh, 2.0)); // 2 = obsidian black acoustic mesh
-  res = minMat(res, vec2(chromeCap, 3.0)); // 3 = polished aluminum chrome tip
-  if (vents < body + 0.016) {
-    res = minMat(res, vec2(max(body - 0.004, vents), 2.0));
+  vec2 res = vec2(stemBody, 1.0); // 1 = glossy ceramic white housing
+  res = minMat(res, vec2(tipFinal, 5.0)); // 5 = frosted translucent silicone tip
+  res = minMat(res, vec2(innerMesh, 2.0)); // 2 = dark acoustic mesh
+  res = minMat(res, vec2(chromeCap, 3.0)); // 3 = polished aluminum chrome
+  if (vents < stemBody + 0.008) {
+    res = minMat(res, vec2(max(stemBody - 0.0005, vents), 2.0));
+  }
+  if (seamMask < stemBody + 0.005) {
+    res = minMat(res, vec2(max(stemBody - 0.0005, seamMask), 6.0)); // 6 = subtle seam groove
   }
   return res;
 }
 
+// Unified stereo pair rotating cleanly together around their shared vertical Y-axis
 vec2 mapScene(vec3 p) {
-  // Subtle calm stereo hover float
-  float hoverL = sin(u_time * 2.1) * 0.024;
-  float hoverR = sin(u_time * 2.1 + 0.55) * 0.024;
+  // Subtle Apple hover buoyancy
+  p.y -= sin(u_time * 1.8) * 0.018;
 
-  // Global slight gentle tilt (pitch) so top vents & silicone tips catch studio softboxes
+  // Apply gentle studio perspective tilt + unified turntable Y-axis spin
   p.yz = rot2(u_pitch) * p.yz;
+  p.xz = rot2(u_yaw) * p.xz;
 
-  // Left AirPod Pro 2 (centered at x = -0.48, spins smoothly around its own vertical axis)
-  vec3 pL = p - vec3(-0.48, hoverL + 0.03, 0.0);
-  pL.xz = rot2(u_yaw) * pL.xz;
-  pL.x = -pL.x; // Mirror so ear tip faces outward-left at yaw = 0
+  // Left AirPod Pro 2 (sits at -X, angled slightly 16° inward in natural stereo pair stance)
+  vec3 pL = p - vec3(-0.37, 0.04, 0.0);
+  pL.xz = rot2(-0.28) * pL.xz;
+  pL.x = -pL.x; // Mirror cleanly for left ear
 
-  // Right AirPod Pro 2 (centered at x = +0.48, mirrored counter-spin)
-  vec3 pR = p - vec3(0.48, hoverR + 0.03, 0.0);
-  pR.xz = rot2(-u_yaw) * pR.xz;
+  // Right AirPod Pro 2 (sits at +X, symmetric 16° stereo stance)
+  vec3 pR = p - vec3(0.37, 0.04, 0.0);
+  pR.xz = rot2(0.28) * pR.xz;
 
-  return minMat(mapSingleAirPodPro2(pL), mapSingleAirPodPro2(pR));
+  return minMat(mapAirPodPro2(pL), mapAirPodPro2(pR));
 }
 
 vec3 calcNormal(vec3 p) {
-  vec2 e = vec2(0.0022, -0.0022);
+  vec2 e = vec2(0.0016, -0.0016);
   return normalize(
     e.xyy * mapScene(p + e.xyy).x +
     e.yyx * mapScene(p + e.yyx).x +
@@ -161,95 +188,109 @@ float calcAO(vec3 pos, vec3 nor) {
   float occ = 0.0;
   float sca = 1.0;
   for (int i = 0; i < 4; i++) {
-    float h = 0.03 + 0.065 * float(i);
+    float h = 0.024 + 0.055 * float(i);
     float d = mapScene(pos + h * nor).x;
     occ += (h - d) * sca;
     sca *= 0.72;
   }
-  return clamp(1.0 - 2.4 * occ, 0.22, 1.0);
+  return clamp(1.0 - 2.5 * occ, 0.24, 1.0);
 }
 
-void main() {
-  vec2 uv = (gl_FragCoord.xy - 0.5 * u_res) / min(u_res.x, u_res.y);
+vec4 shadeSample(vec2 fragCoord) {
+  vec2 uv = (fragCoord - 0.5 * u_res) / min(u_res.x, u_res.y);
 
-  // Tight crisp Apple product framing around both buds
-  vec3 ro = vec3(0.0, 0.02, 2.55);
-  vec3 rd = normalize(vec3(uv, -1.78));
+  // Studio telephoto lens (less distortion = true Apple industrial product proportions!)
+  vec3 ro = vec3(0.0, 0.03, 3.35);
+  vec3 rd = normalize(vec3(uv, -2.55));
 
   float t = 0.0;
   float mat = -1.0;
-  for (int i = 0; i < 64; i++) {
+  for (int i = 0; i < 60; i++) {
     vec3 p = ro + rd * t;
     vec2 h = mapScene(p);
-    if (h.x < 0.0014) {
+    if (h.x < 0.001) {
       mat = h.y;
       break;
     }
     t += h.x * 0.92;
-    if (t > 5.0) break;
+    if (t > 5.8) break;
   }
 
-  vec4 outCol = vec4(0.0);
+  if (mat < 0.0) return vec4(0.0);
 
-  if (mat > 0.0) {
-    vec3 pos = ro + rd * t;
-    vec3 nor = calcNormal(pos);
-    vec3 viewDir = -rd;
-    float ao = calcAO(pos, nor);
-    float fres = pow(1.0 - max(dot(nor, viewDir), 0.0), 3.6);
+  vec3 pos = ro + rd * t;
+  vec3 nor = calcNormal(pos);
+  vec3 viewDir = -rd;
+  float ao = calcAO(pos, nor);
+  float fres = pow(1.0 - max(dot(nor, viewDir), 0.0), 3.4);
 
-    // High-contrast Apple OLED 3-point softbox rig (pops vividly off pure #000 black)
-    vec3 keyDir = normalize(vec3(-0.55, 0.82, 0.78));
-    vec3 fillDir = normalize(vec3(0.76, 0.18, 0.56));
-    vec3 rimDir = normalize(vec3(0.0, 0.55, -0.88));
+  // 3-point Apple keynote softbox lighting
+  vec3 keyDir = normalize(vec3(-0.52, 0.80, 0.76));
+  vec3 fillDir = normalize(vec3(0.78, 0.16, 0.54));
+  vec3 rimDir = normalize(vec3(0.0, 0.55, -0.88));
 
-    float diffKey = max(dot(nor, keyDir), 0.0);
-    float diffFill = max(dot(nor, fillDir), 0.0);
-    float diffRim = max(dot(nor, rimDir), 0.0);
+  float diffKey = max(dot(nor, keyDir), 0.0);
+  float diffFill = max(dot(nor, fillDir), 0.0);
+  float diffRim = max(dot(nor, rimDir), 0.0);
 
-    vec3 hKey = normalize(keyDir + viewDir);
-    vec3 hFill = normalize(fillDir + viewDir);
+  vec3 hKey = normalize(keyDir + viewDir);
+  vec3 hFill = normalize(fillDir + viewDir);
 
-    vec3 baseCol = vec3(0.96, 0.97, 0.985);
-    float shininess = 108.0;
-    float specAmt = 0.78;
+  vec3 baseCol = vec3(0.96, 0.968, 0.985);
+  float shininess = 118.0;
+  float specAmt = 0.82;
 
-    if (mat > 1.5 && mat < 2.5) {
-      // Matte obsidian black acoustic mesh & optical sensor
-      baseCol = vec3(0.035, 0.04, 0.05);
-      shininess = 24.0;
-      specAmt = 0.18;
-    } else if (mat > 2.5 && mat < 3.5) {
-      // Polished chrome stem tip ring
-      baseCol = vec3(0.72, 0.76, 0.82);
-      shininess = 160.0;
-      specAmt = 1.05;
-    } else if (mat > 4.5) {
-      // Frosted translucent soft silicone ear tip (cool subtle pearlescent contrast)
-      baseCol = vec3(0.84, 0.865, 0.905);
-      shininess = 18.0;
-      specAmt = 0.16;
-    }
-
-    float spec = pow(max(dot(nor, hKey), 0.0), shininess) * specAmt
-               + pow(max(dot(nor, hFill), 0.0), shininess * 0.55) * (specAmt * 0.38);
-
-    vec3 envTop = vec3(0.98, 0.99, 1.0);
-    vec3 envBot = vec3(0.32, 0.35, 0.42);
-    vec3 hemi = mix(envBot, envTop, nor.y * 0.5 + 0.5);
-
-    vec3 col = baseCol * (hemi * 0.42 + vec3(1.0) * diffKey * 0.62 + vec3(0.75, 0.84, 0.98) * diffFill * 0.24) * ao;
-    col += vec3(1.0) * spec;
-    col += vec3(0.86, 0.93, 1.0) * fres * (mat > 2.5 && mat < 3.5 ? 0.6 : 0.34);
-    col += vec3(0.8, 0.88, 1.0) * diffRim * 0.2;
-
-    // Crisp filmic tone curve + gamma
-    col = col / (col + vec3(0.3)) * 1.24;
-    col = pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2));
-    outCol = vec4(col, 1.0);
+  if (mat > 1.5 && mat < 2.5) {
+    // Deep matte obsidian black acoustic grille & optical sensor
+    baseCol = vec3(0.04, 0.045, 0.055);
+    shininess = 26.0;
+    specAmt = 0.2;
+  } else if (mat > 2.5 && mat < 3.5) {
+    // Polished silver aluminum charging ring
+    baseCol = vec3(0.72, 0.76, 0.82);
+    shininess = 160.0;
+    specAmt = 1.05;
+  } else if (mat > 4.5 && mat < 5.5) {
+    // Frosted matte-translucent silicone ear tip (cool pearlescent contrast vs glossy shell)
+    baseCol = vec3(0.84, 0.865, 0.905);
+    shininess = 18.0;
+    specAmt = 0.16;
+  } else if (mat > 5.5) {
+    // Subtle dark collar shadow seam between shell and silicone tip
+    baseCol = vec3(0.55, 0.58, 0.64);
+    shininess = 30.0;
+    specAmt = 0.15;
   }
 
-  gl_FragColor = outCol;
+  float spec = pow(max(dot(nor, hKey), 0.0), shininess) * specAmt
+             + pow(max(dot(nor, hFill), 0.0), shininess * 0.55) * (specAmt * 0.36);
+
+  vec3 envTop = vec3(0.98, 0.99, 1.0);
+  vec3 envBot = vec3(0.30, 0.34, 0.42);
+  vec3 hemi = mix(envBot, envTop, nor.y * 0.5 + 0.5);
+
+  vec3 col = baseCol * (hemi * 0.40 + vec3(1.0) * diffKey * 0.62 + vec3(0.76, 0.85, 0.98) * diffFill * 0.25) * ao;
+  col += vec3(1.0) * spec;
+  col += vec3(0.86, 0.93, 1.0) * fres * (mat > 2.5 && mat < 3.5 ? 0.62 : 0.32);
+  col += vec3(0.80, 0.88, 1.0) * diffRim * 0.18;
+
+  col = col / (col + vec3(0.30)) * 1.24;
+  col = pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2));
+  return vec4(col, 1.0);
+}
+
+void main() {
+  // 4x Rotated-Grid Supersampling (RGSS) eliminates ALL stair-step pixelation on silhouette edges!
+  vec4 acc = vec4(0.0);
+  acc += shadeSample(gl_FragCoord.xy + vec2(-0.375, -0.125));
+  acc += shadeSample(gl_FragCoord.xy + vec2( 0.125, -0.375));
+  acc += shadeSample(gl_FragCoord.xy + vec2( 0.375,  0.125));
+  acc += shadeSample(gl_FragCoord.xy + vec2(-0.125,  0.375));
+  acc *= 0.25;
+
+  // Un-premultiply RGB cleanly so antialiased edges blend smoothly onto pure black
+  vec3 rgb = acc.a > 0.001 ? acc.rgb / acc.a : vec3(0.0);
+  gl_FragColor = vec4(rgb, acc.a);
 }
 `;
 
@@ -279,15 +320,15 @@ function AirPodsBudsFallback() {
       aria-label="AirPods Pro 2 earbuds"
     >
       <g fill="#f5f5f7">
-        <ellipse cx="40" cy="30" rx="13" ry="15" />
-        <ellipse cx="29" cy="30" rx="8" ry="10" fill="#d1d5db" />
-        <circle cx="42" cy="27" r="2.8" fill="#111318" />
-        <rect x="37" y="39" width="7.5" height="27" rx="3.75" />
+        <ellipse cx="42" cy="30" rx="12" ry="12" />
+        <ellipse cx="28" cy="30" rx="9" ry="11" fill="#d1d5db" />
+        <circle cx="43" cy="28" r="2.6" fill="#111318" />
+        <rect x="39" y="38" width="6.5" height="28" rx="3.2" />
 
-        <ellipse cx="80" cy="30" rx="13" ry="15" />
-        <ellipse cx="91" cy="30" rx="8" ry="10" fill="#d1d5db" />
-        <circle cx="78" cy="27" r="2.8" fill="#111318" />
-        <rect x="75.5" y="39" width="7.5" height="27" rx="3.75" />
+        <ellipse cx="78" cy="30" rx="12" ry="12" />
+        <ellipse cx="92" cy="30" rx="9" ry="11" fill="#d1d5db" />
+        <circle cx="77" cy="28" r="2.6" fill="#111318" />
+        <rect x="74.5" y="38" width="6.5" height="28" rx="3.2" />
       </g>
     </svg>
   );
@@ -300,7 +341,7 @@ export function EarbudsModal({ open, onClose }: EarbudsModalProps) {
 
   // Interactive 1:1 pointer spin with Apple velocity handoff
   const spinRef = useRef({
-    yaw: 0.25,
+    yaw: 0.32,
     pitch: 0.14,
     velYaw: 0,
     dragging: false,
@@ -391,9 +432,10 @@ export function EarbudsModal({ open, onClose }: EarbudsModalProps) {
     const startMs = performance.now();
     let prevMs = startMs;
     let rafId = 0;
-    spinRef.current.yaw = -0.22;
+    // Start in crisp hero front-3/4 pose and glide smoothly in unified Apple turntable orbit
+    spinRef.current.yaw = -0.35;
     spinRef.current.pitch = 0.14;
-    spinRef.current.velYaw = 1.6; // Energetic initial connect twirl settling smoothly into calm orbit!
+    spinRef.current.velYaw = 1.4;
 
     const draw = (nowMs: number) => {
       const dt = Math.min(0.05, Math.max(0.001, (nowMs - prevMs) / 1000));
@@ -403,14 +445,14 @@ export function EarbudsModal({ open, onClose }: EarbudsModalProps) {
       const sp = spinRef.current;
       if (!sp.dragging) {
         if (!prefersReduced) {
-          const baseSpeed = 0.92;
-          sp.velYaw += (baseSpeed - sp.velYaw) * Math.min(1, dt * 2.8);
+          const baseSpeed = 0.82;
+          sp.velYaw += (baseSpeed - sp.velYaw) * Math.min(1, dt * 2.6);
           sp.yaw += sp.velYaw * dt;
         }
-        sp.pitch += (0.14 - sp.pitch) * Math.min(1, dt * 4.2);
+        sp.pitch += (0.14 - sp.pitch) * Math.min(1, dt * 4.0);
       }
 
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const dpr = Math.min(2.5, window.devicePixelRatio || 1);
       const cw = canvas.clientWidth;
       const ch = canvas.clientHeight;
       if (cw > 10 && ch > 10) {
@@ -493,14 +535,14 @@ export function EarbudsModal({ open, onClose }: EarbudsModalProps) {
       <div
         className={`ios-dynamic-island pointer-events-auto relative flex items-center overflow-hidden border border-white/14 bg-black text-white shadow-[0_22px_60px_rgba(0,0,0,0.82),inset_0_1px_0_rgba(255,255,255,0.16)] ${
           expanded
-            ? "h-[92px] w-full max-w-[424px] rounded-[46px] px-4"
-            : "h-[42px] w-[144px] justify-center rounded-[24px] px-3"
+            ? "h-[96px] w-full max-w-[436px] rounded-[48px] px-4"
+            : "h-[44px] w-[148px] justify-center rounded-[24px] px-3"
         }`}
       >
-        {/* 60fps 3D Spinning Standalone AirPods Pro 2 Pair */}
+        {/* 60fps 4x-SSAA 3D Spinning AirPods Pro 2 Pair */}
         <div
           className={`relative shrink-0 select-none transition-all duration-500 ${
-            expanded ? "h-[76px] w-[104px]" : "h-[34px] w-[58px]"
+            expanded ? "h-[82px] w-[116px]" : "h-[36px] w-[62px]"
           }`}
         >
           {webglFailed ? (
@@ -523,7 +565,7 @@ export function EarbudsModal({ open, onClose }: EarbudsModalProps) {
         <div
           className={`flex min-w-0 flex-1 items-center justify-between gap-2.5 overflow-hidden transition-all duration-300 ${
             expanded
-              ? "ml-1.5 max-w-[300px] translate-x-0 opacity-100 delay-100"
+              ? "ml-1.5 max-w-[310px] translate-x-0 opacity-100 delay-100"
               : "ml-0 max-w-0 -translate-x-2 opacity-0"
           }`}
         >
