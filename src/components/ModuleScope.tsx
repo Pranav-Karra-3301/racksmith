@@ -25,17 +25,86 @@ function hzToX(hz: number, w: number): number {
   return norm * w;
 }
 
+function sampleFft(fft: Float32Array, freqHz: number, sr: number): number {
+  const bin = Math.round((freqHz / (sr / 2)) * (fft.length - 1));
+  const c = Math.max(0, Math.min(fft.length - 1, bin));
+  return fft[c] ?? -88;
+}
+
+function sampleStandby(bands: Float32Array, freqHz: number): number {
+  if (bands.length === 0) return -68;
+  const norm =
+    (Math.log10(Math.max(MIN_HZ, Math.min(MAX_HZ, freqHz))) - LOG_MIN) / (LOG_MAX - LOG_MIN);
+  const idx = norm * (bands.length - 1);
+  const i0 = Math.floor(idx);
+  const i1 = Math.min(bands.length - 1, i0 + 1);
+  const f = idx - i0;
+  return (bands[i0] ?? -68) * (1 - f) + (bands[i1] ?? -68) * f;
+}
+
 function drawFilterCurve(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
   stage: CompiledStageSpec,
+  tel: ReturnType<typeof dspEngine.getTelemetry>,
   strokeColor: string,
-  dimmed: boolean,
+  stageBypassed: boolean,
+  rawPreview: boolean,
   rmsBoost: number,
+  winampBars: boolean,
 ) {
-  const midY = h * 0.52;
-  ctx.strokeStyle = "rgba(255,255,255,0.1)";
+  const midY = h * 0.5;
+  const bottomPad = h >= 88 ? 14 : 3;
+  const usableH = h - bottomPad - 4;
+
+  // Live audio spectrum silhouette right inside the module screen!
+  const standby = dspEngine.getStandbySpectrumDb();
+  const fftSteps = winampBars ? 24 : 56;
+  if (winampBars) {
+    const gap = 1.5;
+    const bw = Math.max(2, (w - 8 - (fftSteps - 1) * gap) / fftSteps);
+    for (let i = 0; i < fftSteps; i++) {
+      const t = (i + 0.5) / fftSteps;
+      const hz = 10 ** (LOG_MIN + t * (LOG_MAX - LOG_MIN));
+      const baseDb = tel.isPlaying
+        ? sampleFft(tel.postFft, hz, tel.sampleRate)
+        : sampleStandby(standby, hz);
+      const norm = Math.max(0, Math.min(1, (baseDb + 74) / 66));
+      const bh = norm * usableH * (tel.isPlaying ? 0.82 : 0.34);
+      const bx = 4 + i * (bw + gap);
+      const segs = Math.max(1, Math.floor(bh / 3.5));
+      for (let s = 0; s < segs; s++) {
+        const frac = s / Math.max(1, Math.floor(usableH / 3.5));
+        ctx.fillStyle = frac > 0.78 ? "#ff3b30" : frac > 0.52 ? "#ffde00" : "#00ff41";
+        ctx.globalAlpha = tel.isPlaying ? 0.34 : 0.16;
+        ctx.fillRect(bx, h - bottomPad - (s + 1) * 3.5, bw, 2.2);
+      }
+    }
+    ctx.globalAlpha = 1;
+  } else {
+    ctx.beginPath();
+    ctx.moveTo(0, h - bottomPad);
+    for (let i = 0; i <= fftSteps; i++) {
+      const t = i / fftSteps;
+      const hz = 10 ** (LOG_MIN + t * (LOG_MAX - LOG_MIN));
+      const baseDb = tel.isPlaying
+        ? sampleFft(tel.postFft, hz, tel.sampleRate)
+        : sampleStandby(standby, hz);
+      const norm = Math.max(0, Math.min(1, (baseDb + 76) / 68));
+      const y = h - bottomPad - norm * usableH * (tel.isPlaying ? 0.82 : 0.35);
+      ctx.lineTo(t * w, y);
+    }
+    ctx.lineTo(w, h - bottomPad);
+    ctx.closePath();
+    ctx.fillStyle = strokeColor;
+    ctx.globalAlpha = tel.isPlaying ? 0.16 : 0.07;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  // 0 dB center axis line
+  ctx.strokeStyle = "rgba(255,255,255,0.12)";
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(0, midY);
@@ -47,21 +116,23 @@ function drawFilterCurve(
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
     const hz = 10 ** (LOG_MIN + t * (LOG_MAX - LOG_MIN));
-    const db = dimmed ? 0 : evaluateStageTransferCurveDb(hz, stage);
-    const y = Math.max(4, Math.min(h - 4, midY - (db / 18) * (h * 0.44)));
+    const db = stageBypassed ? 0 : evaluateStageTransferCurveDb(hz, stage);
+    const y = Math.max(4, Math.min(h - bottomPad - 2, midY - (db / 18) * (usableH * 0.46)));
     pts.push([t * w, y]);
   }
 
+  // Transfer curve fill between curve & 0 dB axis
   ctx.beginPath();
   ctx.moveTo(0, midY);
   for (const [x, y] of pts) ctx.lineTo(x, y);
   ctx.lineTo(w, midY);
   ctx.closePath();
   ctx.fillStyle = strokeColor;
-  ctx.globalAlpha = dimmed ? 0.08 : 0.16 + rmsBoost * 0.14;
+  ctx.globalAlpha = stageBypassed ? 0.05 : rawPreview ? 0.12 : 0.19 + rmsBoost * 0.16;
   ctx.fill();
   ctx.globalAlpha = 1;
 
+  // Transfer curve stroke with subtle phosphor glow
   ctx.beginPath();
   for (let i = 0; i < pts.length; i++) {
     const p = pts[i];
@@ -69,14 +140,17 @@ function drawFilterCurve(
     if (i === 0) ctx.moveTo(p[0], p[1]);
     else ctx.lineTo(p[0], p[1]);
   }
-  ctx.strokeStyle = dimmed ? "rgba(160,165,175,0.45)" : strokeColor;
-  ctx.lineWidth = 1.75;
+  ctx.strokeStyle = stageBypassed ? "rgba(160,165,175,0.45)" : strokeColor;
+  ctx.lineWidth = rawPreview ? 1.5 : 2;
+  ctx.setLineDash(rawPreview ? [4, 3] : []);
   ctx.shadowColor = strokeColor;
-  ctx.shadowBlur = dimmed ? 0 : 6 + rmsBoost * 8;
+  ctx.shadowBlur = stageBypassed ? 0 : 7 + rmsBoost * 8;
   ctx.stroke();
   ctx.shadowBlur = 0;
+  ctx.setLineDash([]);
 
-  if (!dimmed) {
+  // Active cutoff / center node dot
+  if (!stageBypassed) {
     const p = stage.params;
     const markerHz =
       stage.stageType === "eq3"
@@ -85,11 +159,30 @@ function drawFilterCurve(
     if (markerHz >= MIN_HZ) {
       const mx = hzToX(markerHz, w);
       const db = evaluateStageTransferCurveDb(markerHz, stage);
-      const my = Math.max(5, Math.min(h - 5, midY - (db / 18) * (h * 0.44)));
+      const my = Math.max(5, Math.min(h - bottomPad - 3, midY - (db / 18) * (usableH * 0.46)));
       ctx.fillStyle = strokeColor;
+      ctx.shadowColor = strokeColor;
+      ctx.shadowBlur = 8;
       ctx.beginPath();
-      ctx.arc(mx, my, 2.8, 0, Math.PI * 2);
+      ctx.arc(mx, my, 3.2, 0, Math.PI * 2);
       ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+  }
+
+  // Crisp bottom frequency ticks when scope is tall (>= 88px on desktop / big monitor)
+  if (h >= 88) {
+    ctx.font = '600 8px "JetBrains Mono", monospace';
+    ctx.fillStyle = "rgba(200,205,215,0.42)";
+    ctx.textAlign = "center";
+    for (const [hz, lbl] of [
+      [60, "60"],
+      [250, "250"],
+      [1000, "1k"],
+      [4000, "4k"],
+      [12000, "12k"],
+    ] as const) {
+      ctx.fillText(lbl, hzToX(hz, w), h - 3.5);
     }
   }
 }
@@ -103,88 +196,123 @@ function drawCompressorScope(
   ampHistory: Float32Array,
   isPlaying: boolean,
   strokeColor: string,
-  dimmed: boolean,
+  stageBypassed: boolean,
+  rawPreview: boolean,
 ) {
   const thresh = readNumParam(stage.params, ["threshold", "compThreshold"], -18, -48, 0);
   const ratio = readNumParam(stage.params, ["ratio", "compRatio"], 3.5, 1, 16);
 
   if (!isPlaying) {
-    // Standby: crisp static compression transfer knee curve (Input dB -> Output dB)
-    ctx.strokeStyle = "rgba(255,255,255,0.1)";
+    // Standby: crisp transfer knee + threshold line + shaded compression zone
+    ctx.strokeStyle = "rgba(255,255,255,0.12)";
     ctx.lineWidth = 1;
     ctx.setLineDash([3, 3]);
     ctx.beginPath();
-    ctx.moveTo(6, h - 6);
-    ctx.lineTo(w - 6, 6);
+    ctx.moveTo(8, h - 8);
+    ctx.lineTo(w - 8, 8);
     ctx.stroke();
     ctx.setLineDash([]);
 
-    ctx.beginPath();
+    const pts: Array<[number, number]> = [];
     for (let i = 0; i <= 48; i++) {
       const inDb = -48 + (i / 48) * 48;
-      const outDb = dimmed || inDb <= thresh ? inDb : thresh + (inDb - thresh) / ratio;
-      const x = 6 + (i / 48) * (w - 12);
-      const y = h - 6 - ((outDb + 48) / 48) * (h - 12);
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
+      const outDb = stageBypassed || inDb <= thresh ? inDb : thresh + (inDb - thresh) / ratio;
+      const x = 8 + (i / 48) * (w - 16);
+      const y = h - 8 - ((outDb + 48) / 48) * (h - 16);
+      pts.push([x, y]);
     }
-    ctx.strokeStyle = dimmed ? "rgba(160,165,175,0.45)" : strokeColor;
-    ctx.lineWidth = 1.8;
-    ctx.stroke();
 
-    if (!dimmed) {
-      const tx = 6 + ((thresh + 48) / 48) * (w - 12);
-      const ty = h - 6 - ((thresh + 48) / 48) * (h - 12);
+    ctx.beginPath();
+    ctx.moveTo(8, h - 8);
+    for (const [x, y] of pts) ctx.lineTo(x, y);
+    ctx.lineTo(w - 8, h - 8);
+    ctx.closePath();
+    ctx.fillStyle = strokeColor;
+    ctx.globalAlpha = stageBypassed ? 0.04 : 0.14;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    ctx.beginPath();
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      if (!p) continue;
+      if (i === 0) ctx.moveTo(p[0], p[1]);
+      else ctx.lineTo(p[0], p[1]);
+    }
+    ctx.strokeStyle = stageBypassed ? "rgba(160,165,175,0.45)" : strokeColor;
+    ctx.lineWidth = 2;
+    ctx.shadowColor = strokeColor;
+    ctx.shadowBlur = 6;
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+
+    if (!stageBypassed) {
+      const tx = 8 + ((thresh + 48) / 48) * (w - 16);
+      const ty = h - 8 - ((thresh + 48) / 48) * (h - 16);
       ctx.fillStyle = strokeColor;
       ctx.beginPath();
-      ctx.arc(tx, ty, 3, 0, Math.PI * 2);
+      ctx.arc(tx, ty, 3.4, 0, Math.PI * 2);
       ctx.fill();
     }
     return;
   }
 
-  // Playing: FabFilter Pro-C rolling waveform + downward gain-reduction history trace
+  // Playing: FabFilter Pro-C rolling input silhouette + threshold line + bright downward GR trace
   const n = grHistory.length;
-  // Subtle scrolling audio level silhouette along bottom
+  const threshY = h - Math.max(0.15, Math.min(0.85, (thresh + 48) / 48)) * (h - 10);
+
+  ctx.strokeStyle = "rgba(255,255,255,0.14)";
+  ctx.setLineDash([3, 3]);
+  ctx.beginPath();
+  ctx.moveTo(0, threshY);
+  ctx.lineTo(w, threshY);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
   ctx.beginPath();
   ctx.moveTo(0, h);
   for (let i = 0; i < n; i++) {
     const x = (i / (n - 1)) * w;
     const amp = ampHistory[i] ?? 0;
-    ctx.lineTo(x, h - amp * (h * 0.72));
+    ctx.lineTo(x, h - amp * (h * 0.78));
   }
   ctx.lineTo(w, h);
   ctx.closePath();
-  ctx.fillStyle = "rgba(255,255,255,0.08)";
+  ctx.fillStyle = strokeColor;
+  ctx.globalAlpha = 0.14;
   ctx.fill();
+  ctx.globalAlpha = 1;
 
-  // Downward Gain Reduction ribbon from top (0dB at top, -18dB at bottom)
+  // Downward Gain Reduction ribbon from top
   ctx.beginPath();
   ctx.moveTo(0, 2);
   for (let i = 0; i < n; i++) {
     const x = (i / (n - 1)) * w;
-    const gr = dimmed ? 0 : (grHistory[i] ?? 0);
-    const y = 2 + Math.min(1, gr / 16) * (h - 6);
+    const gr = stageBypassed ? 0 : (grHistory[i] ?? 0);
+    const y = 2 + Math.min(1, gr / 16) * (h - 8);
     ctx.lineTo(x, y);
   }
   ctx.lineTo(w, 2);
   ctx.closePath();
   ctx.fillStyle = strokeColor;
-  ctx.globalAlpha = 0.24;
+  ctx.globalAlpha = rawPreview ? 0.14 : 0.28;
   ctx.fill();
   ctx.globalAlpha = 1;
 
   ctx.beginPath();
   for (let i = 0; i < n; i++) {
     const x = (i / (n - 1)) * w;
-    const gr = dimmed ? 0 : (grHistory[i] ?? 0);
-    const y = 2 + Math.min(1, gr / 16) * (h - 6);
+    const gr = stageBypassed ? 0 : (grHistory[i] ?? 0);
+    const y = 2 + Math.min(1, gr / 16) * (h - 8);
     if (i === 0) ctx.moveTo(x, y);
     else ctx.lineTo(x, y);
   }
-  ctx.strokeStyle = dimmed ? "rgba(160,165,175,0.45)" : strokeColor;
-  ctx.lineWidth = 1.7;
+  ctx.strokeStyle = stageBypassed ? "rgba(160,165,175,0.45)" : strokeColor;
+  ctx.lineWidth = 2;
+  ctx.shadowColor = strokeColor;
+  ctx.shadowBlur = 7;
   ctx.stroke();
+  ctx.shadowBlur = 0;
 }
 
 function drawSaturatorScope(
@@ -195,56 +323,53 @@ function drawSaturatorScope(
   postTime: Float32Array,
   isPlaying: boolean,
   strokeColor: string,
-  dimmed: boolean,
+  stageBypassed: boolean,
   timeSec: number,
 ) {
   const drive = readNumParam(stage.params, ["drive", "tapeDrive"], 55, 0, 100) / 100;
-  const k = dimmed ? 0.5 : 1 + drive * 4.4;
+  const k = stageBypassed ? 0.5 : 1 + drive * 4.4;
   const normDen = Math.tanh(k);
 
-  // Background transfer S-curve
   ctx.beginPath();
   for (let i = 0; i <= 40; i++) {
     const xNorm = (i / 40) * 2 - 1;
     const yNorm = Math.tanh(xNorm * k) / Math.max(0.01, normDen);
     const x = (i / 40) * w;
-    const y = h * 0.5 - yNorm * (h * 0.36);
+    const y = h * 0.5 - yNorm * (h * 0.38);
     if (i === 0) ctx.moveTo(x, y);
     else ctx.lineTo(x, y);
   }
-  ctx.strokeStyle = "rgba(255,255,255,0.16)";
+  ctx.strokeStyle = "rgba(255,255,255,0.18)";
   ctx.lineWidth = 1.1;
   ctx.stroke();
 
-  // Foreground saturated audio waveform (real postTime when playing, shaped sine preview on standby)
   ctx.beginPath();
-  const samples = 72;
+  const samples = 84;
   for (let i = 0; i < samples; i++) {
     const t = i / (samples - 1);
     const raw = isPlaying
-      ? (postTime[Math.floor(t * Math.min(320, postTime.length - 1))] ?? 0) * 2.1
+      ? (postTime[Math.floor(t * Math.min(340, postTime.length - 1))] ?? 0) * 2.2
       : Math.sin(t * Math.PI * 4) * 0.85;
-    const shaped = dimmed ? raw * 0.5 : Math.tanh(raw * k) / Math.max(0.01, normDen);
+    const shaped = stageBypassed ? raw * 0.5 : Math.tanh(raw * k) / Math.max(0.01, normDen);
     const x = t * w;
-    const y = h * 0.5 - Math.max(-0.95, Math.min(0.95, shaped)) * (h * 0.38);
+    const y = h * 0.5 - Math.max(-0.95, Math.min(0.95, shaped)) * (h * 0.4);
     if (i === 0) ctx.moveTo(x, y);
     else ctx.lineTo(x, y);
   }
-  ctx.strokeStyle = dimmed ? "rgba(160,165,175,0.45)" : strokeColor;
-  ctx.lineWidth = 1.75;
+  ctx.strokeStyle = stageBypassed ? "rgba(160,165,175,0.45)" : strokeColor;
+  ctx.lineWidth = 2;
+  ctx.shadowColor = strokeColor;
+  ctx.shadowBlur = 7;
   ctx.stroke();
+  ctx.shadowBlur = 0;
 
-  // Subtle vinyl dust pops for lofi stage
-  if (stage.stageType === "lofi" && !dimmed && isPlaying) {
-    const crackle = stage.params.crackle !== false;
-    if (crackle) {
-      ctx.fillStyle = "rgba(255,245,220,0.65)";
-      const seed = Math.floor(timeSec * 12);
-      for (let p = 0; p < 4; p++) {
-        const px = (((seed * 73 + p * 197) % 100) / 100) * w;
-        const py = 6 + (((seed * 31 + p * 89) % 100) / 100) * (h - 12);
-        ctx.fillRect(px, py, 1.5, 1.5);
-      }
+  if (stage.stageType === "lofi" && !stageBypassed && isPlaying && stage.params.crackle !== false) {
+    ctx.fillStyle = "rgba(255,245,220,0.75)";
+    const seed = Math.floor(timeSec * 12);
+    for (let p = 0; p < 6; p++) {
+      const px = (((seed * 73 + p * 197) % 100) / 100) * w;
+      const py = 6 + (((seed * 31 + p * 89) % 100) / 100) * (h - 12);
+      ctx.fillRect(px, py, 2, 2);
     }
   }
 }
@@ -255,7 +380,7 @@ function drawReverbScope(
   h: number,
   stage: CompiledStageSpec,
   strokeColor: string,
-  dimmed: boolean,
+  stageBypassed: boolean,
   rmsBoost: number,
   winampBars: boolean,
 ) {
@@ -264,10 +389,10 @@ function drawReverbScope(
   const mix = readNumParam(stage.params, ["mix"], 36, 0, 100) / 100;
   const damp = readNumParam(stage.params, ["damp", "tone"], 6200, 1200, 14500);
 
-  const preNorm = (predelay / 180) * 0.22;
-  const decayNorm = 0.22 + (decay / 6.0) * 0.74;
+  const preNorm = (predelay / 180) * 0.2;
+  const decayNorm = 0.24 + (decay / 6.0) * 0.72;
   const dampFactor = 0.45 + ((damp - 1200) / 13300) * 0.55;
-  const bars = 28;
+  const bars = 32;
   const gap = 2;
   const barW = Math.max(2, (w - 12 - (bars - 1) * gap) / bars);
 
@@ -276,28 +401,28 @@ function drawReverbScope(
     const x = 6 + i * (barW + gap);
     let amp = 0;
     if (i === 0) {
-      amp = 0.86; // Dry impulse
+      amp = 0.88;
     } else if (norm >= preNorm) {
       const rel = (norm - preNorm) / Math.max(0.1, decayNorm);
-      if (rel <= 1.2) {
-        const ripple = 0.78 + 0.22 * Math.sin(i * 2.1);
-        amp = Math.exp(-2.05 * rel) * ripple * (0.4 + mix * 0.6) * (0.72 + dampFactor * 0.28);
+      if (rel <= 1.25) {
+        const ripple = 0.76 + 0.24 * Math.sin(i * 2.1);
+        amp = Math.exp(-1.95 * rel) * ripple * (0.42 + mix * 0.58) * (0.72 + dampFactor * 0.28);
       }
     }
-    const bh = Math.max(2, amp * (h - 10) * (dimmed ? 0.35 : 0.8 + rmsBoost * 0.35));
+    const bh = Math.max(3, amp * (h - 12) * (stageBypassed ? 0.3 : 0.84 + rmsBoost * 0.32));
     const y = h - 4 - bh;
 
-    if (winampBars && !dimmed) {
+    if (winampBars && !stageBypassed) {
       const segs = Math.max(1, Math.round(bh / 4));
       for (let s = 0; s < segs; s++) {
         const sy = h - 4 - (s + 1) * 4;
-        const frac = s / Math.max(1, Math.floor((h - 10) / 4));
+        const frac = s / Math.max(1, Math.floor((h - 12) / 4));
         ctx.fillStyle = frac > 0.75 ? "#ff3b30" : frac > 0.48 ? "#ffde00" : "#00ff41";
         ctx.fillRect(x, sy, barW, 2.5);
       }
     } else {
-      ctx.fillStyle = dimmed ? "rgba(160,165,175,0.35)" : strokeColor;
-      ctx.globalAlpha = i === 0 ? 0.92 : 0.3 + amp * 0.65;
+      ctx.fillStyle = stageBypassed ? "rgba(160,165,175,0.35)" : strokeColor;
+      ctx.globalAlpha = i === 0 ? 0.95 : 0.34 + amp * 0.62;
       ctx.fillRect(x, y, barW, bh);
       ctx.globalAlpha = 1;
     }
@@ -310,14 +435,14 @@ function drawDelayScope(
   h: number,
   stage: CompiledStageSpec,
   strokeColor: string,
-  dimmed: boolean,
+  stageBypassed: boolean,
   rmsBoost: number,
 ) {
   const timeMs = readNumParam(stage.params, ["time", "delayMs"], 140, 10, 1000);
   const fb = readNumParam(stage.params, ["feedback"], 42, 0, 85) / 100;
   const mix = readNumParam(stage.params, ["mix"], 38, 0, 100) / 100;
 
-  ctx.strokeStyle = "rgba(255,255,255,0.1)";
+  ctx.strokeStyle = "rgba(255,255,255,0.12)";
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(6, h - 6);
@@ -325,24 +450,23 @@ function drawDelayScope(
   ctx.stroke();
 
   const spanMs = Math.max(520, timeMs * 4.5);
-  const taps = 8;
-  for (let t = 0; t < taps; t++) {
+  for (let t = 0; t < 8; t++) {
     const posMs = t * timeMs;
     if (posMs > spanMs) break;
     const x = 10 + (posMs / spanMs) * (w - 20);
-    const amp = t === 0 ? 0.88 : fb ** t * (0.35 + mix * 0.65);
-    const th = Math.max(3, amp * (h - 14) * (dimmed ? 0.35 : 0.82 + rmsBoost * 0.3));
-    ctx.strokeStyle = dimmed ? "rgba(160,165,175,0.4)" : strokeColor;
-    ctx.lineWidth = t === 0 ? 2.4 : 2;
-    ctx.globalAlpha = t === 0 ? 0.95 : Math.max(0.18, amp);
+    const amp = t === 0 ? 0.9 : fb ** t * (0.38 + mix * 0.62);
+    const th = Math.max(4, amp * (h - 16) * (stageBypassed ? 0.3 : 0.84 + rmsBoost * 0.3));
+    ctx.strokeStyle = stageBypassed ? "rgba(160,165,175,0.4)" : strokeColor;
+    ctx.lineWidth = t === 0 ? 2.6 : 2.1;
+    ctx.globalAlpha = t === 0 ? 0.95 : Math.max(0.22, amp);
     ctx.beginPath();
     ctx.moveTo(x, h - 6);
     ctx.lineTo(x, h - 6 - th);
     ctx.stroke();
 
-    ctx.fillStyle = dimmed ? "rgba(160,165,175,0.4)" : strokeColor;
+    ctx.fillStyle = stageBypassed ? "rgba(160,165,175,0.4)" : strokeColor;
     ctx.beginPath();
-    ctx.arc(x, h - 6 - th, t === 0 ? 2.5 : 2, 0, Math.PI * 2);
+    ctx.arc(x, h - 6 - th, t === 0 ? 3 : 2.4, 0, Math.PI * 2);
     ctx.fill();
     ctx.globalAlpha = 1;
   }
@@ -354,24 +478,27 @@ function drawChorusScope(
   h: number,
   stage: CompiledStageSpec,
   strokeColor: string,
-  dimmed: boolean,
+  stageBypassed: boolean,
   timeSec: number,
 ) {
   const rate = readNumParam(stage.params, ["rate", "freq", "speed"], 1.2, 0.1, 6.0);
   const depth = readNumParam(stage.params, ["depth", "width"], 55, 0, 100) / 100;
-  const amp = (0.14 + depth * 0.3) * h * (dimmed ? 0.35 : 1);
-  const phase = dimmed ? 0 : timeSec * rate * Math.PI * 1.4;
+  const amp = (0.16 + depth * 0.31) * h * (stageBypassed ? 0.3 : 1);
+  const phase = stageBypassed ? 0 : timeSec * rate * Math.PI * 1.4;
 
-  // Channel L (Sine) and Channel R (Cosine — exact 90° quadrature shift)
   const waves: Array<{ shift: number; alpha: number; color: string }> = [
-    { shift: 0, alpha: 0.95, color: dimmed ? "rgba(160,165,175,0.45)" : strokeColor },
-    { shift: Math.PI / 2, alpha: 0.55, color: dimmed ? "rgba(160,165,175,0.28)" : "#e2e8f0" },
+    { shift: 0, alpha: 0.96, color: stageBypassed ? "rgba(160,165,175,0.45)" : strokeColor },
+    {
+      shift: Math.PI / 2,
+      alpha: 0.58,
+      color: stageBypassed ? "rgba(160,165,175,0.28)" : "#e2e8f0",
+    },
   ];
 
   for (const wave of waves) {
     ctx.beginPath();
-    for (let i = 0; i <= 56; i++) {
-      const t = i / 56;
+    for (let i = 0; i <= 64; i++) {
+      const t = i / 64;
       const x = t * w;
       const y = h * 0.5 - Math.sin(t * Math.PI * 3.5 + phase + wave.shift) * amp;
       if (i === 0) ctx.moveTo(x, y);
@@ -379,8 +506,119 @@ function drawChorusScope(
     }
     ctx.strokeStyle = wave.color;
     ctx.globalAlpha = wave.alpha;
-    ctx.lineWidth = 1.65;
+    ctx.lineWidth = 2;
+    ctx.shadowColor = wave.color;
+    ctx.shadowBlur = stageBypassed ? 0 : 6;
     ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = 1;
+  }
+}
+
+function drawPhaserScope(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  stage: CompiledStageSpec,
+  strokeColor: string,
+  stageBypassed: boolean,
+  timeSec: number,
+) {
+  const rate = readNumParam(stage.params, ["rate", "freq", "speed"], 0.45, 0.06, 6.0);
+  const depth = readNumParam(stage.params, ["depth", "width"], 72, 0, 100) / 100;
+  const fb = readNumParam(stage.params, ["feedback", "resonance"], 58, 0, 82) / 100;
+  const mix = readNumParam(stage.params, ["mix"], 62, 0, 100) / 100;
+  const midY = h * 0.34;
+  const sweep = stageBypassed ? 0 : Math.sin(timeSec * rate * Math.PI * 2) * 0.24 * depth;
+  const notchPositions = [0.22 + sweep, 0.46 + sweep * 0.92, 0.7 + sweep * 0.85];
+
+  ctx.strokeStyle = "rgba(255,255,255,0.12)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(0, midY);
+  ctx.lineTo(w, midY);
+  ctx.stroke();
+
+  const pts: Array<[number, number]> = [];
+  for (let i = 0; i <= 72; i++) {
+    const t = i / 72;
+    let dip = 0;
+    let peak = 0;
+    for (const pos of notchPositions) {
+      const dist = t - pos;
+      dip += Math.exp(-(dist * dist) / (0.0022 - fb * 0.001));
+      peak += Math.exp(-((dist - 0.06) * (dist - 0.06)) / 0.003) * fb * 0.38;
+    }
+    const val = stageBypassed ? 0 : peak - dip * (0.35 + mix * 0.65);
+    const y = Math.max(6, Math.min(h - 6, midY - val * (h * 0.46)));
+    pts.push([t * w, y]);
+  }
+
+  ctx.beginPath();
+  ctx.moveTo(0, midY);
+  for (const [x, y] of pts) ctx.lineTo(x, y);
+  ctx.lineTo(w, midY);
+  ctx.closePath();
+  ctx.fillStyle = strokeColor;
+  ctx.globalAlpha = stageBypassed ? 0.05 : 0.2;
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  ctx.beginPath();
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    if (!p) continue;
+    if (i === 0) ctx.moveTo(p[0], p[1]);
+    else ctx.lineTo(p[0], p[1]);
+  }
+  ctx.strokeStyle = stageBypassed ? "rgba(160,165,175,0.45)" : strokeColor;
+  ctx.lineWidth = 2;
+  ctx.shadowColor = strokeColor;
+  ctx.shadowBlur = stageBypassed ? 0 : 8;
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+}
+
+function drawTremoloScope(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  stage: CompiledStageSpec,
+  strokeColor: string,
+  stageBypassed: boolean,
+  timeSec: number,
+) {
+  const rate = readNumParam(stage.params, ["rate", "freq", "speed"], 2.0, 0.25, 12.0);
+  const depth = readNumParam(stage.params, ["depth"], 58, 0, 100) / 100;
+  const stereo = readNumParam(stage.params, ["stereo", "width"], 50, 0, 100) / 100;
+  const phase = stageBypassed ? 0 : timeSec * rate * Math.PI * 2;
+  const amp = (0.14 + depth * 0.34) * h * (stageBypassed ? 0.25 : 1);
+
+  const channels: Array<{ sign: number; alpha: number; color: string }> = [
+    { sign: 1, alpha: 0.96, color: stageBypassed ? "rgba(160,165,175,0.45)" : strokeColor },
+    {
+      sign: 1 - 2 * stereo,
+      alpha: stereo > 0.08 ? 0.62 : 0.28,
+      color: stageBypassed ? "rgba(160,165,175,0.28)" : "#e2e8f0",
+    },
+  ];
+
+  for (const ch of channels) {
+    ctx.beginPath();
+    for (let i = 0; i <= 72; i++) {
+      const t = i / 72;
+      const lfo = Math.sin(t * Math.PI * 4 + phase) * ch.sign;
+      const y = h * 0.52 - lfo * amp;
+      if (i === 0) ctx.moveTo(t * w, y);
+      else ctx.lineTo(t * w, y);
+    }
+    ctx.strokeStyle = ch.color;
+    ctx.globalAlpha = ch.alpha;
+    ctx.lineWidth = 2;
+    ctx.shadowColor = ch.color;
+    ctx.shadowBlur = stageBypassed ? 0 : 7;
+    ctx.stroke();
+    ctx.shadowBlur = 0;
     ctx.globalAlpha = 1;
   }
 }
@@ -392,11 +630,11 @@ function drawMasterOscilloscope(
   postTime: Float32Array,
   isPlaying: boolean,
   strokeColor: string,
-  dimmed: boolean,
+  stageBypassed: boolean,
   gainDb: number,
 ) {
   const midY = h * 0.5;
-  ctx.strokeStyle = "rgba(255,255,255,0.1)";
+  ctx.strokeStyle = "rgba(255,255,255,0.12)";
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(0, midY);
@@ -404,23 +642,24 @@ function drawMasterOscilloscope(
   ctx.stroke();
 
   if (!isPlaying) {
-    // Standby: clean stereo level horizon reflecting makeup gain
-    const lift = Math.max(-1, Math.min(1, gainDb / 12)) * (h * 0.25);
-    ctx.strokeStyle = dimmed ? "rgba(160,165,175,0.4)" : strokeColor;
-    ctx.lineWidth = 1.5;
+    const lift = Math.max(-1, Math.min(1, gainDb / 12)) * (h * 0.22);
     ctx.beginPath();
-    for (let i = 0; i <= 48; i++) {
-      const t = i / 48;
+    for (let i = 0; i <= 56; i++) {
+      const t = i / 56;
       const env = Math.sin(t * Math.PI);
-      const y = midY - Math.sin(t * Math.PI * 6) * env * (h * 0.16 + Math.abs(lift) * 0.35);
+      const y = midY - Math.sin(t * Math.PI * 6) * env * (h * 0.18 + Math.abs(lift) * 0.38);
       if (i === 0) ctx.moveTo(t * w, y);
       else ctx.lineTo(t * w, y);
     }
+    ctx.strokeStyle = stageBypassed ? "rgba(160,165,175,0.4)" : strokeColor;
+    ctx.lineWidth = 1.8;
+    ctx.shadowColor = strokeColor;
+    ctx.shadowBlur = 6;
     ctx.stroke();
+    ctx.shadowBlur = 0;
     return;
   }
 
-  // Rising zero-crossing trigger for rock-steady hardware oscilloscope look
   let startIdx = 0;
   const searchLimit = Math.min(256, postTime.length - 128);
   for (let i = 1; i < searchLimit; i++) {
@@ -430,19 +669,37 @@ function drawMasterOscilloscope(
     }
   }
 
-  const count = Math.min(220, postTime.length - startIdx);
-  ctx.beginPath();
+  const count = Math.min(240, postTime.length - startIdx);
+  const pts: Array<[number, number]> = [];
   for (let i = 0; i < count; i++) {
     const x = (i / Math.max(1, count - 1)) * w;
-    const v = Math.max(-0.98, Math.min(0.98, (postTime[startIdx + i] ?? 0) * 1.9));
-    const y = midY - v * (h * 0.42);
-    if (i === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
+    const v = Math.max(-0.98, Math.min(0.98, (postTime[startIdx + i] ?? 0) * 2.1));
+    pts.push([x, midY - v * (h * 0.43)]);
   }
-  ctx.strokeStyle = dimmed ? "rgba(160,165,175,0.45)" : strokeColor;
-  ctx.lineWidth = 1.7;
+
+  // Shaded glow fill back to 0-axis
+  ctx.beginPath();
+  ctx.moveTo(0, midY);
+  for (const [x, y] of pts) ctx.lineTo(x, y);
+  ctx.lineTo(w, midY);
+  ctx.closePath();
+  ctx.fillStyle = strokeColor;
+  ctx.globalAlpha = 0.14;
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  // Bright phosphor oscilloscope core
+  ctx.beginPath();
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    if (!p) continue;
+    if (i === 0) ctx.moveTo(p[0], p[1]);
+    else ctx.lineTo(p[0], p[1]);
+  }
+  ctx.strokeStyle = stageBypassed ? "rgba(160,165,175,0.45)" : strokeColor;
+  ctx.lineWidth = 2;
   ctx.shadowColor = strokeColor;
-  ctx.shadowBlur = dimmed ? 0 : 6;
+  ctx.shadowBlur = stageBypassed ? 0 : 8;
   ctx.stroke();
   ctx.shadowBlur = 0;
 }
@@ -450,8 +707,8 @@ function drawMasterOscilloscope(
 export function ModuleScope({ stage, accent, bypassed, unsupported }: ModuleScopeProps) {
   const { rawBypass, skin } = useRackRuntime();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const grHistoryRef = useRef<Float32Array>(new Float32Array(72));
-  const ampHistoryRef = useRef<Float32Array>(new Float32Array(72));
+  const grHistoryRef = useRef<Float32Array>(new Float32Array(84));
+  const ampHistoryRef = useRef<Float32Array>(new Float32Array(84));
 
   const stateRef = useRef({ stage, accent, bypassed, unsupported, rawBypass, skin });
   stateRef.current = { stage, accent, bypassed, unsupported, rawBypass, skin };
@@ -492,7 +749,7 @@ export function ModuleScope({ stage, accent, bypassed, unsupported }: ModuleScop
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, cw, ch);
 
-        // Crisp subtle vertical gridlines
+        // Subtle OLED graticule grid
         ctx.strokeStyle = pal.scopeGrid;
         ctx.lineWidth = 1;
         for (let g = 1; g < 4; g++) {
@@ -502,21 +759,31 @@ export function ModuleScope({ stage, accent, bypassed, unsupported }: ModuleScop
           ctx.lineTo(gx, ch);
           ctx.stroke();
         }
+        if (ch >= 70) {
+          for (const gy of [ch * 0.25, ch * 0.75]) {
+            ctx.beginPath();
+            ctx.moveTo(0, gy);
+            ctx.lineTo(cw, gy);
+            ctx.stroke();
+          }
+        }
 
         const tel = dspEngine.getTelemetry();
-        const dimmed = byp || raw || unsup;
+        // Keep colors vivid during global RAW preview — only desaturate if THIS module is bypassed/unsupported!
+        const stageBypassed = byp || unsup;
         const accentHex = pal.winampBars
           ? pal.scopeWave
-          : (ACCENT_TOKENS[acc]?.hex ?? pal.scopeWave);
+          : sk === "te-silver" && acc === "amber"
+            ? "#ff5500"
+            : (ACCENT_TOKENS[acc]?.hex ?? pal.scopeWave);
         const rmsBoost = tel.isPlaying ? Math.max(0, Math.min(1, (tel.outputDb + 42) / 36)) : 0;
 
-        // Shift compressor history ring buffers
         if (st?.stageType === "compressor" && tel.isPlaying) {
           const grBuf = grHistoryRef.current;
           const ampBuf = ampHistoryRef.current;
           grBuf.copyWithin(0, 1);
           ampBuf.copyWithin(0, 1);
-          grBuf[grBuf.length - 1] = tel.stageGrDb[st.id] ?? tel.gainReductionDb;
+          grBuf[grBuf.length - 1] = raw ? 0 : (tel.stageGrDb[st.id] ?? tel.gainReductionDb);
           ampBuf[ampBuf.length - 1] = rmsBoost;
         }
 
@@ -530,7 +797,18 @@ export function ModuleScope({ stage, accent, bypassed, unsupported }: ModuleScop
             case "highshelf":
             case "bandpass":
             case "eq3":
-              drawFilterCurve(ctx, cw, ch, st, accentHex, dimmed, rmsBoost);
+              drawFilterCurve(
+                ctx,
+                cw,
+                ch,
+                st,
+                tel,
+                accentHex,
+                stageBypassed,
+                raw,
+                rmsBoost,
+                pal.winampBars,
+              );
               break;
             case "compressor":
               drawCompressorScope(
@@ -542,7 +820,8 @@ export function ModuleScope({ stage, accent, bypassed, unsupported }: ModuleScop
                 ampHistoryRef.current,
                 tel.isPlaying,
                 accentHex,
-                dimmed,
+                stageBypassed,
+                raw,
               );
               break;
             case "saturator":
@@ -555,18 +834,24 @@ export function ModuleScope({ stage, accent, bypassed, unsupported }: ModuleScop
                 tel.postTime,
                 tel.isPlaying,
                 accentHex,
-                dimmed,
+                stageBypassed,
                 nowMs / 1000,
               );
               break;
             case "reverb":
-              drawReverbScope(ctx, cw, ch, st, accentHex, dimmed, rmsBoost, pal.winampBars);
+              drawReverbScope(ctx, cw, ch, st, accentHex, stageBypassed, rmsBoost, pal.winampBars);
               break;
             case "delay":
-              drawDelayScope(ctx, cw, ch, st, accentHex, dimmed, rmsBoost);
+              drawDelayScope(ctx, cw, ch, st, accentHex, stageBypassed, rmsBoost);
               break;
             case "chorus":
-              drawChorusScope(ctx, cw, ch, st, accentHex, dimmed, nowMs / 1000);
+              drawChorusScope(ctx, cw, ch, st, accentHex, stageBypassed, nowMs / 1000);
+              break;
+            case "phaser":
+              drawPhaserScope(ctx, cw, ch, st, accentHex, stageBypassed, nowMs / 1000);
+              break;
+            case "tremolo":
+              drawTremoloScope(ctx, cw, ch, st, accentHex, stageBypassed, nowMs / 1000);
               break;
             case "gain":
               drawMasterOscilloscope(
@@ -576,37 +861,47 @@ export function ModuleScope({ stage, accent, bypassed, unsupported }: ModuleScop
                 tel.postTime,
                 tel.isPlaying,
                 accentHex,
-                dimmed,
+                stageBypassed,
                 readNumParam(st.params, ["gain", "outputGain"], 0, -18, 15),
               );
               break;
           }
         }
 
-        // Tiny crisp corner badge showing honest state
+        // Crisp corner status readout
         ctx.font = '600 8px "JetBrains Mono", monospace';
         ctx.fillStyle = pal.gridText;
         ctx.textAlign = "right";
         const tag = unsup
           ? "PASS"
-          : dimmed
+          : byp
             ? "BYP"
-            : st?.stageType === "compressor" && tel.isPlaying
-              ? `-${(tel.stageGrDb[st.id] ?? tel.gainReductionDb).toFixed(1)}dB`
-              : st?.stageType === "gain"
-                ? tel.isPlaying
-                  ? "SCOPE"
-                  : "OUT"
-                : st?.stageType === "reverb"
-                  ? "TAIL"
-                  : st?.stageType === "delay"
-                    ? "TAPS"
-                    : st?.stageType === "chorus"
-                      ? "L/R 90°"
-                      : st?.stageType === "saturator" || st?.stageType === "lofi"
-                        ? "DRIVE"
-                        : "CURVE";
-        ctx.fillText(tag, cw - 5, 11);
+            : raw
+              ? "RAW PREVIEW"
+              : st?.stageType === "compressor" && tel.isPlaying
+                ? `-${(tel.stageGrDb[st.id] ?? tel.gainReductionDb).toFixed(1)}dB`
+                : st?.stageType === "gain"
+                  ? tel.isPlaying
+                    ? "LIVE SCOPE"
+                    : "OUT SCOPE"
+                  : st?.stageType === "reverb"
+                    ? "HALL TAIL"
+                    : st?.stageType === "delay"
+                      ? "ECHO TAPS"
+                      : st?.stageType === "chorus"
+                        ? "L/R 90°"
+                        : st?.stageType === "phaser"
+                          ? "4-STG SWIRL"
+                          : st?.stageType === "tremolo"
+                            ? readNumParam(st.params, ["stereo"], 50, 0, 100) <= 20
+                              ? "SIDECHAIN"
+                              : "AUTO-PAN"
+                            : st?.stageType === "saturator" || st?.stageType === "lofi"
+                              ? "SAT WAVE"
+                              : tel.isPlaying
+                                ? "LIVE FFT + EQ"
+                                : "EQ CURVE";
+        ctx.fillText(tag, cw - 6, 11);
 
         ctx.restore();
       }
@@ -624,6 +919,7 @@ export function ModuleScope({ stage, accent, bypassed, unsupported }: ModuleScop
         className="block h-full w-full"
         aria-label={`Live ${stage?.name ?? "DSP"} visualizer`}
       />
+      <div className="rack-screen-glass pointer-events-none absolute inset-0" />
     </div>
   );
 }

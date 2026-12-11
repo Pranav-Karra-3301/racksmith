@@ -3,6 +3,10 @@ export const GROOVE_INSTRUMENTS = [
   "brass",
   "piano",
   "rhodes",
+  "wurlitzer",
+  "guitar",
+  "pad",
+  "arp",
   "synth",
   "chiptune",
   "pluck",
@@ -14,6 +18,8 @@ export type GrooveInstrument = (typeof GROOVE_INSTRUMENTS)[number];
 export const GROOVE_DRUM_STYLES = [
   "swing",
   "four-on-floor",
+  "disco",
+  "psych",
   "boom-bap",
   "bossa",
   "chiptune",
@@ -82,19 +88,33 @@ export function parseChordToFreqs(symbol: string): number[] {
   if (accidental === "#") rootSemi += 1;
   if (accidental === "b") rootSemi -= 1;
 
-  // Keep chord voicings warm in mid register (midi 52..67)
+  // Keep chord voicings warm in studio mid-register (midi 52..67) with rich jazz/indie extensions
   const rootMidi = 54 + ((rootSemi + 120) % 12);
   let intervals: number[];
   if (quality.includes("dim")) {
     intervals = [0, 3, 6, 9];
+  } else if (quality.includes("7sus4")) {
+    intervals = [0, 5, 7, 10];
   } else if (quality.includes("sus4")) {
     intervals = [0, 5, 7, 12];
   } else if (quality.includes("sus2")) {
     intervals = [0, 2, 7, 12];
+  } else if (quality.includes("maj9")) {
+    intervals = [0, 4, 7, 11, 14];
+  } else if (quality.includes("m9") || quality.includes("min9")) {
+    intervals = [0, 3, 7, 10, 14];
+  } else if (quality.includes("add9")) {
+    intervals = [0, 4, 7, 14];
   } else if (quality.includes("maj7")) {
     intervals = [0, 4, 7, 11];
   } else if (quality.includes("m7") || quality.includes("min7")) {
     intervals = [0, 3, 7, 10];
+  } else if (quality.includes("m6") || quality.includes("min6")) {
+    intervals = [0, 3, 7, 9];
+  } else if (quality.includes("6")) {
+    intervals = [0, 4, 7, 9];
+  } else if (quality.includes("9")) {
+    intervals = [0, 4, 7, 10, 14];
   } else if (quality.startsWith("m") && !quality.startsWith("maj")) {
     intervals = [0, 3, 7, 12];
   } else if (quality.includes("7")) {
@@ -125,6 +145,23 @@ class SimpleOnePole {
   processHighpass(x: number, alpha: number): number {
     this.z += alpha * (x - this.z);
     return x - this.z;
+  }
+}
+
+/** 2-pole State-Variable Resonant Lowpass Filter for creamy Juno-106 / Prophet-5 analog synth sweeps. */
+class ResonantSVF {
+  private low = 0;
+  private band = 0;
+  processLowpass(x: number, cutoffHz: number, resonance: number, sampleRate: number): number {
+    const f = Math.min(
+      0.82,
+      2 * Math.sin((Math.PI * Math.min(cutoffHz, sampleRate * 0.24)) / sampleRate),
+    );
+    const q = Math.max(0.18, 1 - Math.min(0.86, resonance));
+    const high = x - this.low - q * this.band;
+    this.band += f * high;
+    this.low += f * this.band;
+    return this.low;
   }
 }
 
@@ -159,23 +196,37 @@ function renderLeadNote(
   const startIdx = Math.floor(startSec * sampleRate);
   const len = Math.max(128, Math.floor(durSec * sampleRate));
   const lp = new SimpleOnePole();
+  const svf = new ResonantSVF();
 
-  if (instrument === "pluck") {
+  if (instrument === "pluck" || instrument === "guitar") {
+    // Karplus-Strong physical plucked string — electric single-coil Strat pickup tone for "guitar"
+    const isElectric = instrument === "guitar";
     const delayLen = Math.max(8, Math.round(sampleRate / freq));
     const ring = new Float32Array(delayLen);
     for (let k = 0; k < delayLen; k++) {
-      ring[k] = (rng() * 2 - 1) * 0.72 + Math.sin((2 * Math.PI * k) / delayLen) * 0.28;
+      const pick = (rng() * 2 - 1) * (isElectric ? 0.65 : 0.72);
+      const body =
+        Math.sin((2 * Math.PI * k) / delayLen) * (isElectric ? 0.24 : 0.28) +
+        (isElectric ? Math.sin((6 * Math.PI * k) / delayLen) * 0.14 : 0);
+      ring[k] = pick + body;
     }
     let ptr = 0;
     let prev = 0;
+    const damp = isElectric ? 0.9955 : 0.994;
+    const bright = isElectric ? 0.64 : 0.56;
     for (let n = 0; n < len; n++) {
+      const t = n / sampleRate;
       const curr = ring[ptr] ?? 0;
-      const next = (curr * 0.56 + prev * 0.44) * 0.994;
+      const next = (curr * bright + prev * (1 - bright)) * damp;
       prev = curr;
       ring[ptr] = next;
       ptr = (ptr + 1) % delayLen;
-      const env = (n < 60 ? n / 60 : 1) * Math.exp(-(n / sampleRate) * 2.4);
-      addStereoSample(left, right, startIdx + n, curr * env * amp, pan);
+      const env =
+        (n < 48 ? n / 48 : 1) *
+        Math.exp(-t * (isElectric ? 3.4 : 2.4)) *
+        (n > len - 320 ? (len - n) / 320 : 1);
+      const sample = isElectric ? Math.tanh(curr * 1.45) * 0.88 : curr;
+      addStereoSample(left, right, startIdx + n, sample * env * amp, pan);
     }
     return;
   }
@@ -183,15 +234,21 @@ function renderLeadNote(
   let ph1 = 0;
   let ph2 = 0;
   let ph3 = 0;
+  let subPh = 0;
 
   for (let n = 0; n < len; n++) {
     const t = n / sampleRate;
-    const attack = Math.min(
-      1,
-      t / (instrument === "brass" ? 0.022 : instrument === "organ" ? 0.012 : 0.004),
-    );
-    const release =
-      n > len - Math.floor(sampleRate * 0.025) ? (len - n) / Math.floor(sampleRate * 0.025) : 1;
+    const atkSec =
+      instrument === "pad"
+        ? 0.085
+        : instrument === "brass"
+          ? 0.022
+          : instrument === "organ"
+            ? 0.012
+            : 0.004;
+    const attack = Math.min(1, t / atkSec);
+    const relSamples = Math.floor(sampleRate * (instrument === "pad" ? 0.06 : 0.025));
+    const release = n > len - relSamples ? (len - n) / relSamples : 1;
 
     ph1 = (ph1 + freq / sampleRate) % 1;
     let val = 0;
@@ -208,13 +265,14 @@ function renderLeadNote(
         break;
       }
       case "brass": {
-        // Punchy kitchen-jazz / arcade horn ensemble stab
-        ph2 = (ph2 + (freq * 1.0055) / sampleRate) % 1;
-        const saw = (2 * ph1 - 1) * 0.52 + (2 * ph2 - 1) * 0.48;
-        const bright = 0.16 + 0.44 * Math.min(1, t / 0.045) * Math.exp(-t * 3.8);
+        // Punchy horn ensemble stab with bright lip-buzz brassiness & stereo spread
+        ph2 = (ph2 + (freq * 1.0065) / sampleRate) % 1;
+        ph3 = (ph3 + (freq * 0.994) / sampleRate) % 1;
+        const saw = (2 * ph1 - 1) * 0.42 + (2 * ph2 - 1) * 0.34 + (2 * ph3 - 1) * 0.24;
+        const bright = 0.2 + 0.62 * Math.min(1, t / 0.038) * Math.exp(-t * 3.1);
         const shaped = lp.processLowpass(saw, bright);
-        const decay = Math.exp(-t * 3.2);
-        val = shaped * 1.15 * attack * decay;
+        const decay = Math.exp(-t * 2.6);
+        val = Math.tanh(shaped * 1.45) * 0.92 * attack * decay;
         break;
       }
       case "piano": {
@@ -228,31 +286,81 @@ function renderLeadNote(
         break;
       }
       case "rhodes": {
-        // Silky Fender Rhodes bell tine + warm sine body + gentle tremolo
-        const decay = Math.exp(-t * 2.6);
-        const tine = Math.sin(2 * Math.PI * freq * 7.0 * t) * Math.exp(-t * 19) * 0.18;
+        // Expressive Fender Rhodes bell-tine FM bark + warm sine body + classic stereo tremolo
+        const decay = Math.exp(-t * 2.2);
+        const bark = Math.sin(
+          2 * Math.PI * ph1 + Math.sin(2 * Math.PI * freq * 2 * t) * 0.75 * Math.exp(-t * 14),
+        );
+        const tine = Math.sin(2 * Math.PI * freq * 7.0 * t) * Math.exp(-t * 18) * 0.24;
+        const trem = 0.84 + 0.16 * Math.sin(2 * Math.PI * 5.2 * t);
+        val = (bark * 0.85 + tine) * 0.84 * trem * attack * decay;
+        break;
+      }
+      case "wurlitzer": {
+        // Classic 1970s Wurlitzer 200A reed piano (Parcels / Supertramp gritty mid-range bark + 5.5Hz vibrato)
+        const decay = Math.exp(-t * 2.9);
+        const reed =
+          Math.sin(2 * Math.PI * ph1) * 0.76 +
+          Math.sin(4 * Math.PI * ph1) * 0.34 * Math.exp(-t * 6.5) +
+          Math.sin(6 * Math.PI * ph1) * 0.22 * Math.exp(-t * 11) +
+          Math.sin(10 * Math.PI * ph1) * 0.1 * Math.exp(-t * 22);
+        const bark = Math.tanh(reed * (1.55 + 1.1 * Math.exp(-t * 16)));
+        const vib = 0.85 + 0.15 * Math.sin(2 * Math.PI * 5.6 * t);
+        val = bark * 0.78 * vib * attack * decay;
+        break;
+      }
+      case "pad": {
+        // Lush Tame Impala / Scenic Juno-106 analog poly-lead with PWM + creamy resonant filter swell
+        const drift = 1 + 0.0028 * Math.sin(2 * Math.PI * 0.75 * t + freq * 0.01);
+        ph2 = (ph2 + (freq * 1.007 * drift) / sampleRate) % 1;
+        ph3 = (ph3 + (freq * 0.9935 * drift) / sampleRate) % 1;
+        subPh = (subPh + (freq * 0.5) / sampleRate) % 1;
+        const pw = 0.5 + 0.22 * Math.sin(2 * Math.PI * 1.3 * t);
+        const pwm = ph1 < pw ? 0.55 : -0.55;
+        const saw =
+          (2 * ph2 - 1) * 0.38 + (2 * ph3 - 1) * 0.38 + Math.sin(2 * Math.PI * subPh) * 0.26;
+        const cutoff = 520 + 2100 * Math.sin(Math.min(Math.PI, t * 2.4)) + 480 * Math.exp(-t * 2.2);
+        val =
+          Math.tanh(svf.processLowpass((pwm + saw) * 0.65, cutoff, 0.52, sampleRate) * 1.3) *
+          0.82 *
+          attack *
+          Math.exp(-t * 1.15);
+        break;
+      }
+      case "arp": {
+        // Scenic "Mesmerised" / Balearic dreamy Juno/Prophet glassy bell-pluck lead
+        ph2 = (ph2 + (freq * 1.0055) / sampleRate) % 1;
         const body =
-          Math.sin(2 * Math.PI * ph1) + Math.sin(4 * Math.PI * ph1) * 0.14 * Math.exp(-t * 5);
-        const trem = 0.88 + 0.12 * Math.sin(2 * Math.PI * 4.8 * t);
-        val = (body + tine) * 0.82 * trem * attack * decay;
+          (2 * ph1 - 1) * 0.45 +
+          (2 * ph2 - 1) * 0.45 +
+          Math.sin(4 * Math.PI * ph1) * 0.28 * Math.exp(-t * 9);
+        const cutoff = 680 + 3400 * Math.exp(-t * 8.5);
+        val =
+          svf.processLowpass(body, cutoff, 0.44, sampleRate) * 0.88 * attack * Math.exp(-t * 3.2);
         break;
       }
       case "synth": {
-        // Lush detuned analog saw/pulse synth lead with resonant pluck
-        ph2 = (ph2 + (freq * 1.006) / sampleRate) % 1;
-        ph3 = (ph3 + (freq * 0.5) / sampleRate) % 1;
-        const raw =
-          (2 * ph1 - 1) * 0.45 + (ph2 < 0.35 ? 0.32 : -0.32) + Math.sin(2 * Math.PI * ph3) * 0.25;
-        const cutoffAlpha = 0.1 + 0.48 * Math.exp(-t * 7.5);
-        val = lp.processLowpass(raw, cutoffAlpha) * attack * Math.exp(-t * 2.8);
+        // Wide 3-oscillator detuned analog Juno/Pro-One lead with resonant envelope sweep
+        ph2 = (ph2 + (freq * 1.0085) / sampleRate) % 1;
+        ph3 = (ph3 + (freq * 0.992) / sampleRate) % 1;
+        const sub = Math.sin(2 * Math.PI * (freq * 0.5) * t) * 0.24;
+        const raw = (2 * ph1 - 1) * 0.42 + (2 * ph2 - 1) * 0.34 + (2 * ph3 - 1) * 0.28 + sub;
+        const cutoff = 560 + 4400 * Math.exp(-t * 6.5);
+        val =
+          Math.tanh(svf.processLowpass(raw, cutoff, 0.5, sampleRate) * 1.35) *
+          0.86 *
+          attack *
+          Math.exp(-t * 2.0);
         break;
       }
       case "chiptune": {
-        // Authentic 25% duty NES pulse lead + slight 6Hz vibrato
-        const vib = 1 + 0.005 * Math.sin(2 * Math.PI * 6.2 * t);
+        // Authentic Ricoh 2A03 NES pulse: 50% bold attack shifting to 25% hollow sustain + delayed vibrato
+        const vibDepth = t > 0.09 ? 0.0065 : 0;
+        const vib = 1 + vibDepth * Math.sin(2 * Math.PI * 6.8 * t);
         ph2 = (ph2 + (freq * vib) / sampleRate) % 1;
-        const sq = ph2 < 0.25 ? 0.65 : -0.65;
-        const decay = Math.exp(-t * 4.0);
+        const duty = t < 0.042 ? 0.5 : 0.25;
+        const sq = ph2 < duty ? 0.68 : -0.68;
+        const decay = Math.exp(-t * 2.6);
         val = sq * 0.62 * attack * decay;
         break;
       }
@@ -286,26 +394,91 @@ function renderBassNote(
   const startIdx = Math.floor(startSec * sampleRate);
   const len = Math.max(128, Math.floor(durSec * sampleRate));
   const lp = new SimpleOnePole();
+  const svf = new ResonantSVF();
   let ph = 0;
   for (let n = 0; n < len; n++) {
     const t = n / sampleRate;
     ph = (ph + freq / sampleRate) % 1;
     const attack = Math.min(1, t / 0.006);
-    const decay = Math.exp(-t * (drumStyle === "swing" ? 5.2 : 3.6));
+    const decay = Math.exp(-t * (drumStyle === "swing" ? 5.2 : drumStyle === "disco" ? 4.1 : 3.2));
     const release = n > len - 400 ? (len - n) / 400 : 1;
-    const raw =
-      drumStyle === "chiptune"
-        ? (Math.abs(((ph * 4) % 4) - 2) - 1) * 0.95 // crisp NES triangle bass
-        : Math.sin(2 * Math.PI * ph) * 0.72 +
-          Math.sin(4 * Math.PI * ph) * 0.22 +
-          (2 * ph - 1) * 0.16;
-    const filtered = lp.processLowpass(raw, 0.22 + 0.24 * Math.exp(-t * 16));
+    let filtered = 0;
+    if (drumStyle === "chiptune") {
+      const tri = (Math.abs(((ph * 4) % 4) - 2) - 1) * 0.96;
+      filtered = lp.processLowpass(tri, 0.52);
+    } else if (drumStyle === "disco") {
+      // Parcels / Scenic Moog-Fender hybrid disco bass: tight sub + snappy filter envelope growl
+      const saw = (2 * ph - 1) * 0.46 + Math.sin(2 * Math.PI * ph) * 0.58;
+      const cutoff = 210 + 980 * Math.exp(-t * 14);
+      filtered = Math.tanh(svf.processLowpass(saw, cutoff, 0.36, sampleRate) * 1.35);
+    } else if (drumStyle === "psych") {
+      // Tame Impala mid-forward fuzzy Rickenbacker / octave-guitar singing bass!
+      const drive =
+        Math.sin(2 * Math.PI * ph) * 0.52 +
+        (2 * ph - 1) * 0.38 +
+        Math.sin(4 * Math.PI * ph) * 0.28 +
+        Math.sin(6 * Math.PI * ph) * 0.16;
+      const fuzzed = Math.tanh(drive * 2.2) * 0.82;
+      filtered = svf.processLowpass(fuzzed, 920 + 680 * Math.exp(-t * 9), 0.28, sampleRate);
+    } else if (drumStyle === "funk") {
+      const raw =
+        Math.sin(2 * Math.PI * ph) * 0.56 +
+        (2 * ph - 1) * 0.34 +
+        Math.sin(6 * Math.PI * ph) * 0.24 * Math.exp(-t * 22);
+      filtered = lp.processLowpass(raw, 0.32 + 0.38 * Math.exp(-t * 14));
+    } else {
+      const raw =
+        Math.sin(2 * Math.PI * ph) * 0.72 + Math.sin(4 * Math.PI * ph) * 0.22 + (2 * ph - 1) * 0.16;
+      filtered = lp.processLowpass(raw, 0.22 + 0.24 * Math.exp(-t * 16));
+    }
     const s = filtered * attack * decay * release * amp;
     addStereoSample(left, right, startIdx + n, s, 0);
   }
 }
 
-/** Renders warm harmonic chord stab or pad backing. */
+/** Renders crisp Nile Rodgers / Parcels rhythm electric guitar strum (open bright chop or muted chicka!). */
+function renderGuitarStrum(
+  left: Float32Array,
+  right: Float32Array,
+  sampleRate: number,
+  startSec: number,
+  durSec: number,
+  freqs: number[],
+  amp: number,
+  muted: boolean,
+  rng: () => number,
+) {
+  const perString = amp / Math.max(1, Math.sqrt(freqs.length));
+  for (let sIdx = 0; sIdx < freqs.length; sIdx++) {
+    const f = (freqs[sIdx] ?? 261.63) * (sIdx === 0 ? 1 : sIdx === freqs.length - 1 ? 2 : 1);
+    const strumOffset = sIdx * 0.0055;
+    const start = Math.floor((startSec + strumOffset) * sampleRate);
+    const len = Math.max(96, Math.floor((muted ? 0.068 : durSec) * sampleRate));
+    const delayLen = Math.max(8, Math.round(sampleRate / f));
+    const ring = new Float32Array(delayLen);
+    for (let k = 0; k < delayLen; k++) {
+      ring[k] =
+        (rng() * 2 - 1) * (muted ? 0.92 : 0.72) + Math.sin((2 * Math.PI * k) / delayLen) * 0.25;
+    }
+    const hp = new SimpleOnePole();
+    let ptr = 0;
+    let prev = 0;
+    const pan = -0.45 + (sIdx / Math.max(1, freqs.length - 1)) * 0.9;
+    for (let n = 0; n < len; n++) {
+      const t = n / sampleRate;
+      const cur = ring[ptr] ?? 0;
+      const next = (cur * 0.62 + prev * 0.38) * (muted ? 0.92 : 0.994);
+      prev = cur;
+      ring[ptr] = next;
+      ptr = (ptr + 1) % delayLen;
+      const crisp = hp.processHighpass(cur, 0.08);
+      const env = Math.min(1, t / 0.002) * Math.exp(-t * (muted ? 42 : 7.5));
+      addStereoSample(left, right, start + n, crisp * env * perString * 1.15, pan);
+    }
+  }
+}
+
+/** Renders warm harmonic chord stab, lush Juno-106 stereo pad, Scenic shimmering arp, or 30Hz NES Pulse-2 arp! */
 function renderChordStab(
   left: Float32Array,
   right: Float32Array,
@@ -315,27 +488,118 @@ function renderChordStab(
   freqs: number[],
   amp: number,
   instrument: GrooveInstrument,
+  beatSec = 0.5,
+  sidechainPump = false,
 ) {
   const startIdx = Math.floor(startSec * sampleRate);
   const len = Math.max(128, Math.floor(durSec * sampleRate));
-  const perNoteAmp = amp / Math.max(1, Math.sqrt(freqs.length));
-  const isPad = instrument === "rhodes" || instrument === "organ" || instrument === "synth";
 
-  freqs.forEach((freq, idx) => {
-    const pan = -0.42 + (idx / Math.max(1, freqs.length - 1)) * 0.84;
-    const lp = new SimpleOnePole();
+  // Classic NES 2A03 trick: rapid 30Hz 12.5% pulse arpeggio cycling through chord tones!
+  if (instrument === "chiptune" && freqs.length > 0) {
     let ph = 0;
+    const arpStepSamples = Math.max(256, Math.floor(sampleRate / 28));
     for (let n = 0; n < len; n++) {
       const t = n / sampleRate;
+      const chordIdx = Math.floor(n / arpStepSamples) % freqs.length;
+      const f = freqs[chordIdx] ?? 261.63;
+      ph = (ph + f / sampleRate) % 1;
+      const pulse = ph < 0.125 ? 0.55 : -0.55;
+      const env =
+        Math.min(1, t / 0.005) * Math.exp(-t * 0.85) * (n > len - 320 ? (len - n) / 320 : 1);
+      addStereoSample(left, right, startIdx + n, pulse * env * amp * 0.52, -0.22);
+    }
+    return;
+  }
+
+  // Scenic "Mesmerised" / Balearic nu-disco shimmering 16th-note stereo chord arpeggiator + soft pad bed!
+  if (instrument === "arp" && freqs.length > 0) {
+    const stepSec = beatSec / 4;
+    const pattern = [...freqs, (freqs[0] ?? 261.63) * 2, ...freqs.slice(1).reverse()];
+    const totalSteps = Math.max(1, Math.floor(durSec / stepSec));
+    for (let s = 0; s < totalSteps; s++) {
+      const noteFreq = pattern[s % pattern.length] ?? 261.63;
+      const noteStart = Math.floor((startSec + s * stepSec) * sampleRate);
+      const noteLen = Math.floor(stepSec * 1.45 * sampleRate);
+      const svf = new ResonantSVF();
+      let ph1 = 0;
+      let ph2 = 0;
+      const pan = s % 2 === 0 ? -0.44 : 0.44;
+      for (let n = 0; n < noteLen; n++) {
+        const t = n / sampleRate;
+        const absSec = startSec + s * stepSec + t;
+        const beatPhase = (absSec % beatSec) / beatSec;
+        const pump = sidechainPump ? 0.48 + 0.52 * (1 - Math.exp(-beatPhase * 6.5)) : 1;
+        ph1 = (ph1 + noteFreq / sampleRate) % 1;
+        ph2 = (ph2 + (noteFreq * 1.005) / sampleRate) % 1;
+        const saw = (2 * ph1 - 1) * 0.5 + (2 * ph2 - 1) * 0.5;
+        const cut = 540 + 2800 * Math.exp(-t * 11);
+        const filtered = svf.processLowpass(saw, cut, 0.42, sampleRate);
+        const env =
+          Math.min(1, t / 0.004) *
+          Math.exp(-t * 6.8) *
+          (n > noteLen - 240 ? (noteLen - n) / 240 : 1);
+        addStereoSample(left, right, noteStart + n, filtered * env * pump * amp * 0.72, pan);
+      }
+    }
+  }
+
+  const perNoteAmp =
+    (amp * (instrument === "arp" ? 0.55 : 1)) / Math.max(1, Math.sqrt(freqs.length));
+  const isPad =
+    instrument === "rhodes" ||
+    instrument === "wurlitzer" ||
+    instrument === "organ" ||
+    instrument === "synth" ||
+    instrument === "pad" ||
+    instrument === "arp";
+
+  freqs.forEach((freq, idx) => {
+    const pan = -0.58 + (idx / Math.max(1, freqs.length - 1)) * 1.16;
+    const lp = new SimpleOnePole();
+    const svf = new ResonantSVF();
+    let ph = 0;
+    let ph2 = 0;
+    let ph3 = 0;
+    for (let n = 0; n < len; n++) {
+      const t = n / sampleRate;
+      const absSec = startSec + t;
+      const beatPhase = (absSec % beatSec) / beatSec;
+      const pump = sidechainPump ? 0.36 + 0.64 * (1 - Math.exp(-beatPhase * 6.5)) : 1;
       ph = (ph + freq / sampleRate) % 1;
-      const attack = Math.min(1, t / (isPad ? 0.025 : 0.008));
-      const decay = Math.exp(-t * (isPad ? 1.8 : 6.2));
-      const release = n > len - 600 ? (len - n) / 600 : 1;
-      const raw =
-        instrument === "brass" || instrument === "synth"
-          ? lp.processLowpass((2 * ph - 1) * 0.55 + Math.sin(2 * Math.PI * ph) * 0.45, 0.18)
-          : Math.sin(2 * Math.PI * ph) * 0.8 + Math.sin(4 * Math.PI * ph) * 0.18 * Math.exp(-t * 6);
-      addStereoSample(left, right, startIdx + n, raw * attack * decay * release * perNoteAmp, pan);
+      ph2 = (ph2 + (freq * 1.0065) / sampleRate) % 1;
+      ph3 = (ph3 + (freq * 0.994) / sampleRate) % 1;
+      const attack = Math.min(1, t / (instrument === "pad" ? 0.14 : isPad ? 0.03 : 0.008));
+      const decay = Math.exp(-t * (instrument === "pad" ? 0.42 : isPad ? 1.45 : 5.8));
+      const release = n > len - 900 ? (len - n) / 900 : 1;
+      let raw = 0;
+      if (instrument === "pad" || instrument === "arp") {
+        // Lush wide Juno-106 detuned stereo pad with slow sweeping warm resonant lowpass filter
+        const pw = 0.5 + 0.18 * Math.sin(2 * Math.PI * 0.85 * t + idx);
+        const sawStack = (2 * ph - 1) * 0.35 + (2 * ph2 - 1) * 0.35 + (ph3 < pw ? 0.3 : -0.3);
+        const sweepHz = 620 + 1180 * (0.5 + 0.5 * Math.sin(2 * Math.PI * 0.32 * t + idx * 0.4));
+        raw = svf.processLowpass(sawStack, sweepHz, 0.38, sampleRate) * 1.08;
+      } else if (instrument === "wurlitzer") {
+        const reed =
+          Math.sin(2 * Math.PI * ph) * 0.74 + Math.sin(4 * Math.PI * ph) * 0.28 * Math.exp(-t * 5);
+        raw = Math.tanh(reed * 1.4) * 0.85;
+      } else if (instrument === "synth") {
+        raw = lp.processLowpass(
+          (2 * ph - 1) * 0.5 + (2 * ph2 - 1) * 0.5,
+          0.14 + 0.1 * Math.sin(2 * Math.PI * 0.8 * t),
+        );
+      } else if (instrument === "brass") {
+        raw = lp.processLowpass((2 * ph - 1) * 0.62 + Math.sin(2 * Math.PI * ph) * 0.38, 0.24);
+      } else {
+        raw =
+          Math.sin(2 * Math.PI * ph) * 0.78 + Math.sin(4 * Math.PI * ph) * 0.2 * Math.exp(-t * 6);
+      }
+      addStereoSample(
+        left,
+        right,
+        startIdx + n,
+        raw * attack * decay * release * pump * perNoteAmp,
+        pan,
+      );
     }
   });
 }
@@ -346,7 +610,17 @@ function renderDrumHit(
   right: Float32Array,
   sampleRate: number,
   startSec: number,
-  kind: "kick" | "snare" | "rim" | "woodblock" | "hat" | "openhat" | "ride",
+  kind:
+    | "kick"
+    | "snare"
+    | "psychsnare"
+    | "clap"
+    | "shaker"
+    | "rim"
+    | "woodblock"
+    | "hat"
+    | "openhat"
+    | "ride",
   amp: number,
   pan: number,
   rng: () => number,
@@ -355,11 +629,14 @@ function renderDrumHit(
   const durMap = {
     kick: 0.22,
     snare: 0.19,
+    psychsnare: 0.27,
+    clap: 0.17,
+    shaker: 0.075,
     rim: 0.06,
     woodblock: 0.095,
     hat: 0.055,
-    openhat: 0.19,
-    ride: 0.24,
+    openhat: 0.2,
+    ride: 0.26,
   };
   const len = Math.floor(durMap[kind] * sampleRate);
   const hp = new SimpleOnePole();
@@ -383,6 +660,36 @@ function renderDrumHit(
         const body = Math.sin(phase) * Math.exp(-t * 22) * 0.55;
         const noise = hp.processHighpass(rng() * 2 - 1, 0.28) * Math.exp(-t * 21) * 0.65;
         val = body + noise;
+        break;
+      }
+      case "psychsnare": {
+        // Tame Impala crushed Ludwig psychedelic snare: fat warm 165Hz shell + saturated room bloom
+        const bodyF = 162 + 68 * Math.exp(-t * 36);
+        phase += (2 * Math.PI * bodyF) / sampleRate;
+        const body = Math.sin(phase) * Math.exp(-t * 16) * 0.64;
+        const wires =
+          lp.processLowpass(hp.processHighpass(rng() * 2 - 1, 0.22), 0.58) *
+          Math.exp(-t * 12) *
+          0.72;
+        val = Math.tanh((body + wires) * 1.9) * 0.86;
+        break;
+      }
+      case "clap": {
+        // Crisp 70s/French-Touch multi-burst stereo disco handclap (Parcels / Scenic)
+        const burst =
+          (t < 0.01 ? Math.exp(-t * 180) : 0) +
+          (t >= 0.01 && t < 0.021 ? Math.exp(-(t - 0.01) * 180) : 0) +
+          (t >= 0.021 && t < 0.032 ? Math.exp(-(t - 0.021) * 170) : 0) +
+          (t >= 0.032 ? Math.exp(-(t - 0.032) * 24) * 0.82 : 0);
+        const band = lp.processLowpass(hp.processHighpass(rng() * 2 - 1, 0.34), 0.64);
+        val = band * burst * 0.78;
+        break;
+      }
+      case "shaker": {
+        // Silky nu-disco 16th shaker / tambourine pulse
+        const noise = hp.processHighpass(rng() * 2 - 1, 0.62);
+        const swell = Math.min(1, t / 0.016) * Math.exp(-t * 38);
+        val = noise * swell * 0.28;
         break;
       }
       case "rim": {
@@ -505,11 +812,65 @@ export function synthesizeGrooveBuffer<
           parseChordToFreqs("G7"),
         ];
 
-  // 1. Render rhythmic chord comping across 4 bars
+  // 1. Render rhythmic chord comping / Nile Rodgers guitar chops / Juno pads / Scenic stereo arps across 4 bars
+  const usesSidechain = spec.drumStyle === "disco" || spec.drumStyle === "four-on-floor";
   for (let bar = 0; bar < bars; bar++) {
     const barStart = bar * 4 * beatSec;
     const freqs = resolvedChords[bar] ?? [261.63, 329.63, 392.0];
-    if (spec.drumStyle === "swing") {
+    if (spec.instrument === "guitar") {
+      // Nile Rodgers / Parcels crisp syncopated 16th-note disco-funk electric guitar strums + muted chickas!
+      const chops: Array<{ step16: number; muted: boolean; dur: number; amp: number }> = [
+        { step16: 0, muted: false, dur: 0.42, amp: 0.26 },
+        { step16: 2, muted: true, dur: 0.18, amp: 0.18 },
+        { step16: 3, muted: false, dur: 0.34, amp: 0.22 },
+        { step16: 6, muted: false, dur: 0.38, amp: 0.24 },
+        { step16: 7, muted: true, dur: 0.18, amp: 0.17 },
+        { step16: 8, muted: true, dur: 0.18, amp: 0.18 },
+        { step16: 10, muted: false, dur: 0.36, amp: 0.23 },
+        { step16: 12, muted: true, dur: 0.18, amp: 0.17 },
+        { step16: 14, muted: false, dur: 0.42, amp: 0.25 },
+      ];
+      for (const c of chops) {
+        renderGuitarStrum(
+          left,
+          right,
+          sampleRate,
+          barStart + (c.step16 / 4) * beatSec,
+          c.dur * beatSec,
+          freqs,
+          c.amp,
+          c.muted,
+          rng,
+        );
+      }
+      // Subtle warm keys cushion underneath for disco/psych fullness
+      renderChordStab(
+        left,
+        right,
+        sampleRate,
+        barStart,
+        3.85 * beatSec,
+        freqs,
+        0.13,
+        "wurlitzer",
+        beatSec,
+        usesSidechain,
+      );
+    } else if (spec.instrument === "pad" || spec.instrument === "arp") {
+      // Full-bar lush Juno-106 stereo swell or Scenic "Mesmerised" 16th bouncing stereo arp with sidechain breath!
+      renderChordStab(
+        left,
+        right,
+        sampleRate,
+        barStart,
+        3.92 * beatSec,
+        freqs,
+        0.3,
+        spec.instrument,
+        beatSec,
+        usesSidechain,
+      );
+    } else if (spec.drumStyle === "swing") {
       // Bouncy Overcooked / upbeat jazz comping on 1, 2-and, 4!
       const hits = [
         { beat: 0, dur: 0.72, amp: 0.24 },
@@ -526,6 +887,8 @@ export function synthesizeGrooveBuffer<
           freqs,
           h.amp,
           spec.instrument,
+          beatSec,
+          false,
         );
       }
     } else if (spec.drumStyle === "bossa") {
@@ -544,13 +907,19 @@ export function synthesizeGrooveBuffer<
           freqs,
           h.amp,
           spec.instrument,
+          beatSec,
+          false,
         );
       }
-    } else if (spec.drumStyle === "funk" || spec.drumStyle === "four-on-floor") {
+    } else if (
+      spec.drumStyle === "funk" ||
+      spec.drumStyle === "disco" ||
+      spec.drumStyle === "four-on-floor"
+    ) {
       const hits = [
-        { beat: 0, dur: 0.65, amp: 0.22 },
-        { beat: 1.5, dur: 0.4, amp: 0.18 },
-        { beat: 2.5, dur: 0.6, amp: 0.2 },
+        { beat: 0, dur: 0.78, amp: 0.23 },
+        { beat: 1.5, dur: 0.52, amp: 0.19 },
+        { beat: 2.5, dur: 0.72, amp: 0.21 },
       ];
       for (const h of hits) {
         renderChordStab(
@@ -562,10 +931,12 @@ export function synthesizeGrooveBuffer<
           freqs,
           h.amp,
           spec.instrument,
+          beatSec,
+          usesSidechain,
         );
       }
     } else {
-      // Warm sustained pad across bar (boom-bap, chiptune, none)
+      // Warm sustained pad across bar (psych, boom-bap, chiptune, none)
       renderChordStab(
         left,
         right,
@@ -573,8 +944,10 @@ export function synthesizeGrooveBuffer<
         barStart,
         3.85 * beatSec,
         freqs,
-        0.26,
+        0.27,
         spec.instrument,
+        beatSec,
+        false,
       );
     }
   }
@@ -693,6 +1066,56 @@ export function synthesizeGrooveBuffer<
             renderDrumHit(left, right, sampleRate, t, "openhat", 0.34, 0.22, rng);
           } else if (inBar % 2 === 1) {
             renderDrumHit(left, right, sampleRate, t, "hat", 0.18, -0.2, rng);
+          }
+          break;
+        }
+        case "disco": {
+          // Parcels / Scenic "Mesmerised" / French-Touch crisp 4-on-floor + layered handclap + offbeat openhat + 16th shaker!
+          if (inBar % 4 === 0) {
+            renderDrumHit(left, right, sampleRate, t, "kick", 0.74, 0, rng);
+          }
+          if (inBar === 4 || inBar === 12) {
+            renderDrumHit(left, right, sampleRate, t, "snare", 0.48, -0.05, rng);
+            renderDrumHit(left, right, sampleRate, t, "clap", 0.52, 0.12, rng);
+          }
+          if (inBar % 4 === 2) {
+            renderDrumHit(left, right, sampleRate, t, "openhat", 0.38, 0.26, rng);
+          } else if (inBar % 2 === 0) {
+            renderDrumHit(left, right, sampleRate, t, "hat", 0.24, 0.22, rng);
+          }
+          renderDrumHit(
+            left,
+            right,
+            sampleRate,
+            t,
+            "shaker",
+            inBar % 2 === 0 ? 0.2 : 0.13,
+            -0.32,
+            rng,
+          );
+          break;
+        }
+        case "psych": {
+          // Tame Impala crushed Ludwig psych-rock/synth breakbeat: heavy punchy kick + fat saturated snare + wash ride!
+          if (inBar === 0 || inBar === 7 || inBar === 10 || (step >= 48 && inBar === 14)) {
+            renderDrumHit(left, right, sampleRate, t, "kick", inBar === 0 ? 0.76 : 0.62, 0, rng);
+          }
+          if (inBar === 4 || inBar === 12) {
+            renderDrumHit(left, right, sampleRate, t, "psychsnare", 0.74, -0.04, rng);
+          } else if (inBar === 9 || inBar === 15) {
+            renderDrumHit(left, right, sampleRate, t, "psychsnare", 0.26, -0.08, rng);
+          }
+          if (inBar % 2 === 0) {
+            renderDrumHit(
+              left,
+              right,
+              sampleRate,
+              t,
+              inBar % 8 === 0 ? "ride" : "openhat",
+              inBar % 4 === 0 ? 0.3 : 0.2,
+              0.24,
+              rng,
+            );
           }
           break;
         }

@@ -1,4 +1,12 @@
-export type DemoClipId = "podcast-mic" | "bedroom-acoustic" | "raw-synth-arp";
+import { synthesizeGrooveBuffer } from "./grooveSynth";
+
+export type DemoClipId =
+  | "podcast-mic"
+  | "nu-disco-psych"
+  | "arcade-platformer"
+  | "arcade-maze"
+  | "funk-rhodes"
+  | "bedroom-acoustic";
 
 export interface DemoClipMeta {
   id: DemoClipId;
@@ -28,6 +36,58 @@ export const DEMO_CLIPS: DemoClipMeta[] = [
     ],
   },
   {
+    id: "nu-disco-psych",
+    name: "Sunlit Nu-Disco — Psych Synth & Guitar",
+    shortName: "Sunlit Nu-Disco",
+    issueTag: "117 BPM · NU-DISCO",
+    description:
+      "Dreamy 117 BPM Balearic nu-disco & indie-psych groove with Juno stereo pads, shimmering 16th arps, Nile Rodgers guitar chops, and French-touch disco drums.",
+    durationSec: 8.21,
+    highlightFreqs: [
+      { hz: 220, label: "WARM PAD", severity: "info" },
+      { hz: 3600, label: "GUITAR SHINE", severity: "warn" },
+    ],
+  },
+  {
+    id: "arcade-platformer",
+    name: "8-Bit Platformer — NES Overworld",
+    shortName: "8-Bit Platformer",
+    issueTag: "152 BPM · NES 2A03",
+    description:
+      "Bouncy 8-bit NES pulse-wave overworld anthem with 25%/50% duty lead, rapid 30Hz chord arpeggios, staccato triangle bass, and LFSR noise percussion.",
+    durationSec: 6.32,
+    highlightFreqs: [
+      { hz: 1400, label: "PULSE LEAD", severity: "info" },
+      { hz: 5200, label: "8-BIT EDGE", severity: "warn" },
+    ],
+  },
+  {
+    id: "arcade-maze",
+    name: "Retro Maze Chase — Arcade Synth",
+    shortName: "Retro Maze Chase",
+    issueTag: "136 BPM · ARCADE",
+    description:
+      "Quirky 1980s arcade maze chase theme with rapid octave-jump square-wave hooks, chromatic turnaround, waka-blip synth accents, and bouncy bass.",
+    durationSec: 7.06,
+    highlightFreqs: [
+      { hz: 980, label: "ARCADE LEAD", severity: "info" },
+      { hz: 4200, label: "SYNTH CHIRP", severity: "warn" },
+    ],
+  },
+  {
+    id: "funk-rhodes",
+    name: "Funk Clav & Rhodes — E-Dorian Groove",
+    shortName: "Funk Rhodes",
+    issueTag: "116 BPM · FUNK",
+    description:
+      "Warm 1970s Rhodes tines, snappy Clavinet syncopation, slap-funk bass, and crisp drums — built to shine through chorus, reverb, tape, or AM radio.",
+    durationSec: 8.28,
+    highlightFreqs: [
+      { hz: 240, label: "FUNK BODY", severity: "info" },
+      { hz: 3200, label: "CLAV BITE", severity: "warn" },
+    ],
+  },
+  {
     id: "bedroom-acoustic",
     name: "Bedroom Acoustic — Thin & Brittle",
     shortName: "Bedroom Acoustic",
@@ -38,19 +98,6 @@ export const DEMO_CLIPS: DemoClipMeta[] = [
     highlightFreqs: [
       { hz: 180, label: "THIN BODY", severity: "info" },
       { hz: 3400, label: "3.4kHz BRITTLE", severity: "warn" },
-    ],
-  },
-  {
-    id: "raw-synth-arp",
-    name: "Raw Synth Arp — Harsh & Piercing",
-    shortName: "Raw Synth Arp",
-    issueTag: "4.8kHz BITE · DYNAMIC PEAKS",
-    description:
-      "Punchy D-minor analog arpeggio with spiky transient highs — great for live chorus, reverb, or AM radio patching.",
-    durationSec: 8.0,
-    highlightFreqs: [
-      { hz: 1350, label: "1.35kHz AM", severity: "info" },
-      { hz: 4800, label: "4.8kHz BITE", severity: "warn" },
     ],
   },
 ];
@@ -113,8 +160,8 @@ class OfflineBiquad {
   }
 }
 
-function finalizeLoopChannel(samples: Float32Array, sampleRate: number, targetPeak = 0.82): void {
-  const fadeLen = Math.min(Math.floor(sampleRate * 0.025), Math.floor(samples.length / 8));
+function finalizeLoopChannel(samples: Float32Array, sampleRate: number, targetPeak = 0.84): void {
+  const fadeLen = Math.min(Math.floor(sampleRate * 0.02), Math.floor(samples.length / 8));
   for (let i = 0; i < fadeLen; i++) {
     const g = i / fadeLen;
     samples[i] = (samples[i] ?? 0) * g;
@@ -129,6 +176,98 @@ function finalizeLoopChannel(samples: Float32Array, sampleRate: number, targetPe
   if (peak > 1e-5) {
     const scale = targetPeak / peak;
     for (let i = 0; i < samples.length; i++) samples[i] = (samples[i] ?? 0) * scale;
+  }
+}
+
+function midiToHz(midi: number): number {
+  return 440 * 2 ** ((midi - 69) / 12);
+}
+
+function mixPan(left: Float32Array, right: Float32Array, idx: number, s: number, pan: number) {
+  if (idx < 0 || idx >= left.length) return;
+  const p = Math.max(-1, Math.min(1, pan));
+  left[idx] = (left[idx] ?? 0) + s * Math.cos((p + 1) * (Math.PI / 4));
+  right[idx] = (right[idx] ?? 0) + s * Math.sin((p + 1) * (Math.PI / 4));
+}
+
+function addPulseNote(
+  left: Float32Array,
+  right: Float32Array,
+  sr: number,
+  startSec: number,
+  durSec: number,
+  midi: number,
+  duty: number,
+  amp: number,
+  pan: number,
+) {
+  const start = Math.floor(startSec * sr);
+  const len = Math.max(64, Math.floor(durSec * sr));
+  const hz = midiToHz(midi);
+  let ph = 0;
+  for (let n = 0; n < len; n++) {
+    const t = n / sr;
+    ph = (ph + hz / sr) % 1;
+    const d = t < 0.03 ? Math.min(0.5, duty * 1.4) : duty;
+    const sq = ph < d ? 1 : -1;
+    const env = Math.min(1, t / 0.003) * Math.exp(-t * 2.2) * (n > len - 180 ? (len - n) / 180 : 1);
+    mixPan(left, right, start + n, sq * env * amp, pan);
+  }
+}
+
+function addTriangleBass(
+  left: Float32Array,
+  right: Float32Array,
+  sr: number,
+  startSec: number,
+  durSec: number,
+  midi: number,
+  amp: number,
+) {
+  const start = Math.floor(startSec * sr);
+  const len = Math.max(64, Math.floor(durSec * sr));
+  const hz = midiToHz(midi);
+  let ph = 0;
+  for (let n = 0; n < len; n++) {
+    ph = (ph + hz / sr) % 1;
+    const tri = Math.abs(((ph * 4) % 4) - 2) - 1;
+    const gate = n < 40 ? n / 40 : n > len - 140 ? (len - n) / 140 : 1;
+    mixPan(left, right, start + n, tri * gate * amp, 0);
+  }
+}
+
+function addNesPerc(
+  left: Float32Array,
+  right: Float32Array,
+  sr: number,
+  startSec: number,
+  kind: "kick" | "snare" | "hat" | "blip",
+  amp: number,
+  rng: () => number,
+) {
+  const start = Math.floor(startSec * sr);
+  const len = Math.floor((kind === "kick" ? 0.11 : kind === "snare" ? 0.1 : 0.04) * sr);
+  let ph = 0;
+  let hold = 0;
+  for (let n = 0; n < len; n++) {
+    const t = n / sr;
+    let s = 0;
+    if (kind === "kick") {
+      const f = 52 + 195 * Math.exp(-t * 48);
+      ph += (2 * Math.PI * f) / sr;
+      s = Math.sin(ph) * Math.exp(-t * 22);
+    } else if (kind === "blip") {
+      // Iconic retro arcade pitch-chirp accent
+      const f = 420 + 680 * (n / len);
+      ph = (ph + f / sr) % 1;
+      s = (ph < 0.35 ? 0.8 : -0.8) * Math.exp(-t * 16);
+    } else {
+      // Quantized LFSR-style 8-bit metallic noise
+      const step = kind === "snare" ? 7 : 3;
+      if (n % step === 0) hold = rng() > 0.5 ? 1 : -1;
+      s = hold * Math.exp(-t * (kind === "snare" ? 28 : 85));
+    }
+    mixPan(left, right, start + n, s * amp, kind === "hat" ? 0.25 : 0);
   }
 }
 
@@ -149,6 +288,431 @@ function renderPodcastPlaceholder(
   return [left, right];
 }
 
+/** Joyful 152 BPM NES 2A03 overworld platformer anthem (50%/25% pulse lead + 30Hz arp + triangle bass). */
+function renderArcadePlatformer(
+  sampleRate: number,
+  durationSec: number,
+): [Float32Array, Float32Array] {
+  const total = Math.floor(sampleRate * durationSec);
+  const left = new Float32Array(total);
+  const right = new Float32Array(total);
+  const rng = createRng(198509);
+  const stepSec = durationSec / 32;
+
+  // Bouncy syncopated C-major + chromatic platformer overworld hook (32 8th-note steps, 4 bars)
+  const lead: Array<number | null> = [
+    76,
+    76,
+    null,
+    76,
+    null,
+    72,
+    76,
+    null,
+    79,
+    null,
+    null,
+    null,
+    67,
+    null,
+    null,
+    null,
+    72,
+    null,
+    null,
+    67,
+    null,
+    null,
+    64,
+    null,
+    null,
+    69,
+    null,
+    71,
+    null,
+    70,
+    69,
+    null,
+  ];
+  // Counter-harmony pulse 2 (thirds & bright coin-jump accents)
+  const harm: Array<number | null> = [
+    64,
+    64,
+    null,
+    64,
+    null,
+    60,
+    64,
+    null,
+    71,
+    null,
+    null,
+    null,
+    55,
+    null,
+    null,
+    null,
+    67,
+    null,
+    null,
+    64,
+    null,
+    null,
+    60,
+    null,
+    null,
+    65,
+    null,
+    67,
+    null,
+    66,
+    65,
+    null,
+  ];
+  // Punchy staccato NES triangle walking bass
+  const bass: Array<number | null> = [
+    50,
+    50,
+    null,
+    50,
+    null,
+    50,
+    50,
+    null,
+    55,
+    null,
+    null,
+    null,
+    43,
+    null,
+    null,
+    null,
+    48,
+    null,
+    55,
+    null,
+    52,
+    null,
+    48,
+    null,
+    53,
+    null,
+    55,
+    null,
+    54,
+    53,
+    55,
+    null,
+  ];
+
+  for (let s = 0; s < 32; s++) {
+    const t = s * stepSec;
+    const m = lead[s];
+    if (m != null) addPulseNote(left, right, sampleRate, t, stepSec * 0.82, m, 0.25, 0.34, 0.18);
+    const h = harm[s];
+    if (h != null) addPulseNote(left, right, sampleRate, t, stepSec * 0.72, h, 0.125, 0.2, -0.26);
+    const b = bass[s];
+    if (b != null) addTriangleBass(left, right, sampleRate, t, stepSec * 0.78, b, 0.42);
+
+    // Classic driving 8-bit drums
+    if (s % 4 === 0 || s % 8 === 6) addNesPerc(left, right, sampleRate, t, "kick", 0.36, rng);
+    if (s % 4 === 2) addNesPerc(left, right, sampleRate, t, "snare", 0.25, rng);
+    if (s % 2 === 1) addNesPerc(left, right, sampleRate, t, "hat", 0.13, rng);
+  }
+
+  // Rapid 30Hz broken-chord sparkle in bar 2 (steps 8..15) for unmistakable NES authenticity!
+  const arpChords = [
+    [67, 71, 74],
+    [60, 64, 67],
+    [65, 69, 72],
+    [67, 71, 74],
+  ];
+  for (let bar = 0; bar < 4; bar++) {
+    const chord = arpChords[bar] ?? [60, 64, 67];
+    const startIdx = Math.floor(bar * 8 * stepSec * sampleRate);
+    const barLen = Math.floor(8 * stepSec * sampleRate);
+    const arpTick = Math.floor(sampleRate / 30);
+    let ph = 0;
+    for (let n = 0; n < barLen; n++) {
+      const midi = chord[Math.floor(n / arpTick) % chord.length] ?? 60;
+      ph = (ph + midiToHz(midi) / sampleRate) % 1;
+      const sq = ph < 0.125 ? 0.1 : -0.1;
+      mixPan(left, right, startIdx + n, sq, -0.35);
+    }
+  }
+
+  finalizeLoopChannel(left, sampleRate);
+  finalizeLoopChannel(right, sampleRate);
+  return [left, right];
+}
+
+/** Quirky 136 BPM 1980s arcade maze chase theme (octave-jump square hooks + chromatic bounce + retro blips). */
+function renderArcadeMaze(sampleRate: number, durationSec: number): [Float32Array, Float32Array] {
+  const total = Math.floor(sampleRate * durationSec);
+  const left = new Float32Array(total);
+  const right = new Float32Array(total);
+  const rng = createRng(198005);
+  const stepSec = durationSec / 32;
+
+  // Classic octave-jumping quirky arcade maze riff (B -> C -> B -> chromatic climb!)
+  const lead: Array<number | null> = [
+    59,
+    71,
+    66,
+    63,
+    71,
+    66,
+    63,
+    null,
+    60,
+    72,
+    67,
+    64,
+    72,
+    67,
+    64,
+    null,
+    59,
+    71,
+    66,
+    63,
+    71,
+    66,
+    63,
+    null,
+    63,
+    64,
+    65,
+    66,
+    67,
+    68,
+    71,
+    null,
+  ];
+  const bass: Array<number | null> = [
+    47,
+    null,
+    54,
+    null,
+    47,
+    null,
+    54,
+    null,
+    48,
+    null,
+    55,
+    null,
+    48,
+    null,
+    55,
+    null,
+    47,
+    null,
+    54,
+    null,
+    47,
+    null,
+    54,
+    null,
+    51,
+    null,
+    53,
+    null,
+    54,
+    null,
+    59,
+    null,
+  ];
+
+  for (let s = 0; s < 32; s++) {
+    const t = s * stepSec;
+    const m = lead[s];
+    if (m != null) {
+      addPulseNote(
+        left,
+        right,
+        sampleRate,
+        t,
+        stepSec * 0.72,
+        m,
+        0.5,
+        0.34,
+        s % 2 === 0 ? -0.15 : 0.15,
+      );
+      addPulseNote(
+        left,
+        right,
+        sampleRate,
+        t,
+        stepSec * 0.55,
+        m + 12,
+        0.125,
+        0.11,
+        s % 2 === 0 ? 0.3 : -0.3,
+      );
+    }
+    const b = bass[s];
+    if (b != null) addTriangleBass(left, right, sampleRate, t, stepSec * 0.85, b, 0.44);
+
+    if (s % 4 === 0) addNesPerc(left, right, sampleRate, t, "kick", 0.34, rng);
+    if (s % 4 === 2) addNesPerc(left, right, sampleRate, t, "snare", 0.24, rng);
+    if (s % 8 === 7) addNesPerc(left, right, sampleRate, t, "blip", 0.22, rng);
+  }
+
+  finalizeLoopChannel(left, sampleRate);
+  finalizeLoopChannel(right, sampleRate);
+  return [left, right];
+}
+
+/** Warm 116 BPM E-Dorian Funk Clavinet & Rhodes groove (incredible through Chorus, Reverb, Tape & AM Radio). */
+function renderFunkRhodes(sampleRate: number, durationSec: number): [Float32Array, Float32Array] {
+  const total = Math.floor(sampleRate * durationSec);
+  const left = new Float32Array(total);
+  const right = new Float32Array(total);
+  const rng = createRng(197408);
+  const stepSec = durationSec / 32;
+
+  // 4-bar E-Dorian funk progression: Em7 | A7 | Em7 | Cmaj7 -> B7
+  const chords = [
+    [52, 55, 59, 62],
+    [57, 61, 64, 67],
+    [52, 55, 59, 62],
+    [48, 52, 55, 59],
+  ];
+  const stabSteps = [0, 3, 6, 8, 11, 14, 16, 19, 22, 24, 27, 30];
+  for (const s of stabSteps) {
+    const t0 = s * stepSec;
+    const chord = chords[Math.floor(s / 8) % chords.length] ?? [52, 55, 59, 62];
+    const start = Math.floor(t0 * sampleRate);
+    const len = Math.floor(stepSec * (s % 8 === 0 ? 2.4 : 1.15) * sampleRate);
+    for (let ci = 0; ci < chord.length; ci++) {
+      const f = midiToHz(chord[ci] ?? 60);
+      const pan = -0.35 + (ci / Math.max(1, chord.length - 1)) * 0.7;
+      for (let n = 0; n < len; n++) {
+        const t = n / sampleRate;
+        const bark = Math.sin(
+          2 * Math.PI * f * t + Math.sin(4 * Math.PI * f * t) * 0.8 * Math.exp(-t * 14),
+        );
+        const tine = Math.sin(2 * Math.PI * f * 7 * t) * Math.exp(-t * 22) * 0.16;
+        const env = Math.min(1, t / 0.005) * Math.exp(-t * (s % 8 === 0 ? 2.4 : 5.5));
+        mixPan(left, right, start + n, (bark + tine) * env * 0.16, pan);
+      }
+    }
+  }
+
+  // Snappy funk clavinet melody riff
+  const clav: Array<number | null> = [
+    64,
+    null,
+    67,
+    69,
+    null,
+    71,
+    69,
+    67,
+    69,
+    null,
+    67,
+    64,
+    null,
+    62,
+    64,
+    null,
+    64,
+    67,
+    null,
+    71,
+    74,
+    null,
+    71,
+    69,
+    72,
+    null,
+    71,
+    69,
+    66,
+    null,
+    64,
+    null,
+  ];
+  for (let s = 0; s < 32; s++) {
+    const m = clav[s];
+    if (m == null) continue;
+    const start = Math.floor(s * stepSec * sampleRate);
+    const len = Math.floor(stepSec * 0.85 * sampleRate);
+    const f = midiToHz(m);
+    let ph = 0;
+    for (let n = 0; n < len; n++) {
+      const t = n / sampleRate;
+      ph = (ph + f / sampleRate) % 1;
+      const pulse = (ph < 0.2 ? 0.7 : -0.7) + (2 * ph - 1) * 0.35;
+      const env = Math.min(1, t / 0.003) * Math.exp(-t * 9.5);
+      mixPan(left, right, start + n, pulse * env * 0.24, 0.28);
+    }
+  }
+
+  // Syncopated slap bass + tight funk kit
+  const bass: Array<number | null> = [
+    40,
+    null,
+    40,
+    52,
+    null,
+    43,
+    45,
+    null,
+    45,
+    null,
+    57,
+    null,
+    43,
+    45,
+    47,
+    null,
+    40,
+    null,
+    52,
+    null,
+    40,
+    43,
+    45,
+    47,
+    48,
+    null,
+    48,
+    null,
+    47,
+    null,
+    47,
+    null,
+  ];
+  for (let s = 0; s < 32; s++) {
+    const t0 = s * stepSec;
+    const b = bass[s];
+    if (b != null) {
+      const start = Math.floor(t0 * sampleRate);
+      const len = Math.floor(stepSec * 1.15 * sampleRate);
+      const f = midiToHz(b);
+      let ph = 0;
+      for (let n = 0; n < len; n++) {
+        const t = n / sampleRate;
+        ph = (ph + f / sampleRate) % 1;
+        const body = Math.sin(2 * Math.PI * ph) * 0.65 + (2 * ph - 1) * 0.25 * Math.exp(-t * 10);
+        const env = Math.min(1, t / 0.004) * Math.exp(-t * 4.8);
+        mixPan(left, right, start + n, body * env * 0.42, -0.05);
+      }
+    }
+    if (s % 8 === 0 || s % 8 === 3 || s % 8 === 6)
+      addNesPerc(left, right, sampleRate, t0, "kick", 0.4, rng);
+    if (s % 8 === 2 || s % 8 === 6) addNesPerc(left, right, sampleRate, t0, "snare", 0.22, rng);
+    addNesPerc(left, right, sampleRate, t0, "hat", s % 2 === 0 ? 0.14 : 0.08, rng);
+  }
+
+  finalizeLoopChannel(left, sampleRate);
+  finalizeLoopChannel(right, sampleRate);
+  return [left, right];
+}
+
 function renderBedroomAcoustic(
   sampleRate: number,
   durationSec: number,
@@ -159,149 +723,129 @@ function renderBedroomAcoustic(
   const rng = createRng(88421);
 
   const chords = [
-    { start: 0.04, amp: 0.24, step: 0.024, freqs: [130.81, 196.0, 246.94, 293.66, 329.63, 392.0] },
-    { start: 0.72, amp: 0.13, step: 0.016, freqs: [329.63, 293.66, 246.94] },
-    { start: 1.18, amp: 0.19, step: 0.02, freqs: [130.81, 246.94, 293.66, 329.63, 493.88] },
-    { start: 1.68, amp: 0.12, step: 0.015, freqs: [392.0, 329.63, 293.66] },
-    { start: 2.02, amp: 0.27, step: 0.022, freqs: [110.0, 164.81, 220.0, 246.94, 329.63, 392.0] },
-    { start: 2.84, amp: 0.15, step: 0.018, freqs: [246.94, 329.63, 440.0] },
-    { start: 3.32, amp: 0.21, step: 0.021, freqs: [110.0, 220.0, 246.94, 329.63, 440.0] },
-    { start: 4.0, amp: 0.29, step: 0.025, freqs: [87.31, 174.61, 220.0, 261.63, 329.63, 440.0] },
-    { start: 4.66, amp: 0.14, step: 0.014, freqs: [440.0, 329.63, 261.63] },
-    { start: 5.12, amp: 0.22, step: 0.019, freqs: [174.61, 220.0, 261.63, 329.63, 523.25] },
-    { start: 5.74, amp: 0.16, step: 0.015, freqs: [329.63, 261.63, 220.0] },
-    { start: 6.04, amp: 0.25, step: 0.023, freqs: [98.0, 196.0, 246.94, 293.66, 329.63, 392.0] },
-    { start: 6.9, amp: 0.18, step: 0.019, freqs: [196.0, 246.94, 293.66, 329.63, 493.88] },
+    [164.81, 246.94, 329.63, 392.0, 493.88],
+    [130.81, 196.0, 261.63, 329.63, 392.0],
+    [196.0, 246.94, 293.66, 392.0, 587.33],
+    [146.83, 220.0, 293.66, 369.99, 440.0],
   ];
 
-  const addPluck = (startSec: number, freq: number, amp: number, pan: number) => {
-    const startIdx = Math.floor(startSec * sampleRate);
-    const delayLen = Math.max(8, Math.round(sampleRate / freq));
-    const ring = new Float32Array(delayLen);
-    for (let k = 0; k < delayLen; k++) {
-      ring[k] = (rng() * 2 - 1) * 0.85 + Math.sin((2 * Math.PI * k) / delayLen) * 0.15;
-    }
-    const pluckDur = Math.min(total - startIdx, Math.floor(sampleRate * 1.95));
-    let ptr = 0;
-    let prev = 0;
-    const lGain = amp * Math.cos((pan + 1) * (Math.PI / 4));
-    const rGain = amp * Math.sin((pan + 1) * (Math.PI / 4));
+  const strumTimes = [
+    0.05, 0.55, 1.05, 1.4, 1.75, 2.05, 2.55, 3.05, 3.4, 3.75, 4.05, 4.55, 5.05, 5.4, 5.75, 6.05,
+    6.55, 7.05, 7.4, 7.72,
+  ];
 
-    for (let n = 0; n < pluckDur; n++) {
-      const curr = ring[ptr] ?? 0;
-      const next = (curr * 0.62 + prev * 0.38) * 0.996;
-      prev = curr;
-      ring[ptr] = next;
-      ptr = (ptr + 1) % delayLen;
-      const idx = startIdx + n;
-      if (idx < total) {
-        const pick = n < 1800 ? (rng() * 2 - 1) * Math.exp(-n / 340) * 0.18 : 0;
-        const sparkle =
-          Math.sin(2 * Math.PI * freq * 11 * (n / sampleRate)) * Math.exp(-n / 8500) * 0.055;
-        const val = (curr + pick + sparkle) * (n < 90 ? n / 90 : 1);
-        left[idx] = (left[idx] ?? 0) + val * lGain;
-        right[idx] = (right[idx] ?? 0) + val * rGain;
+  for (const t0 of strumTimes) {
+    const chord = chords[Math.floor(t0 / 2.0) % chords.length] ?? chords[0] ?? [];
+    for (let sIdx = 0; sIdx < chord.length; sIdx++) {
+      const f = chord[sIdx];
+      if (!f) continue;
+      const start = Math.floor((t0 + sIdx * 0.011) * sampleRate);
+      const len = Math.floor(1.4 * sampleRate);
+      const delayLen = Math.max(8, Math.round(sampleRate / f));
+      const buf = new Float32Array(delayLen);
+      for (let k = 0; k < delayLen; k++) {
+        buf[k] = (rng() * 2 - 1) * 0.6 + Math.sin((2 * Math.PI * k) / delayLen) * 0.3;
+      }
+      let ptr = 0;
+      let prev = 0;
+      const pan = -0.35 + (sIdx / Math.max(1, chord.length - 1)) * 0.7;
+      for (let n = 0; n < len && start + n < total; n++) {
+        const cur = buf[ptr] ?? 0;
+        const next = (cur * 0.56 + prev * 0.44) * 0.995;
+        prev = cur;
+        buf[ptr] = next;
+        ptr = (ptr + 1) % delayLen;
+        const sample = cur * 0.22 * (n < 60 ? n / 60 : 1);
+        mixPan(left, right, start + n, sample, pan);
       }
     }
-  };
-
-  for (const chord of chords) {
-    chord.freqs.forEach((f, idx) => {
-      const pan = -0.45 + (idx / Math.max(1, chord.freqs.length - 1)) * 0.9;
-      addPluck(chord.start + idx * chord.step, f, chord.amp, pan);
-    });
   }
 
   const thinL = new OfflineBiquad();
   const thinR = new OfflineBiquad();
-  const harshL = new OfflineBiquad();
-  const harshR = new OfflineBiquad();
-  const air = new OfflineBiquad();
-  thinL.setHighpass(245, 0.7, sampleRate);
-  thinR.setHighpass(245, 0.7, sampleRate);
-  harshL.setPeaking(3400, 2.4, 10.5, sampleRate);
-  harshR.setPeaking(3400, 2.4, 10.5, sampleRate);
-  air.setHighpass(5200, 0.7, sampleRate);
+  const britL = new OfflineBiquad();
+  const britR = new OfflineBiquad();
+  thinL.setHighpass(230, 0.75, sampleRate);
+  thinR.setHighpass(230, 0.75, sampleRate);
+  britL.setPeaking(3400, 3.0, 9.5, sampleRate);
+  britR.setPeaking(3400, 3.0, 9.5, sampleRate);
 
   for (let i = 0; i < total; i++) {
-    const sheen =
-      air.process(rng() * 2 - 1) * (0.015 + Math.exp(-((i / sampleRate) % 1.0) * 5.2) * 0.055);
-    left[i] = harshL.process(thinL.process(left[i] ?? 0)) + sheen;
-    right[i] = harshR.process(thinR.process(right[i] ?? 0)) + sheen * 0.85;
+    left[i] = britL.process(thinL.process(left[i] ?? 0));
+    right[i] = britR.process(thinR.process(right[i] ?? 0));
   }
+
   finalizeLoopChannel(left, sampleRate);
   finalizeLoopChannel(right, sampleRate);
   return [left, right];
 }
 
-function renderRawSynthArp(sampleRate: number, durationSec: number): [Float32Array, Float32Array] {
-  const total = Math.floor(sampleRate * durationSec);
-  const left = new Float32Array(total);
-  const right = new Float32Array(total);
-  const rng = createRng(55109);
-  const pattern = [
-    146.83, 220.0, 261.63, 329.63, 349.23, 329.63, 261.63, 220.0, 174.61, 220.0, 261.63, 329.63,
-    392.0, 329.63, 261.63, 220.0, 196.0, 233.08, 293.66, 349.23, 440.0, 349.23, 293.66, 233.08,
-    164.81, 220.0, 277.18, 329.63, 392.0, 329.63, 277.18, 220.0,
-  ];
-  const bassNotes = [73.42, 87.31, 98.0, 82.41];
+/** Dreamy 117 BPM G-Major Balearic Nu-Disco / Parcels / Scenic showcase layered cleanly from GrooveSynth! */
+function renderNuDiscoPsych(ctx: BaseAudioContext): AudioBuffer {
+  // Layer 1: Shimmering stereo arp + Juno pad + French-touch sidechain disco drums + driving octave bass
+  const arpLayer = synthesizeGrooveBuffer(ctx, {
+    signature: "demo:sunlit-nu-disco:arp",
+    title: "Sunlit Nu-Disco Arp",
+    bpm: 117,
+    instrument: "arp",
+    drumStyle: "disco",
+    melody: "B4,~,D5,.,E5,D5,B4,.,A4,~,B4,.,G4,.,E4,.,G4,~,B4,.,D5,E5,G5,.,F#5,~,E5,.,D5,~,.,.",
+    bass: "G2,.,G3,G2,E2,.,E3,E2,C2,.,C3,C2,D2,.,D3,F#2",
+    chords: "Gmaj9,Em9,Cmaj9,D6",
+    swing: 0.06,
+  });
+  // Layer 2: Crisp Nile Rodgers / Parcels rhythm electric guitar chops (no duplicate drums/bass)
+  const guitarLayer = synthesizeGrooveBuffer(ctx, {
+    signature: "demo:sunlit-nu-disco:guitar",
+    title: "Sunlit Nu-Disco Guitar",
+    bpm: 117,
+    instrument: "guitar",
+    drumStyle: "none",
+    melody: ".,.,.,.,.,.,.,.,.,.,.,.,.,.,.,.",
+    bass: ".,.,.,.,.,.,.,.,.,.,.,.,.,.,.,.",
+    chords: "Gmaj9,Em9,Cmaj9,D6",
+    swing: 0.06,
+  });
 
-  const biteL = new OfflineBiquad();
-  const biteR = new OfflineBiquad();
-  const hatFilter = new OfflineBiquad();
-  biteL.setPeaking(4800, 2.0, 9.0, sampleRate);
-  biteR.setPeaking(4800, 2.0, 9.0, sampleRate);
-  hatFilter.setHighpass(6800, 0.85, sampleRate);
-
-  let p1 = 0;
-  let p2 = 0;
-  let bp = 0;
-
-  for (let i = 0; i < total; i++) {
-    const t = i / sampleRate;
-    const step = Math.floor(t / 0.125);
-    const local = t - step * 0.125;
-    const noteFreq = pattern[step % pattern.length] ?? 220;
-    const bassFreq = bassNotes[Math.floor(t / 2.0) % bassNotes.length] ?? 73.42;
-
-    const swell =
-      0.62 + 0.42 * Math.sin((t / durationSec) * Math.PI * 2 - 0.6) ** 2 + 0.18 * Math.sin(t * 1.4);
-    const accent = (step % 4 === 0 ? 1.35 : step % 4 === 2 ? 0.95 : 0.62) * swell;
-    const arpEnv = Math.min(1, local / 0.004) * Math.exp(-local * 13.5) * accent;
-
-    p1 = (p1 + noteFreq / sampleRate) % 1;
-    p2 = (p2 + (noteFreq * 1.004) / sampleRate) % 1;
-    const saw1 = 2 * p1 - 1;
-    const pulse2 = p2 < 0.35 ? 1 : -1;
-
-    const beatLocal = t % 0.5;
-    bp = (bp + bassFreq / sampleRate) % 1;
-    const bass =
-      (Math.sin(2 * Math.PI * bp) * 0.7 + (2 * bp - 1) * 0.3) *
-      Math.min(1, beatLocal / 0.008) *
-      Math.exp(-beatLocal * 4.5) *
-      0.42;
-    const hat =
-      hatFilter.process(rng() * 2 - 1) * Math.exp(-local * 36) * (step % 2 === 1 ? 0.14 : 0.06);
-
-    left[i] = biteL.process((saw1 * 0.48 + pulse2 * 0.25) * arpEnv + bass + hat * 0.9);
-    right[i] = biteR.process((pulse2 * 0.48 + saw1 * 0.25) * arpEnv + bass + hat * 1.1);
+  const len = Math.min(arpLayer.length, guitarLayer.length);
+  const left = new Float32Array(len);
+  const right = new Float32Array(len);
+  const aL = arpLayer.getChannelData(0);
+  const aR = arpLayer.getChannelData(1);
+  const gL = guitarLayer.getChannelData(0);
+  const gR = guitarLayer.getChannelData(1);
+  for (let i = 0; i < len; i++) {
+    left[i] = (aL[i] ?? 0) * 0.78 + (gL[i] ?? 0) * 0.34;
+    right[i] = (aR[i] ?? 0) * 0.78 + (gR[i] ?? 0) * 0.34;
   }
-  finalizeLoopChannel(left, sampleRate);
-  finalizeLoopChannel(right, sampleRate);
-  return [left, right];
+  finalizeLoopChannel(left, ctx.sampleRate, 0.85);
+  finalizeLoopChannel(right, ctx.sampleRate, 0.85);
+  const out = ctx.createBuffer(2, len, ctx.sampleRate);
+  out.getChannelData(0).set(left);
+  out.getChannelData(1).set(right);
+  return out;
 }
 
 export function synthesizeDemoClip(ctx: BaseAudioContext, clipId: DemoClipId): AudioBuffer {
+  if (clipId === "nu-disco-psych") {
+    return renderNuDiscoPsych(ctx);
+  }
+  const meta = DEMO_CLIPS.find((c) => c.id === clipId) ?? DEMO_CLIPS[0];
+  const duration = meta?.durationSec ?? 8.0;
   const sr = ctx.sampleRate;
-  const channels =
-    clipId === "podcast-mic"
-      ? renderPodcastPlaceholder(sr, 11.15)
-      : clipId === "bedroom-acoustic"
-        ? renderBedroomAcoustic(sr, 8.0)
-        : renderRawSynthArp(sr, 8.0);
-  const buffer = ctx.createBuffer(2, channels[0].length, sr);
-  buffer.copyToChannel(channels[0] as Float32Array<ArrayBuffer>, 0);
-  buffer.copyToChannel(channels[1] as Float32Array<ArrayBuffer>, 1);
+  const [left, right] =
+    clipId === "arcade-platformer"
+      ? renderArcadePlatformer(sr, duration)
+      : clipId === "arcade-maze"
+        ? renderArcadeMaze(sr, duration)
+        : clipId === "funk-rhodes"
+          ? renderFunkRhodes(sr, duration)
+          : clipId === "bedroom-acoustic"
+            ? renderBedroomAcoustic(sr, duration)
+            : renderPodcastPlaceholder(sr, duration);
+
+  const buffer = ctx.createBuffer(2, left.length, sr);
+  buffer.getChannelData(0).set(left);
+  buffer.getChannelData(1).set(right);
   return buffer;
 }

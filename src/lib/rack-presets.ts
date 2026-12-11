@@ -5,6 +5,8 @@ export type EditPatchId =
   | "canyon-echo"
   | "hall-reverb"
   | "stereo-chorus"
+  | "analog-phaser"
+  | "sidechain-pump"
   | "tape-crush"
   | "lofi-vinyl"
   | "surgical-dehum"
@@ -21,32 +23,31 @@ export interface PromptSuggestionChip {
 
 export const PROMPT_SUGGESTION_CHIPS: PromptSuggestionChip[] = [
   {
-    id: "overcooked-music",
-    label: '"overcooked music"',
-    prompt: "overcooked frantic kitchen jazz beat",
+    id: "tame-impala",
+    label: '"Tame Impala psych"',
+    prompt: "Tame Impala Currents psychedelic synth groove with swirling Small Stone phaser",
     mode: "build",
-    tag: "BEAT",
+    tag: "PSYCH",
   },
   {
-    id: "apollo-capsule",
-    label: '"1969 Apollo capsule"',
-    prompt: "1969 Apollo capsule",
+    id: "parcels-disco",
+    label: '"Parcels disco funk"',
+    prompt: "Parcels French-touch disco funk band with Nile Rodgers rhythm guitar and Wurlitzer",
     mode: "build",
-    tag: "FX",
+    tag: "DISCO",
   },
   {
-    id: "patch-reverb",
-    label: "+ hall reverb & chorus",
-    prompt: "add lush hall reverb and stereo chorus",
-    mode: "edit",
-    tag: "PATCH",
+    id: "scenic-mesmerised",
+    label: '"Scenic dreamy synth"',
+    prompt: "Mesmerised by Scenic dreamy Balearic nu-disco synth arp with sunset reverb",
+    mode: "build",
+    tag: "SYNTH",
   },
   {
-    id: "patch-am",
-    label: "+ 90s AM radio",
-    prompt: "add warm 90s AM radio bandpass resonator mid-loop",
+    id: "patch-phaser",
+    label: "+ Small Stone phaser",
+    prompt: "add swirling 4-stage Small Stone analog phaser and stereo chorus",
     mode: "edit",
-    editId: "am-radio",
     tag: "PATCH",
   },
 ];
@@ -431,6 +432,44 @@ const MOD = {
       ],
       ["noteChorus", "CHORUS 1.2Hz", "Quadrature stereo BBD modulation"],
     ),
+  phaser: (rate = 0.42, feedback = 62, mix = 66, name = "SMALL STONE") =>
+    mod(
+      "modPhaser",
+      "phaser",
+      name,
+      "violet",
+      "phaser",
+      "$bypassPhaser",
+      [
+        K("kPhaserRate", "$phaserRate", rate, "rate", "SWEEP RATE", "Hz", 0.08, 4.5, 0.05),
+        K("kPhaserDepth", "$phaserDepth", 76, "depth", "SWEEP DEPTH", "%", 0, 100, 1),
+        K("kPhaserFb", "$phaserFb", feedback, "feedback", "COLOR RES", "%", 0, 80, 1),
+        F("kPhaserMix", "$phaserMix", mix, "mix", "PHASE MIX", "%", 0, 100, 1),
+      ],
+      ["notePhaser", `PHASER ${rate}Hz`, "4-stage cascading allpass analog swirl"],
+    ),
+  tremolo: (rate = 1.95, depth = 48, stereo = 15, name = "PULSE PUMP") =>
+    mod(
+      "modTremolo",
+      "tremolo",
+      name,
+      "cyan",
+      "tremolo",
+      "$bypassTremolo",
+      [
+        K("kTremRate", "$tremRate", rate, "rate", "PULSE HZ", "Hz", 0.3, 10, 0.05),
+        K("kTremDepth", "$tremDepth", depth, "depth", "DEPTH", "%", 0, 100, 1),
+        K("kTremStereo", "$tremStereo", stereo, "stereo", "STEREO PAN", "%", 0, 100, 1),
+        F("kTremMix", "$tremMix", 74, "mix", "PULSE MIX", "%", 0, 100, 1),
+      ],
+      [
+        "noteTremolo",
+        stereo <= 25 ? `PUMP ${rate}Hz` : `AUTOPAN ${rate}Hz`,
+        stereo <= 25
+          ? "French-touch rhythmic sidechain breath"
+          : "Wide psychedelic stereo auto-pan",
+      ],
+    ),
   tape: (drive = 72) =>
     mod(
       "modTape",
@@ -593,6 +632,22 @@ export function buildEditModePatch(currentProgram: string, patchId: EditPatchId)
         "48kHz · PATCHED",
         [{ mod: MOD.chorus() }],
       );
+    case "analog-phaser":
+      return splicePatch(
+        currentProgram,
+        "Small Stone Phaser",
+        "4-stage analog allpass phase swirl wired live",
+        "48kHz · PHASER",
+        [{ mod: MOD.phaser() }],
+      );
+    case "sidechain-pump":
+      return splicePatch(
+        currentProgram,
+        "Sidechain Pump",
+        "Beat-synced French-touch breathing pulse wired live",
+        "48kHz · PULSE",
+        [{ mod: MOD.tremolo(1.95, 52, 0, "FRENCH PUMP") }],
+      );
     case "tape-crush":
       return splicePatch(
         currentProgram,
@@ -747,6 +802,16 @@ export function resolveDemoOpenUIResponse(input: {
       blocks.push({ mod: MOD.tape(66) });
     if (/(delay|echo|slapback|canyon)/.test(lower))
       blocks.push({ mod: MOD.delay(/(canyon|huge)/.test(lower) ? 310 : 140, 46) });
+    if (/(phaser|small stone|swirl|phase)/.test(lower)) blocks.push({ mod: MOD.phaser() });
+    if (/(tremolo|autopan|auto-pan|sidechain|pump|pulse)/.test(lower))
+      blocks.push({
+        mod: MOD.tremolo(
+          2.0,
+          54,
+          /(autopan|auto-pan|pan)/.test(lower) ? 95 : 10,
+          /(autopan|auto-pan|pan)/.test(lower) ? "STEREO PAN" : "FRENCH PUMP",
+        ),
+      });
     if (/(chorus|shimmer|80s|ensemble)/.test(lower)) blocks.push({ mod: MOD.chorus() });
     if (/(reverb|hall|plate|cathedral|space)/.test(lower))
       blocks.push({ mod: MOD.reverb(/(cathedral|huge|church)/.test(lower) ? 4.2 : 2.6) });
@@ -776,12 +841,77 @@ export function resolveDemoOpenUIResponse(input: {
   }
 
   if (
-    /(overcooked|kitchen|music|beat|song|track|soundtrack|groove|jazz|lo-fi|lofi|8-bit|chiptune|funk|synthwave)/.test(
+    /(tame impala|parcels|scenic|mesmerised|mesmerized|nu-disco|psych|psychedelic|daft punk|khruangbin|mac demarco|men i trust|french touch|overcooked|kitchen|music|beat|song|track|soundtrack|groove|jazz|lo-fi|lofi|8-bit|chiptune|funk|disco|synthwave|indie)/.test(
       lower,
     )
   ) {
+    const isTame = /(tame impala|psych|psychedelic|lonerism|currents)/.test(lower);
+    const isParcels = /(parcels|daft punk|french touch|nile rodgers)/.test(lower);
+    const isScenic = /(scenic|mesmerised|mesmerized|nu-disco|balearic|chillwave)/.test(lower);
     const isLofi = /(lo-fi|lofi|chill|rainy|study)/.test(lower);
     const isChip = /(8-bit|8bit|chiptune|arcade|boss)/.test(lower);
+
+    if (isTame) {
+      return {
+        isEdit: false,
+        code: buildFullRack(
+          "Currents Psych Synth",
+          "Juno-106 stereo pads, fuzzy psych bass, crushed drums & Small Stone phaser",
+          "48kHz · PSYCH",
+          [
+            MOD.phaser(0.38, 66, 68, "SMALL STONE"),
+            MOD.chorus(),
+            MOD.tape(54),
+            MOD.reverb(3.0, "PSYCH HALL"),
+            outMod(),
+          ],
+          {
+            grooveLine: `groove = Groove("Currents Drift", 112, "pad", "psych", "E5,~,D5,B4,.,G4,A4,B4,D5,~,B4,A4,.,E4,G4,A4", "C2,.,C3,B2,B1,.,B2,A2,A1,.,A2,G2,E2,.,G2,B2", "Cmaj9,Bm7,Am9,Em7", 0.08)`,
+          },
+        ),
+      };
+    }
+    if (isParcels) {
+      return {
+        isEdit: false,
+        code: buildFullRack(
+          "Parcels Disco-Funk",
+          "Nile Rodgers rhythm guitar chops, disco claps, Moog bass & French-touch glue",
+          "48kHz · DISCO",
+          [
+            MOD.phaser(0.4, 44, 34, "DISCO PHASE"),
+            MOD.tremolo(1.97, 36, 12, "FRENCH PUMP"),
+            MOD.tape(32),
+            MOD.reverb(2.2, "STUDIO PLATE"),
+            outMod(),
+          ],
+          {
+            grooveLine: `groove = Groove("Berlin Night Disco", 118, "guitar", "disco", "D5,.,B4,G4,A4,.,B4,D5,E5,.,D5,B4,A4,G4,F#4,A4", "G2,G3,.,G2,E2,E3,.,E2,C2,C3,.,C2,D2,D3,F#2,A2", "Gmaj9,Em9,Cmaj9,D9", 0.12)`,
+          },
+        ),
+      };
+    }
+    if (isScenic) {
+      return {
+        isEdit: false,
+        code: buildFullRack(
+          "Mesmerised Nu-Disco",
+          "Shimmering 16th stereo arp, Juno sunset pads, sidechain breath & hall wash",
+          "48kHz · NU-DISCO",
+          [
+            MOD.chorus(),
+            MOD.tremolo(1.95, 44, 24, "SUNSET PUMP"),
+            MOD.delay(256, 44, "BALEARIC ECHO"),
+            MOD.reverb(3.4, "SUNSET HALL"),
+            outMod(),
+          ],
+          {
+            grooveLine: `groove = Groove("Sunset Mesmerised", 117, "arp", "disco", "B4,~,D5,.,E5,D5,B4,.,A4,~,B4,.,G4,.,E4,.", "G2,.,G3,G2,E2,.,E3,E2,C2,.,C3,C2,D2,.,D3,F#2", "Gmaj7,Em9,Cmaj7,D6", 0.05)`,
+          },
+        ),
+      };
+    }
+
     const grooveLine = isLofi
       ? `groove = Groove("Midnight Study Loop", 84, "rhodes", "boom-bap", "E5,~,D5,C5,B4,.,G4,A4,C5,~,B4,A4,G4,.,E4,G4", "F2,.,.,C3,E2,.,.,B2,D2,.,.,A2,C2,.,G2,.", "Fmaj7,Em7,Dm7,Cmaj7", 0.28)`
       : isChip

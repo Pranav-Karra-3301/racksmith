@@ -10,7 +10,12 @@ import {
   isCreativeFxGraph,
   summarizeCreativeTopology,
 } from "../audio/graphCompiler";
-import { synthesizeGrooveBuffer } from "../audio/grooveSynth";
+import {
+  GROOVE_DRUM_STYLES,
+  GROOVE_INSTRUMENTS,
+  parseChordToFreqs,
+  synthesizeGrooveBuffer,
+} from "../audio/grooveSynth";
 import {
   buildGatewayRequestBody,
   classifyPromptMode,
@@ -170,7 +175,14 @@ describe("OpenUI Schema, Presets & Groove Preservation", () => {
       "Groove(",
       "reverb",
       "chorus",
+      "phaser",
+      "tremolo",
       "1969 Apollo capsule",
+      "Tame Impala",
+      "Parcels",
+      "Scenic",
+      "SOUND DESIGN & DSP PLAYBOOK",
+      "MUSIC COMPOSITION PLAYBOOK",
     ]) {
       expect(systemPrompt).toContain(token);
     }
@@ -253,6 +265,8 @@ describe("OpenUI Schema, Presets & Groove Preservation", () => {
       "canyon-echo",
       "hall-reverb",
       "stereo-chorus",
+      "analog-phaser",
+      "sidechain-pump",
       "tape-crush",
       "lofi-vinyl",
       "surgical-dehum",
@@ -385,6 +399,93 @@ describe("Honest WebAudio DSP Engine, Quadrature Chorus, Clickless Reverb & Stan
     const buf = synthesizeGrooveBuffer(mock.ctx, graph.source);
     expect(buf.numberOfChannels).toBe(2);
     expect(buf.duration).toBeGreaterThan(5);
+
+    // Verify all 6 built-in demo clips (including Sunlit Nu-Disco) synthesize healthy stereo audio
+    expect(DEMO_CLIPS.length).toBe(6);
+    for (const clip of DEMO_CLIPS) {
+      const res = engine.loadDemoClip(clip.id);
+      expect(res.buffer, clip.id).not.toBeNull();
+      expect(res.peaks.length, clip.id).toBeGreaterThan(32);
+    }
+    engine.dispose();
+  });
+
+  it("instantiates 4-stage allpass phaser & stereo autopan/pump tremolo + renders all 12 studio instruments & 9 drum kits cleanly", () => {
+    const mock = createInstrumentedAudioContext();
+    const engine = new DspEngine(() => mock.ctx);
+
+    // Tame Impala psych preset uses 4-stage allpass phaser + quadrature chorus + saturator + reverb
+    const tame = resolveDemoOpenUIResponse({
+      prompt: "Tame Impala Currents psychedelic synth groove",
+      mode: "build",
+    });
+    const tameParsed = expectCleanParse(tame.code, "tame:psych");
+    const tameGraph = compileRackGraph(tameParsed, tameParsed.stateDeclarations);
+    expect(tameGraph.stages.some((s) => s.stageType === "phaser")).toBe(true);
+    expect(tameGraph.source?.instrument).toBe("pad");
+    expect(tameGraph.source?.drumStyle).toBe("psych");
+
+    mock.resetCounter();
+    engine.syncGraph(tameGraph);
+    const tameCounts = mock.getCreatedByType();
+    // 4 allpass biquads in phaser + chorus toneLP + saturator toneLP + reverb tailHP/dampLP = >= 7 biquads
+    expect(tameCounts.biquad).toBeGreaterThanOrEqual(7);
+    expect(tameCounts.oscillator).toBeGreaterThanOrEqual(3); // 1 phaser LFO + 2 quadrature chorus LFOs
+
+    // Parcels disco-funk preset uses guitar + disco + phaser + sidechain pump tremolo
+    const parcels = resolveDemoOpenUIResponse({
+      prompt: "Parcels disco funk jam",
+      mode: "build",
+    });
+    const parcelsParsed = expectCleanParse(parcels.code, "parcels:disco");
+    const parcelsGraph = compileRackGraph(parcelsParsed, parcelsParsed.stateDeclarations);
+    expect(parcelsGraph.stages.some((s) => s.stageType === "tremolo")).toBe(true);
+    expect(parcelsGraph.source?.instrument).toBe("guitar");
+    expect(parcelsGraph.source?.drumStyle).toBe("disco");
+
+    // Scenic "Mesmerised" nu-disco preset uses shimmering stereo arp + disco + tremolo + delay + reverb
+    const scenic = resolveDemoOpenUIResponse({
+      prompt: "Mesmerised by Scenic dreamy synth",
+      mode: "build",
+    });
+    const scenicParsed = expectCleanParse(scenic.code, "scenic:nudisco");
+    const scenicGraph = compileRackGraph(scenicParsed, scenicParsed.stateDeclarations);
+    expect(scenicGraph.source?.instrument).toBe("arp");
+    expect(scenicGraph.source?.drumStyle).toBe("disco");
+    expect(isCreativeFxGraph(scenicGraph)).toBe(true);
+
+    // Rich jazz/indie chord extensions parse into 4–5 distinct frequencies
+    expect(parseChordToFreqs("Gmaj9")).toHaveLength(5);
+    expect(parseChordToFreqs("Em9")).toHaveLength(5);
+    expect(parseChordToFreqs("D6")).toHaveLength(4);
+    expect(parseChordToFreqs("F7sus4")).toHaveLength(4);
+
+    // Every studio instrument & drum style synthesizes non-silent, NaN-free stereo audio
+    expect(GROOVE_INSTRUMENTS).toHaveLength(12);
+    expect(GROOVE_DRUM_STYLES).toHaveLength(9);
+    for (const inst of ["guitar", "pad", "arp", "wurlitzer"] as const) {
+      const drum = inst === "pad" ? "psych" : "disco";
+      const buf = synthesizeGrooveBuffer(mock.ctx, {
+        signature: `test:${inst}:${drum}`,
+        title: inst,
+        bpm: 117,
+        instrument: inst,
+        drumStyle: drum,
+        melody: "B4,~,D5,.,E5,D5,B4,.,A4,~,B4,.,G4,.,E4,.",
+        bass: "G2,.,G3,G2,E2,.,E3,E2,C2,.,C3,C2,D2,.,D3,F#2",
+        chords: "Gmaj9,Em9,Cmaj9,D6",
+        swing: 0.08,
+      });
+      const ch0 = buf.getChannelData(0);
+      let peak = 0;
+      for (let i = 0; i < ch0.length; i += 37) {
+        const v = ch0[i] ?? 0;
+        expect(Number.isFinite(v), `${inst} NaN sample`).toBe(true);
+        if (Math.abs(v) > peak) peak = Math.abs(v);
+      }
+      expect(peak, `${inst} should be audible`).toBeGreaterThan(0.2);
+    }
+
     engine.dispose();
   });
 
@@ -437,8 +538,14 @@ describe("Shared Server API, Reasoning Effort Speed Fix, SSE Error Handling & Sh
 
   it("classifies smart prompt intent cleanly (edits vs beats/worlds/blank)", () => {
     expect(classifyPromptMode("add lush hall reverb", STARTER_PODCAST_PROGRAM)).toBe("edit");
+    expect(classifyPromptMode("tame harsh 6.5kHz sibilance", STARTER_PODCAST_PROGRAM)).toBe("edit");
     expect(classifyPromptMode("+ canyon slapback delay", STARTER_PODCAST_PROGRAM)).toBe("edit");
     expect(classifyPromptMode("overcooked music", STARTER_PODCAST_PROGRAM)).toBe("build");
+    expect(classifyPromptMode("Tame Impala Currents psych synth", STARTER_PODCAST_PROGRAM)).toBe(
+      "build",
+    );
+    expect(classifyPromptMode("Parcels disco funk jam", STARTER_PODCAST_PROGRAM)).toBe("build");
+    expect(classifyPromptMode("Mesmerised by Scenic", STARTER_PODCAST_PROGRAM)).toBe("build");
     expect(classifyPromptMode("1969 Apollo capsule", STARTER_PODCAST_PROGRAM)).toBe("build");
     expect(classifyPromptMode("chill lo-fi jazz beat", STARTER_PODCAST_PROGRAM)).toBe("build");
     expect(classifyPromptMode("add warmth", CLEAN_SCRATCH_PROGRAM)).toBe("build");

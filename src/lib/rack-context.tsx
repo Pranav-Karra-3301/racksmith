@@ -27,6 +27,10 @@ export interface RackRuntimeContextValue {
   activeStageId: string | null;
   /** Active visual hardware skin */
   skin: RackSkinId;
+  /** Remaining seconds during Play Demo raw-preview intro (null when inactive) */
+  demoRevealSecLeft: number | null;
+  /** Immediately engages processed rack during raw preview */
+  onEngageNow: () => void;
 }
 
 export const EMPTY_COMPILED_GRAPH: CompiledGraphSpec = {
@@ -48,6 +52,8 @@ export const RackRuntimeContext = createContext<RackRuntimeContextValue>({
   registerVarSetter: () => () => {},
   activeStageId: null,
   skin: "studio",
+  demoRevealSecLeft: null,
+  onEngageNow: () => {},
 });
 
 export function useRackRuntime(): RackRuntimeContextValue {
@@ -59,6 +65,7 @@ export interface ModuleVisualContextValue {
   bypassed: boolean;
   stageId: string;
   controlCount: number;
+  splitFader: boolean;
 }
 
 export const ModuleVisualContext = createContext<ModuleVisualContextValue>({
@@ -66,6 +73,7 @@ export const ModuleVisualContext = createContext<ModuleVisualContextValue>({
   bypassed: false,
   stageId: "",
   controlCount: 2,
+  splitFader: false,
 });
 
 export function useModuleVisual(): ModuleVisualContextValue {

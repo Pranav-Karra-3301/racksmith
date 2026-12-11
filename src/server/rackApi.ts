@@ -27,10 +27,10 @@ export const FALLBACK_MODEL = "google/gemini-3.6-flash-free";
 const GATEWAY_URL = "https://api.thesys.dev/v1/chat/completions";
 
 const EDIT_LEAD_RE =
-  /^(\+|add\b|fix\b|remove\b|cut\b|boost\b|more\b|less\b|tame\b|make it\b|patch\b|splice\b|strip\b|de-ess\b|de-mud\b|demud\b)/i;
+  /^(\+|add\b|fix\b|remove\b|cut\b|boost\b|more\b|less\b|tame\b(?!\s+impala)|make it\b|patch\b|splice\b|strip\b|de-ess\b|de-mud\b|demud\b)/i;
 
 const NEW_WORLD_OR_MUSIC_RE =
-  /\b(music|beat|song|track|soundtrack|theme|groove|overcooked|chiptune|8-bit|8bit|bossa|synthwave|lo-fi|lofi|jazz|funk|disco|apollo|capsule|astronaut|spacesuit|helmet|drive[- ]?thru|intercom|through a wall|next room|underwater|submarine|hydrophone|haunted|cathedral)\b/i;
+  /\b(music|beat|song|track|soundtrack|theme|groove|jam|loop|overcooked|chiptune|8-bit|8bit|bossa|synthwave|lo-fi|lofi|jazz|funk|disco|nu-disco|tame impala|parcels|scenic|mesmerised|mesmerized|daft punk|khruangbin|mac demarco|men i trust|psych|psychedelic|indie|dream[- ]?pop|shoegaze|chillwave|french touch|vibe|sound like|inspired by|apollo|capsule|astronaut|spacesuit|helmet|drive[- ]?thru|intercom|through a wall|next room|underwater|submarine|hydrophone|haunted|cathedral)\b/i;
 
 /** Classifies whether a user prompt should edit the current rack mid-loop or compile a fresh rack. */
 export function classifyPromptMode(

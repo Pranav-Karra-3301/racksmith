@@ -7,65 +7,71 @@
     --font-sans: "Inter", system-ui, -apple-system, sans-serif;
     --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
-    --chassis-bg: #111214;
-    --chassis-glow: rgba(245, 158, 11, 0.055);
-    --header-bg: rgba(17, 18, 20, 0.96);
-    --panel-top: #22262e;
-    --panel-mid: #1b1e24;
-    --panel-bot: #171a20;
-    --panel-border: #2c303a;
-    --panel-bevel-hi: rgba(255, 255, 255, 0.08);
-    --panel-bevel-lo: rgba(0, 0, 0, 0.55);
-    --well-bg: #101216;
-    --well-bg-2: #14171c;
-    --well-border: #262a34;
-    --btn-top: #2a2e37;
-    --btn-bot: #1f2229;
-    --btn-border: #343946;
-    --chip-bg: #15181e;
-    --chip-border: #2c313d;
+    --chassis-bg: #0e1014;
+    --chassis-glow: rgba(245, 158, 11, 0.08);
+    --header-bg: rgba(16, 18, 22, 0.96);
+    --panel-top: #262b35;
+    --panel-mid: #1d2129;
+    --panel-bot: #15181f;
+    --panel-border: #323846;
+    --panel-bevel-hi: rgba(255, 255, 255, 0.11);
+    --panel-bevel-lo: rgba(0, 0, 0, 0.72);
+    --panel-grain: rgba(255, 255, 255, 0.018);
+    --well-bg: #0c0e13;
+    --well-bg-2: #12151c;
+    --well-border: #282e3b;
+    --btn-top: #2f3542;
+    --btn-bot: #20242d;
+    --btn-border: #3b4252;
+    --chip-bg: #151820;
+    --chip-border: #2e3442;
     --ink-primary: #f4f1ea;
-    --ink-secondary: #c8c4bc;
-    --ink-muted: #8a8e98;
-    --screen-bg: #0b0d11;
-    --screen-border: #252934;
-    --fader-slot: #090b0f;
-    --fader-cap-top: #4b5262;
-    --fader-cap-mid: #272b34;
-    --fader-cap-bot: #181b22;
+    --ink-secondary: #cbc7be;
+    --ink-muted: #8c919e;
+    --screen-bg: #080a0e;
+    --screen-border: #2b3140;
+    --screw-hi: #4a5264;
+    --screw-lo: #161920;
+    --fader-slot: #07090d;
+    --fader-cap-top: #5c6578;
+    --fader-cap-mid: #2b303b;
+    --fader-cap-bot: #171a22;
     --fader-line: #f59e0b;
     --radius-panel: 10px;
     --radius-control: 6px;
   }
 
-  /* Winamp '98 — authentic beveled gunmetal steel, pure black LCD & neon phosphor green */
+  /* Winamp '98 — authentic beveled gunmetal steel, embossed ridges, pure black LCD & neon phosphor */
   [data-skin="winamp"] {
-    --chassis-bg: #171923;
-    --chassis-glow: rgba(0, 255, 65, 0.075);
-    --header-bg: #232736;
-    --panel-top: #373c4f;
-    --panel-mid: #2a2e3d;
-    --panel-bot: #1e212e;
-    --panel-border: #505872;
-    --panel-bevel-hi: rgba(255, 255, 255, 0.24);
-    --panel-bevel-lo: rgba(0, 0, 0, 0.85);
+    --chassis-bg: #141722;
+    --chassis-glow: rgba(0, 255, 65, 0.095);
+    --header-bg: #24293a;
+    --panel-top: #3e445a;
+    --panel-mid: #2d3244;
+    --panel-bot: #1d2130;
+    --panel-border: #596382;
+    --panel-bevel-hi: rgba(255, 255, 255, 0.3);
+    --panel-bevel-lo: rgba(0, 0, 0, 0.9);
+    --panel-grain: rgba(180, 220, 255, 0.028);
     --well-bg: #000000;
-    --well-bg-2: #060908;
-    --well-border: #40485e;
-    --btn-top: #434a61;
-    --btn-bot: #272b3b;
-    --btn-border: #636d8c;
-    --chip-bg: #12151f;
-    --chip-border: #49526c;
-    --ink-primary: #e8f5ec;
-    --ink-secondary: #a8f0bc;
-    --ink-muted: #76a688;
+    --well-bg-2: #040906;
+    --well-border: #4a5370;
+    --btn-top: #4b536e;
+    --btn-bot: #282d3f;
+    --btn-border: #6c779a;
+    --chip-bg: #10141e;
+    --chip-border: #4d5775;
+    --ink-primary: #ebfaef;
+    --ink-secondary: #9ff7b8;
+    --ink-muted: #68aa80;
     --screen-bg: #000000;
-    --screen-border: #4d5670;
+    --screen-border: #566180;
+    --screw-hi: #7a86a8;
+    --screw-lo: #171a26;
     --fader-slot: #000000;
-    --fader-cap-top: #6c7794;
-    --fader-cap-mid: #3a4052;
-    --fader-cap-bot: #1d212e;
+    --fader-cap-top: #7c89ad;
+    --fader-cap-mid: #3f465c;
+    --fader-cap-bot: #1d2130;
     --fader-line: #00ff41;
     --radius-panel: 3px;
     --radius-control: 2px;
@@ -73,32 +79,35 @@
 
   /* TE Silver — Teenage Engineering Field bead-blasted light aluminum + jet OLED screens */
   [data-skin="te-silver"] {
-    --chassis-bg: #d7d4cc;
-    --chassis-glow: rgba(255, 85, 0, 0.05);
-    --header-bg: #e7e4dd;
-    --panel-top: #f2f0ea;
-    --panel-mid: #eae7e0;
-    --panel-bot: #e0ddd5;
-    --panel-border: #c2beb4;
-    --panel-bevel-hi: rgba(255, 255, 255, 0.85);
-    --panel-bevel-lo: rgba(40, 42, 48, 0.16);
-    --well-bg: #dad7cf;
-    --well-bg-2: #e3e0d8;
-    --well-border: #bdb9ae;
-    --btn-top: #f6f4ef;
-    --btn-bot: #e3e0d8;
-    --btn-border: #b8b4a9;
-    --chip-bg: #e4e1d9;
-    --chip-border: #bcb8ad;
-    --ink-primary: #181a1f;
-    --ink-secondary: #3c404b;
-    --ink-muted: #656a76;
-    --screen-bg: #121418;
-    --screen-border: #2a2e38;
-    --fader-slot: #20232b;
+    --chassis-bg: #d4d1c9;
+    --chassis-glow: rgba(255, 85, 0, 0.055);
+    --header-bg: #e8e5de;
+    --panel-top: #f5f3ee;
+    --panel-mid: #ece9e2;
+    --panel-bot: #dfdcd4;
+    --panel-border: #bdb9af;
+    --panel-bevel-hi: rgba(255, 255, 255, 0.92);
+    --panel-bevel-lo: rgba(40, 42, 48, 0.2);
+    --panel-grain: rgba(0, 0, 0, 0.016);
+    --well-bg: #d7d4cc;
+    --well-bg-2: #e2dfd7;
+    --well-border: #b5b1a6;
+    --btn-top: #f8f6f2;
+    --btn-bot: #e3e0d7;
+    --btn-border: #b3afa4;
+    --chip-bg: #e5e2da;
+    --chip-border: #b7b3a8;
+    --ink-primary: #17191e;
+    --ink-secondary: #383c47;
+    --ink-muted: #636875;
+    --screen-bg: #101217;
+    --screen-border: #2a2f3b;
+    --screw-hi: #ffffff;
+    --screw-lo: #aba79c;
+    --fader-slot: #1c1f27;
     --fader-cap-top: #ffffff;
-    --fader-cap-mid: #e4e1d8;
-    --fader-cap-bot: #c7c3b8;
+    --fader-cap-mid: #e6e3da;
+    --fader-cap-bot: #c3bfb4;
     --fader-line: #ff5500;
     --radius-panel: 10px;
     --radius-control: 6px;
@@ -106,32 +115,35 @@
 
   /* Vintage Tape — 1974 Neve / Studer brushed bronze & tungsten amber studio console */
   [data-skin="vintage"] {
-    --chassis-bg: #17120e;
-    --chassis-glow: rgba(255, 173, 51, 0.085);
-    --header-bg: rgba(28, 22, 17, 0.96);
-    --panel-top: #352b22;
-    --panel-mid: #2a221b;
+    --chassis-bg: #15100c;
+    --chassis-glow: rgba(255, 173, 51, 0.1);
+    --header-bg: rgba(28, 22, 16, 0.96);
+    --panel-top: #3c3025;
+    --panel-mid: #2e251d;
     --panel-bot: #211a14;
-    --panel-border: #4d3e30;
-    --panel-bevel-hi: rgba(255, 226, 178, 0.14);
-    --panel-bevel-lo: rgba(0, 0, 0, 0.72);
-    --well-bg: #14100c;
-    --well-bg-2: #1b1510;
-    --well-border: #423528;
-    --btn-top: #423529;
-    --btn-bot: #2b221a;
-    --btn-border: #594737;
-    --chip-bg: #1d1712;
-    --chip-border: #493b2d;
-    --ink-primary: #f7ebd7;
-    --ink-secondary: #d9c5a7;
-    --ink-muted: #9e8a70;
-    --screen-bg: #120e0a;
-    --screen-border: #47392c;
-    --fader-slot: #0d0a07;
-    --fader-cap-top: #6d5844;
-    --fader-cap-mid: #3f3226;
-    --fader-cap-bot: #231b14;
+    --panel-border: #574535;
+    --panel-bevel-hi: rgba(255, 228, 181, 0.18);
+    --panel-bevel-lo: rgba(0, 0, 0, 0.78);
+    --panel-grain: rgba(255, 225, 180, 0.022);
+    --well-bg: #120e0a;
+    --well-bg-2: #19130e;
+    --well-border: #48392b;
+    --btn-top: #4a3b2e;
+    --btn-bot: #2d231b;
+    --btn-border: #634f3d;
+    --chip-bg: #1e1712;
+    --chip-border: #4f4031;
+    --ink-primary: #f9eedc;
+    --ink-secondary: #dcc8aa;
+    --ink-muted: #a69175;
+    --screen-bg: #0f0b08;
+    --screen-border: #4f3f30;
+    --screw-hi: #806850;
+    --screw-lo: #1a130d;
+    --fader-slot: #0b0806;
+    --fader-cap-top: #7c644d;
+    --fader-cap-mid: #443629;
+    --fader-cap-bot: #241c15;
     --fader-line: #ffbe55;
     --radius-panel: 8px;
     --radius-control: 5px;
@@ -175,11 +187,9 @@
 .studio-chassis {
   background-color: var(--chassis-bg);
   color: var(--ink-primary);
-  background-image: radial-gradient(
-    ellipse 90% 45% at 50% -10%,
-    var(--chassis-glow),
-    transparent 65%
-  );
+  background-image:
+    radial-gradient(ellipse 85% 42% at 50% -8%, var(--chassis-glow), transparent 62%),
+    radial-gradient(ellipse 65% 35% at 50% 108%, rgba(0, 0, 0, 0.35), transparent 70%);
   transition:
     background-color 180ms ease,
     color 180ms ease;
@@ -190,27 +200,63 @@
   border-color: var(--panel-border);
 }
 
+/* Top Deck dynamically scales on large/ultrawide monitors so nothing looks cramped or dwarfed */
+@media (min-width: 1024px) {
+  .studio-top-deck {
+    height: clamp(224px, 31vh, 352px);
+  }
+}
+
+/* Machined brushed-aluminum hardware faceplate with subtle horizontal grain & physical depth */
 .rack-faceplate {
-  background: linear-gradient(
-    180deg,
-    var(--panel-top) 0%,
-    var(--panel-mid) 24%,
-    var(--panel-bot) 100%
-  );
+  background-image:
+    repeating-linear-gradient(
+      0deg,
+      var(--panel-grain) 0px,
+      var(--panel-grain) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    linear-gradient(180deg, var(--panel-top) 0%, var(--panel-mid) 28%, var(--panel-bot) 100%);
   border-color: var(--panel-border);
   border-radius: var(--radius-panel);
   box-shadow:
     inset 0 1px 0 var(--panel-bevel-hi),
     inset 0 -1px 0 var(--panel-bevel-lo),
-    0 8px 22px -12px rgba(0, 0, 0, 0.55);
+    0 12px 28px -12px rgba(0, 0, 0, 0.68);
 }
 
-/* Extra crisp retro chamfer bevel on Winamp '98 */
+/* Crisp retro 3D chamfer bevel on Winamp '98 */
 [data-skin="winamp"] .rack-faceplate {
   box-shadow:
-    inset 1px 1px 0 rgba(255, 255, 255, 0.24),
-    inset -1px -1px 0 rgba(0, 0, 0, 0.88),
-    0 4px 12px rgba(0, 0, 0, 0.65);
+    inset 1.5px 1.5px 0 rgba(255, 255, 255, 0.28),
+    inset -1.5px -1.5px 0 rgba(0, 0, 0, 0.92),
+    0 6px 14px rgba(0, 0, 0, 0.72);
+}
+
+/* Winamp embossed horizontal chrome titlebar ridges */
+.winamp-ridge {
+  height: 7px;
+  background-image: repeating-linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.28) 0px,
+    rgba(255, 255, 255, 0.28) 1px,
+    rgba(0, 0, 0, 0.72) 1px,
+    rgba(0, 0, 0, 0.72) 2px,
+    transparent 2px,
+    transparent 3.5px
+  );
+}
+
+/* Machined corner hex rack screw */
+.rack-screw {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: radial-gradient(circle at 32% 30%, var(--screw-hi), var(--screw-lo));
+  box-shadow:
+    inset 0 0.5px 1px rgba(255, 255, 255, 0.35),
+    0 1px 1.5px rgba(0, 0, 0, 0.6);
 }
 
 .rack-well {
@@ -218,21 +264,46 @@
   border-color: var(--well-border);
   border-radius: var(--radius-control);
   box-shadow:
-    inset 0 2px 5px rgba(0, 0, 0, 0.45),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.03);
+    inset 0 2px 6px rgba(0, 0, 0, 0.52),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.035);
 }
 
 [data-skin="te-silver"] .rack-well {
   box-shadow:
-    inset 0 1px 3px rgba(0, 0, 0, 0.14),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.4);
+    inset 0 1px 3px rgba(0, 0, 0, 0.16),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.45);
 }
 
+/* Recessed OLED / Phosphor screen with subtle glass reflection sheen */
 .rack-screen {
   background-color: var(--screen-bg);
   border-color: var(--screen-border);
   border-radius: var(--radius-control);
-  box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.72);
+  box-shadow:
+    inset 0 3px 10px rgba(0, 0, 0, 0.82),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.04),
+    0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.rack-screen-glass {
+  background: linear-gradient(
+    158deg,
+    rgba(255, 255, 255, 0.07) 0%,
+    rgba(255, 255, 255, 0.015) 36%,
+    transparent 44%
+  );
+}
+
+[data-skin="winamp"] .rack-screen-glass {
+  background-image:
+    repeating-linear-gradient(
+      0deg,
+      rgba(0, 255, 65, 0.035) 0px,
+      rgba(0, 255, 65, 0.035) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    linear-gradient(158deg, rgba(255, 255, 255, 0.05) 0%, transparent 40%);
 }
 
 .hw-button {
@@ -242,18 +313,18 @@
   color: var(--ink-primary);
   box-shadow:
     inset 0 1px 0 var(--panel-bevel-hi),
-    0 2px 4px rgba(0, 0, 0, 0.32);
+    0 2px 5px rgba(0, 0, 0, 0.38);
 }
 
 [data-skin="winamp"] .hw-button {
   box-shadow:
-    inset 1px 1px 0 rgba(255, 255, 255, 0.28),
-    inset -1px -1px 0 rgba(0, 0, 0, 0.85);
+    inset 1px 1px 0 rgba(255, 255, 255, 0.3),
+    inset -1px -1px 0 rgba(0, 0, 0, 0.88);
 }
 
 .hw-button:active {
   filter: brightness(0.94);
-  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.5);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.55);
 }
 
 .hw-chip {
@@ -278,116 +349,113 @@
   border-color: var(--panel-border);
 }
 
-/* Height-aware hardware control scaling: zero clipping on 720px laptops, lush on 900px+ desktops */
+/* -------------------------------------------------------------------------- */
+/*  Dynamic Container-Queried Hardware Sizing (1280x720 laptop -> 4K display) */
+/* -------------------------------------------------------------------------- */
+
+.hw-module-body {
+  container-type: size;
+}
+
 .hw-scope-box {
-  height: 34px;
+  height: clamp(32px, 27cqh, 196px);
 }
+
 .hw-knob-hero {
-  width: 58px;
-  height: 58px;
+  width: clamp(50px, min(40cqh, 38cqw), 156px);
+  height: clamp(50px, min(40cqh, 38cqw), 156px);
 }
+
 .hw-knob-grid {
-  width: 39px;
-  height: 39px;
+  width: clamp(34px, min(20cqh, 27cqw), 114px);
+  height: clamp(34px, min(20cqh, 27cqw), 114px);
 }
+
+.hw-knob-stack {
+  width: clamp(24px, min(11cqh, 24cqw), 68px);
+  height: clamp(24px, min(11cqh, 24cqw), 68px);
+}
+
 .hw-fader-hero {
-  height: 88px;
+  height: clamp(72px, 46cqh, 285px);
 }
+
 .hw-fader-grid {
-  height: 56px;
+  height: clamp(56px, 32cqh, 200px);
 }
+
+.hw-meter-hero {
+  height: clamp(72px, 46cqh, 285px);
+}
+
+.hw-meter-grid {
+  height: clamp(48px, 26cqh, 148px);
+}
+
 .hw-vu-dial {
-  width: 136px;
-  height: 46px;
-}
-.hw-meter-seg-hero {
-  height: 3px;
-}
-.hw-meter-divider {
-  height: 70px;
-}
-.hw-controls-grid {
-  padding: 4px 8px;
-  row-gap: 4px;
+  width: clamp(124px, 74cqw, 300px);
+  height: clamp(40px, 21cqh, 134px);
 }
 
-@media (min-height: 780px) {
+.hw-control-label {
+  font-size: clamp(7.5px, 2.3cqmin, 10.5px);
+}
+
+.hw-control-readout {
+  font-size: clamp(8.5px, 2.6cqmin, 11.5px);
+}
+
+/* Compact 720p laptop viewport guard so 4-knob grids & VU meters never clip at <= 235px height */
+@container (max-height: 235px) {
   .hw-scope-box {
-    height: 58px;
-  }
-  .hw-knob-hero {
-    width: 74px;
-    height: 74px;
+    height: clamp(26px, 21cqh, 44px);
   }
   .hw-knob-grid {
-    width: 56px;
-    height: 56px;
+    width: clamp(28px, min(16cqh, 24cqw), 44px);
+    height: clamp(28px, min(16cqh, 24cqw), 44px);
   }
-  .hw-fader-hero {
-    height: 132px;
-  }
-  .hw-fader-grid {
-    height: 82px;
+  .hw-knob-stack {
+    width: clamp(20px, min(9.5cqh, 20cqw), 32px);
+    height: clamp(20px, min(9.5cqh, 20cqw), 32px);
   }
   .hw-vu-dial {
-    width: 164px;
-    height: 66px;
-  }
-  .hw-meter-seg-hero {
-    height: 4px;
-  }
-  .hw-meter-divider {
-    height: 100px;
-  }
-  .hw-controls-grid {
-    padding: 8px;
-    row-gap: 8px;
+    height: clamp(32px, 18cqh, 44px);
   }
 }
 
-@media (min-height: 860px) {
-  .hw-scope-box {
-    height: 74px;
-  }
-  .hw-knob-hero {
-    width: 86px;
-    height: 86px;
-  }
-  .hw-knob-grid {
-    width: 66px;
-    height: 66px;
-  }
-  .hw-fader-hero {
-    height: 168px;
-  }
-  .hw-fader-grid {
-    height: 98px;
-  }
-  .hw-vu-dial {
-    width: 186px;
-    height: 78px;
-  }
-  .hw-meter-seg-hero {
-    height: 5px;
-  }
-  .hw-meter-divider {
-    height: 122px;
-  }
+/* Machined recessed deck separating controls cleanly on big screens */
+.hw-control-deck {
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.14) 0%, rgba(0, 0, 0, 0.04) 100%);
+  border-top: 1px solid rgba(255, 255, 255, 0.04);
 }
 
-/* Machined vertical studio fader thumb */
+[data-skin="te-silver"] .hw-control-deck {
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.035) 0%, transparent 100%);
+  border-top: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+/* Machined vertical studio fader thumb with tactile concave grip */
 .fader-cap {
   background: linear-gradient(
     180deg,
     var(--fader-cap-top) 0%,
-    var(--fader-cap-mid) 46%,
-    var(--fader-cap-bot) 54%,
+    var(--fader-cap-mid) 44%,
+    var(--fader-cap-bot) 52%,
     var(--fader-cap-mid) 100%
   );
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.3),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.55),
-    0 3px 6px rgba(0, 0, 0, 0.5);
+    inset 0 1px 0 rgba(255, 255, 255, 0.36),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.62),
+    0 6px 12px rgba(0, 0, 0, 0.62);
+}
+
+/* Cast physical overhead studio light shadow under rotary knobs */
+.hw-knob-shadow {
+  filter: drop-shadow(0 7px 10px rgba(0, 0, 0, 0.56));
+}
+
+[data-skin="te-silver"] .hw-knob-shadow {
+  filter: drop-shadow(0 5px 8px rgba(30, 32, 38, 0.24));
 }
 
 @keyframes racksmith-patch-flash {
@@ -400,7 +468,7 @@
   100% {
     box-shadow:
       inset 0 1px 0 var(--panel-bevel-hi),
-      0 8px 22px -12px rgba(0, 0, 0, 0.55);
+      0 12px 28px -12px rgba(0, 0, 0, 0.68);
     transform: translateY(0);
   }
 }

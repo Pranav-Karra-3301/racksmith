@@ -150,6 +150,8 @@ const ID_HINT_PATTERNS: ReadonlyArray<readonly [RegExp, DspStageType]> = [
   [/hpf|highpass/, "highpass"],
   [/lpf|lowpass/, "lowpass"],
   [/reverb|hall|plate|verb/, "reverb"],
+  [/phaser|phase|stone|swirl/, "phaser"],
+  [/trem|autopan|pumper|sidechain|pulse/, "tremolo"],
   [/chorus|flang|shimmer|ensemble/, "chorus"],
   [/delay|echo|slap/, "delay"],
   [/radio|band/, "bandpass"],
@@ -364,6 +366,8 @@ function deriveStageHandles(stage: CompiledStageSpec): SpectrumEqHandle[] {
     case "delay":
     case "reverb":
     case "chorus":
+    case "phaser":
+    case "tremolo":
     case "lofi":
     case "gain":
       return [];
@@ -782,6 +786,25 @@ export function evaluateStageTransferCurveDb(freqHz: number, stage: CompiledStag
       }
       break;
     }
+    case "phaser": {
+      const mix = readNumParam(p, ["mix"], 62, 0, 100) / 100;
+      const fb = readNumParam(p, ["feedback"], 58, 0, 82) / 100;
+      const depth = readNumParam(p, ["depth"], 72, 0, 100) / 100;
+      if (mix > 0.04) {
+        const notches = [420, 1120, 2450];
+        for (const nhz of notches) {
+          const oct = Math.log2(Math.max(40, freqHz) / nhz);
+          db -= Math.exp(-(oct * oct) / 0.09) * mix * (2.8 + fb * 5.2) * (0.45 + depth * 0.55);
+        }
+      }
+      break;
+    }
+    case "tremolo": {
+      const mix = readNumParam(p, ["mix"], 75, 0, 100) / 100;
+      const depth = readNumParam(p, ["depth"], 58, 0, 100) / 100;
+      db -= mix * depth * 1.6;
+      break;
+    }
     case "gain":
       db += readNumParam(p, ["gain", "outputGain"], 0, -18, 15) * 0.45;
       break;
@@ -803,7 +826,15 @@ export function evaluateCompiledTransferCurveDb(freqHz: number, graph: CompiledG
   return clamp(db, -34, 18);
 }
 
-const CREATIVE_STAGE_SET = new Set<DspStageType>(["bandpass", "delay", "reverb", "chorus", "lofi"]);
+const CREATIVE_STAGE_SET = new Set<DspStageType>([
+  "bandpass",
+  "delay",
+  "reverb",
+  "chorus",
+  "phaser",
+  "tremolo",
+  "lofi",
+]);
 
 export function isCreativeFxGraph(graph: CompiledGraphSpec): boolean {
   const active = graph.stages.filter((s) => !s.bypassed && !s.unsupported);
@@ -850,6 +881,8 @@ export function summarizeCreativeTopology(graph: CompiledGraphSpec): CreativeTop
 
   const find = (t: DspStageType) => active.find((s) => s.stageType === t);
   const reverb = find("reverb");
+  const phaser = find("phaser");
+  const tremolo = find("tremolo");
   const chorus = find("chorus");
   const delay = find("delay");
   const lofi = find("lofi");
@@ -857,7 +890,11 @@ export function summarizeCreativeTopology(graph: CompiledGraphSpec): CreativeTop
   const sat = find("saturator");
 
   let fxTag = "CREATIVE FX";
-  if (reverb)
+  if (phaser)
+    fxTag = `PHASER ${readNumParam(phaser.params, ["rate", "freq"], 0.45, 0.06, 6).toFixed(2)}Hz`;
+  else if (tremolo)
+    fxTag = `${readNumParam(tremolo.params, ["stereo"], 50, 0, 100) <= 20 ? "PUMP" : "AUTOPAN"} ${readNumParam(tremolo.params, ["rate", "freq"], 2.0, 0.25, 12).toFixed(1)}Hz`;
+  else if (reverb)
     fxTag = `REVERB ${readNumParam(reverb.params, ["decay", "size", "time"], 2.2, 0.3, 6).toFixed(1)}s`;
   else if (chorus)
     fxTag = `CHORUS ${readNumParam(chorus.params, ["rate", "freq"], 1.2, 0.1, 6).toFixed(1)}Hz`;

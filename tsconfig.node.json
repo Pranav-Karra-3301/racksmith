@@ -18,5 +18,5 @@
     "noFallthroughCasesInSwitch": true,
     "resolveJsonModule": true
   },
-  "include": ["vite.config.ts", "vitest.config.ts", "worker/**/*.ts", "src/server/**/*.ts", "src/lib/prompt-options.ts", "src/lib/rack-presets.ts", "src/lib/rack-schema.ts"]
+  "include": ["vite.config.ts", "vitest.config.ts", "worker/**/*.ts", "src/server/**/*.ts", "src/lib/dsp-playbook.ts", "src/lib/prompt-options.ts", "src/lib/rack-presets.ts", "src/lib/rack-schema.ts"]
 }

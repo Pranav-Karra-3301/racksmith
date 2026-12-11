@@ -668,6 +668,121 @@ function instantiateStage(
       });
     }
 
+    case "phaser": {
+      // Classic 4-stage cascading analog allpass phaser (EHX Small Stone / French-Touch swirl)
+      const { dryPath, wetPath } = makeDryWetBus(ctx, input, bypassWet, nodes);
+      const sumIn = ctx.createGain();
+      const baseFreqs = [390, 720, 1340, 2460] as const;
+      const allpasses = baseFreqs.map((f) => {
+        const ap = ctx.createBiquadFilter();
+        ap.type = "allpass";
+        ap.frequency.value = f;
+        ap.Q.value = 1.15;
+        return ap;
+      });
+      const fbGain = ctx.createGain();
+      fbGain.gain.value = 0.52;
+
+      const lfo = ctx.createOscillator();
+      lfo.type = "sine";
+      const depthGains = baseFreqs.map(() => ctx.createGain());
+
+      input.connect(sumIn);
+      const firstAp = allpasses[0];
+      const lastAp = allpasses[allpasses.length - 1];
+      if (firstAp && lastAp) {
+        sumIn.connect(firstAp);
+        for (let i = 0; i < allpasses.length - 1; i++) {
+          const a = allpasses[i];
+          const b = allpasses[i + 1];
+          if (a && b) a.connect(b);
+        }
+        lastAp.connect(fbGain);
+        fbGain.connect(sumIn);
+        lastAp.connect(wetPath);
+      }
+      for (let i = 0; i < allpasses.length; i++) {
+        const dg = depthGains[i];
+        const ap = allpasses[i];
+        if (dg && ap) {
+          lfo.connect(dg);
+          dg.connect(ap.frequency);
+        }
+      }
+
+      lfo.start(0);
+      sources.push(lfo);
+      nodes.push(sumIn, fbGain, ...allpasses, ...depthGains);
+
+      return makeRuntime((st, now, imm) => {
+        setBypassMix(st.bypassed, now, imm);
+        const rate = readNumParam(st.params, ["rate", "freq", "speed"], 0.45, 0.06, 6.0);
+        const depth = readNumParam(st.params, ["depth", "width"], 72, 0, 100) / 100;
+        const fb = readNumParam(st.params, ["feedback", "resonance"], 58, 0, 82) / 100;
+        const mix = readNumParam(st.params, ["mix"], 62, 0, 100) / 100;
+        setSmooth(lfo.frequency, rate, now, imm, 0.03);
+        setSmooth(fbGain.gain, st.bypassed ? 0 : fb * 0.78, now, imm, 0.025);
+        for (let i = 0; i < allpasses.length; i++) {
+          const ap = allpasses[i];
+          const dg = depthGains[i];
+          const base = baseFreqs[i] ?? 720;
+          if (ap && dg) {
+            setSmooth(ap.frequency, base, now, imm, 0.025);
+            setSmooth(ap.Q, 0.85 + fb * 1.45, now, imm, 0.025);
+            setSmooth(dg.gain, base * 0.62 * depth, now, imm, 0.025);
+          }
+        }
+        // Keep dry + phase-shifted wet blended so deep allpass cancellation notches stay vivid at 100% mix
+        setSmooth(dryPath.gain, 1 - mix * 0.48, now, imm);
+        setSmooth(wetPath.gain, mix * 0.56, now, imm);
+      });
+    }
+
+    case "tremolo": {
+      // Dual-mode stereo modulator: stereo=0% => French-Touch sidechain pump; stereo=100% => 180° psychedelic autopan
+      const { dryPath, wetPath } = makeDryWetBus(ctx, input, bypassWet, nodes);
+      const splitter = ctx.createChannelSplitter(2);
+      const merger = ctx.createChannelMerger(2);
+      const gainL = ctx.createGain();
+      const gainR = ctx.createGain();
+      const lfo = ctx.createOscillator();
+      lfo.type = "sine";
+      const lfoDepthL = ctx.createGain();
+      const lfoDepthR = ctx.createGain();
+
+      input.connect(splitter);
+      splitter.connect(gainL, 0);
+      splitter.connect(gainR, 1);
+      lfo.connect(lfoDepthL);
+      lfo.connect(lfoDepthR);
+      lfoDepthL.connect(gainL.gain);
+      lfoDepthR.connect(gainR.gain);
+      gainL.connect(merger, 0, 0);
+      gainR.connect(merger, 0, 1);
+      merger.connect(wetPath);
+
+      lfo.start(0);
+      sources.push(lfo);
+      nodes.push(splitter, merger, gainL, gainR, lfoDepthL, lfoDepthR);
+
+      return makeRuntime((st, now, imm) => {
+        setBypassMix(st.bypassed, now, imm);
+        const rate = readNumParam(st.params, ["rate", "freq", "speed"], 2.0, 0.25, 12.0);
+        const depth = readNumParam(st.params, ["depth"], 58, 0, 100) / 100;
+        const stereo = readNumParam(st.params, ["stereo", "width"], 50, 0, 100) / 100;
+        const mix = readNumParam(st.params, ["mix"], 75, 0, 100) / 100;
+        const swing = depth * 0.44;
+        const center = 1 - swing;
+        setSmooth(lfo.frequency, rate, now, imm, 0.025);
+        setSmooth(gainL.gain, center, now, imm, 0.02);
+        setSmooth(gainR.gain, center, now, imm, 0.02);
+        setSmooth(lfoDepthL.gain, swing, now, imm, 0.025);
+        setSmooth(lfoDepthR.gain, swing * (1 - 2 * stereo), now, imm, 0.025);
+        setSmooth(dryPath.gain, 1 - mix, now, imm);
+        setSmooth(wetPath.gain, mix, now, imm);
+      });
+    }
+
     case "lofi": {
       const { dryPath, wetPath } = makeDryWetBus(ctx, input, bypassWet, nodes);
       const preGain = ctx.createGain();

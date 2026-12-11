@@ -109,6 +109,7 @@ export function App() {
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [hasPlayedDemo, setHasPlayedDemo] = useState<boolean>(Boolean(initialShared));
   const [rawBypass, setRawBypass] = useState<boolean>(false);
+  const [demoRevealSecLeft, setDemoRevealSecLeft] = useState<number | null>(null);
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [isDraggingFile, setIsDraggingFile] = useState<boolean>(false);
   const [statusToast, setStatusToast] = useState<string | null>(null);
@@ -362,16 +363,30 @@ export function App() {
     if (!isPlaying) return;
     const id = window.setInterval(() => {
       const cue = autoEngageAtSecRef.current;
-      if (cue === null) return;
-      if (dspEngine.getTelemetry().currentTime >= cue) {
+      if (cue === null) {
+        setDemoRevealSecLeft((prev) => (prev === null ? prev : null));
+        return;
+      }
+      const remaining = cue - dspEngine.getTelemetry().currentTime;
+      if (remaining <= 0) {
         autoEngageAtSecRef.current = null;
+        setDemoRevealSecLeft(null);
         setRawBypass(false);
         dspEngine.setBypass(false);
         showToast("Rack engaged — press [B] anytime to compare Raw vs Processed");
+      } else {
+        setDemoRevealSecLeft(remaining);
       }
-    }, 60);
+    }, 80);
     return () => window.clearInterval(id);
   }, [isPlaying, showToast]);
+
+  const handleEngageNow = useCallback(() => {
+    autoEngageAtSecRef.current = null;
+    setDemoRevealSecLeft(null);
+    setRawBypass(false);
+    dspEngine.setBypass(false);
+  }, []);
 
   const handleTogglePlay = useCallback(async () => {
     if (!isPlaying && !hasPlayedDemo && activeClipId === "podcast-mic" && !isCreativeRack) {
@@ -380,6 +395,7 @@ export function App() {
       dspEngine.setBypass(true);
       dspEngine.seek(0);
       autoEngageAtSecRef.current = 6.35;
+      setDemoRevealSecLeft(6.35);
       showToast("Playing raw mic — studio rack engages at 6.4s (press [B] anytime)");
     } else {
       setHasPlayedDemo(true);
@@ -391,6 +407,7 @@ export function App() {
 
   const handleToggleBypass = useCallback(() => {
     autoEngageAtSecRef.current = null;
+    setDemoRevealSecLeft(null);
     setRawBypass((prev) => {
       const next = !prev;
       dspEngine.setBypass(next);
@@ -647,10 +664,9 @@ export function App() {
       setDurationSec(loaded.duration);
       setFaultPins(last.faultPins);
     } else {
-      const demoId: DemoClipId =
-        last.clipId === "bedroom-acoustic" || last.clipId === "raw-synth-arp"
-          ? last.clipId
-          : "podcast-mic";
+      const demoId: DemoClipId = DEMO_CLIPS.some((c) => c.id === last.clipId)
+        ? (last.clipId as DemoClipId)
+        : "podcast-mic";
       const meta = DEMO_CLIPS.find((c) => c.id === demoId) ?? null;
       const loaded = dspEngine.loadDemoClip(demoId);
       setActiveClipId(demoId);
@@ -952,11 +968,15 @@ export function App() {
       registerVarSetter,
       activeStageId,
       skin,
+      demoRevealSecLeft,
+      onEngageNow: handleEngageNow,
     }),
     [
       activeStageId,
       compiledGraph,
       declaredDefaults,
+      demoRevealSecLeft,
+      handleEngageNow,
       isPlaying,
       isStreaming,
       liveNodeCount,
@@ -1255,8 +1275,8 @@ export function App() {
       {/* Main Studio Body + Optional Inspector Drawer */}
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row lg:overflow-hidden">
         <main className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 p-2.5 lg:overflow-hidden">
-          {/* Top Deck: Responsive Stack on Mobile/Tablet, Clean Side-by-Side on Laptop/Desktop */}
-          <section className="rack-faceplate shrink-0 border p-2.5 lg:h-[228px] 2xl:h-[268px]">
+          {/* Top Deck: Responsive Stack on Mobile/Tablet, Dynamic 31vh Side-by-Side on Laptop/Desktop */}
+          <section className="rack-faceplate studio-top-deck shrink-0 border p-2.5">
             <div className="flex h-full min-h-0 flex-col gap-2.5 lg:grid lg:grid-cols-[260px_minmax(0,1fr)]">
               {/* Transport, A/B Bypass, Audio Source Bus, Mic Record / Load / Export */}
               <div data-tour="transport" className="flex min-h-0 flex-col justify-between gap-1.5">
@@ -1311,8 +1331,8 @@ export function App() {
                   </button>
                 </div>
 
-                {/* Source Audio Bus */}
-                <div className="rack-well flex min-h-0 flex-1 flex-col justify-center gap-1 border p-1.5">
+                {/* Source Audio Bus (scrollable cleanly for all 5 clips + generated beats) */}
+                <div className="rack-well notes-scroll flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto border p-1.5">
                   {generatedGrooveMeta && (
                     <button
                       type="button"

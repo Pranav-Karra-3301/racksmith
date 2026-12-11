@@ -44,6 +44,8 @@ const STAGE_LABEL: Record<DspStageType, string> = {
   delay: "FEEDBACK DELAY",
   reverb: "HALL REVERB",
   chorus: "BBD CHORUS",
+  phaser: "4-STG PHASER",
+  tremolo: "PUMP / PAN",
   lofi: "LO-FI DECK",
   gain: "GAIN BUS",
 };
@@ -90,13 +92,20 @@ function extractBindingVarName(rawValue: unknown): string | null {
 
 const KNOB_TICKS = Array.from({ length: 13 }, (_, idx) => {
   const deg = -135 + (idx / 12) * 270;
-  const p1 = polarToCartesian(44, 44, 38.5, deg);
-  const p2 = polarToCartesian(44, 44, idx % 3 === 0 ? 42.5 : 41, deg);
+  const p1 = polarToCartesian(46, 46, 40.5, deg);
+  const p2 = polarToCartesian(46, 46, idx % 3 === 0 ? 45 : 43.2, deg);
   return { id: `tick-${idx}`, x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, major: idx % 3 === 0 };
 });
 
+const KNOB_FLUTES = Array.from({ length: 24 }, (_, idx) => {
+  const deg = idx * 15;
+  const p1 = polarToCartesian(46, 46, 25.5, deg);
+  const p2 = polarToCartesian(46, 46, 28.4, deg);
+  return { id: `flute-${idx}`, x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y };
+});
+
 /* -------------------------------------------------------------------------- */
-/*  Auto-Scaled Machined Rotary Hardware Encoder (Knob)                       */
+/*  3D Knurled Machined Rotary Hardware Encoder (Container-Queried Knob)      */
 /* -------------------------------------------------------------------------- */
 
 function RotaryKnobView({
@@ -118,8 +127,8 @@ function RotaryKnobView({
 }) {
   const uid = useId();
   const field = useStateField(param, rawValue);
-  const { accent, bypassed, controlCount } = useModuleVisual();
-  const { patchedIds, declaredDefaults, rawBypass, registerVarSetter, skin } = useRackRuntime();
+  const { accent, bypassed, controlCount, splitFader } = useModuleVisual();
+  const { patchedIds, declaredDefaults, registerVarSetter, skin } = useRackRuntime();
 
   const varName = useMemo(() => extractBindingVarName(rawValue), [rawValue]);
   const isPatched = Boolean(varName && patchedIds.has(varName));
@@ -161,8 +170,8 @@ function RotaryKnobView({
 
   const pal = SKIN_BY_ID[skin].canvas;
   const tokens = ACCENT_TOKENS[accent] ?? ACCENT_TOKENS.amber;
-  const dimmed = bypassed || rawBypass;
-  const arcColor = dimmed
+  // IMPORTANT: Only desaturate to gray when THIS module is individually bypassed (never on global rawBypass!)
+  const arcColor = bypassed
     ? "#5b606e"
     : pal.winampBars
       ? pal.scopeWave
@@ -171,7 +180,8 @@ function RotaryKnobView({
         : tokens.hex;
 
   const isHero = controlCount <= 2;
-  const sizeCls = isHero ? "hw-knob-hero" : "hw-knob-grid";
+  const isThreeStack = splitFader && controlCount >= 4;
+  const sizeCls = isHero ? "hw-knob-hero" : isThreeStack ? "hw-knob-stack" : "hw-knob-grid";
 
   const startDrag = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -221,8 +231,8 @@ function RotaryKnobView({
     }
   };
 
-  const pointerTip = polarToCartesian(44, 44, 21, valueAngle);
-  const pointerBase = polarToCartesian(44, 44, 9, valueAngle);
+  const pointerTip = polarToCartesian(46, 46, 22, valueAngle);
+  const pointerBase = polarToCartesian(46, 46, 9, valueAngle);
 
   return (
     <div className="group flex flex-col items-center justify-center select-none">
@@ -242,15 +252,20 @@ function RotaryKnobView({
         title={`${label} — drag vertically (Shift = fine, double-click = reset)`}
         className={`relative flex ${sizeCls} touch-none cursor-ns-resize items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70`}
       >
-        <svg aria-hidden="true" viewBox="0 0 88 88" className="h-full w-full overflow-visible">
+        <svg aria-hidden="true" viewBox="0 0 92 92" className="h-full w-full overflow-visible">
           <defs>
-            <radialGradient id={`cap-${uid}`} cx="36%" cy="30%" r="72%">
+            <radialGradient id={`skirt-${uid}`} cx="40%" cy="32%" r="70%">
+              <stop offset="0%" stopColor={pal.knobRim} />
+              <stop offset="100%" stopColor={pal.knobCapLo} />
+            </radialGradient>
+            <radialGradient id={`cap-${uid}`} cx="34%" cy="28%" r="72%">
               <stop offset="0%" stopColor={pal.knobCapHi} />
+              <stop offset="65%" stopColor={pal.knobCapLo} />
               <stop offset="100%" stopColor={pal.knobCapLo} />
             </radialGradient>
           </defs>
 
-          {/* Outer calibration tick marks */}
+          {/* Outer calibration tick ring */}
           {KNOB_TICKS.map((t) => (
             <line
               key={t.id}
@@ -259,73 +274,94 @@ function RotaryKnobView({
               x2={t.x2}
               y2={t.y2}
               stroke={pal.knobTick}
-              strokeWidth={t.major ? 1.5 : 1}
+              strokeWidth={t.major ? 1.6 : 1}
               strokeLinecap="round"
             />
           ))}
 
+          {/* Recessed LED collar groove */}
           <path
-            d={describeArc(44, 44, 33, startAngle, endAngle)}
+            d={describeArc(46, 46, 35.5, startAngle, endAngle)}
             fill="none"
             stroke={pal.knobTrack}
-            strokeWidth="4.5"
+            strokeWidth="4.8"
             strokeLinecap="round"
           />
 
+          {/* Glowing active arc */}
           {Math.abs(valueAngle - zeroAngle) > 1.5 && (
             <path
               d={describeArc(
-                44,
-                44,
-                33,
+                46,
+                46,
+                35.5,
                 Math.min(zeroAngle, valueAngle),
                 Math.max(zeroAngle, valueAngle),
               )}
               fill="none"
               stroke={arcColor}
-              strokeWidth="4.5"
+              strokeWidth="4.8"
               strokeLinecap="round"
+              style={{
+                filter: bypassed ? "none" : `drop-shadow(0 0 4px ${arcColor})`,
+              }}
             />
           )}
 
-          {/* Machined knob skirt & cap */}
-          <circle
-            cx="44"
-            cy="44"
-            r="26"
-            fill={`url(#cap-${uid})`}
-            stroke={dragging ? arcColor : isPatched ? "#34d399" : pal.knobRim}
-            strokeWidth={dragging || isPatched ? "2" : "1.25"}
-          />
-          <circle
-            cx="44"
-            cy="44"
-            r="21.5"
-            fill="none"
-            stroke={pal.isLight ? "rgba(255,255,255,0.65)" : "rgba(255,255,255,0.08)"}
-            strokeWidth="1"
-          />
-          <line
-            x1={pointerBase.x}
-            y1={pointerBase.y}
-            x2={pointerTip.x}
-            y2={pointerTip.y}
-            stroke={dimmed ? "#848996" : pal.knobPointer}
-            strokeWidth="2.8"
-            strokeLinecap="round"
-          />
+          {/* 3D cast-shadow machined body + fluted grip skirt */}
+          <g className="hw-knob-shadow">
+            <circle
+              cx="46"
+              cy="46"
+              r="29"
+              fill={`url(#skirt-${uid})`}
+              stroke={dragging ? arcColor : isPatched ? "#34d399" : pal.knobRim}
+              strokeWidth={dragging || isPatched ? "2" : "1.2"}
+            />
+            {KNOB_FLUTES.map((f) => (
+              <line
+                key={f.id}
+                x1={f.x1}
+                y1={f.y1}
+                x2={f.x2}
+                y2={f.y2}
+                stroke={pal.isLight ? "rgba(0,0,0,0.16)" : "rgba(0,0,0,0.52)"}
+                strokeWidth="1.2"
+                strokeLinecap="round"
+              />
+            ))}
+            {/* Brushed top aluminum cap */}
+            <circle
+              cx="46"
+              cy="46"
+              r="23.5"
+              fill={`url(#cap-${uid})`}
+              stroke={pal.isLight ? "rgba(255,255,255,0.8)" : "rgba(255,255,255,0.14)"}
+              strokeWidth="1.1"
+            />
+            {/* Engraved pointer indicator */}
+            <line
+              x1={pointerBase.x}
+              y1={pointerBase.y}
+              x2={pointerTip.x}
+              y2={pointerTip.y}
+              stroke={bypassed ? "#848996" : pal.knobPointer}
+              strokeWidth="3.2"
+              strokeLinecap="round"
+            />
+          </g>
         </svg>
       </div>
 
-      <span className="hw-text-secondary mt-0.5 max-w-[92px] truncate text-center text-[8.5px] font-semibold tracking-[0.09em] uppercase">
+      <span className="hw-text-secondary hw-control-label mt-1 max-w-[106px] truncate text-center font-semibold tracking-[0.09em] uppercase">
         {label}
       </span>
       <span
-        className={`font-mono-tech mt-0.5 rounded border px-1.5 py-[1px] text-[9.5px] font-medium leading-tight ${
+        className={`font-mono-tech hw-control-readout mt-0.5 rounded border px-1.5 py-[1px] font-medium leading-tight ${
           dragging
-            ? "border-amber-400/70 bg-amber-500/18 text-amber-400"
+            ? "border-amber-400/75 bg-amber-500/18 text-amber-400"
             : isPatched
-              ? "border-emerald-400/70 bg-emerald-500/18 text-emerald-400"
+              ? "border-emerald-400/75 bg-emerald-500/18 text-emerald-400"
               : "rack-well hw-text-primary"
         }`}
       >
@@ -336,10 +372,20 @@ function RotaryKnobView({
 }
 
 /* -------------------------------------------------------------------------- */
-/*  Machined Vertical Studio Channel Fader (First-Class OpenUI Fader)         */
+/*  Full-Throw Console Studio Fader with Printed dB / % Scale                 */
 /* -------------------------------------------------------------------------- */
 
-const FADER_TICKS = [0, 20, 40, 50, 60, 80, 100] as const;
+const FADER_TICKS = [0, 12.5, 25, 37.5, 50, 62.5, 75, 87.5, 100] as const;
+
+function getFaderScaleLabels(min: number, max: number, unit: string): readonly string[] {
+  if (unit === "dB" && min < 0 && max > 0) {
+    return [`+${Math.round(max)}`, "+6", "0", "-6", `${Math.round(min)}`];
+  }
+  const mid = Math.round((min + max) / 2);
+  const q1 = Math.round(min + (max - min) * 0.75);
+  const q3 = Math.round(min + (max - min) * 0.25);
+  return [`${Math.round(max)}`, `${q1}`, `${mid}`, `${q3}`, `${Math.round(min)}`];
+}
 
 function VerticalFaderView({
   param,
@@ -349,6 +395,7 @@ function VerticalFaderView({
   max,
   step,
   rawValue,
+  fullHeight = false,
 }: {
   param: string;
   label: string;
@@ -357,10 +404,11 @@ function VerticalFaderView({
   max: number;
   step: number;
   rawValue: unknown;
+  fullHeight?: boolean;
 }) {
   const field = useStateField(param, rawValue);
-  const { accent, bypassed, controlCount } = useModuleVisual();
-  const { patchedIds, declaredDefaults, rawBypass, registerVarSetter, skin } = useRackRuntime();
+  const { accent, bypassed, controlCount, splitFader } = useModuleVisual();
+  const { patchedIds, declaredDefaults, registerVarSetter, skin } = useRackRuntime();
 
   const varName = useMemo(() => extractBindingVarName(rawValue), [rawValue]);
   const isPatched = Boolean(varName && patchedIds.has(varName));
@@ -396,8 +444,7 @@ function VerticalFaderView({
   const norm = (currentVal - safeMin) / (safeMax - safeMin);
   const pal = SKIN_BY_ID[skin].canvas;
   const tokens = ACCENT_TOKENS[accent] ?? ACCENT_TOKENS.amber;
-  const dimmed = bypassed || rawBypass;
-  const fillColor = dimmed
+  const fillColor = bypassed
     ? "#5b606e"
     : pal.winampBars
       ? pal.scopeWave
@@ -405,15 +452,19 @@ function VerticalFaderView({
         ? "#ff5500"
         : tokens.hex;
 
-  const isHero = controlCount <= 2;
-  const trackHeightCls = isHero ? "hw-fader-hero" : "hw-fader-grid";
+  const isTall = fullHeight || splitFader || controlCount <= 2;
+  const trackHeightCls = isTall ? "hw-fader-hero" : "hw-fader-grid";
+  const scaleLabels = useMemo(
+    () => getFaderScaleLabels(safeMin, safeMax, unit),
+    [safeMin, safeMax, unit],
+  );
 
   const updateFromClientY = (clientY: number) => {
     const el = trackRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const pad = 12;
-    const usable = Math.max(12, rect.height - pad * 2);
+    const pad = 14;
+    const usable = Math.max(14, rect.height - pad * 2);
     const yNorm = 1 - clampVal((clientY - (rect.top + pad)) / usable, 0, 1);
     const next = quantize(safeMin + yNorm * (safeMax - safeMin), safeMin, safeMax, safeStep);
     if (next !== currentVal) field.setValue(next);
@@ -460,81 +511,96 @@ function VerticalFaderView({
 
   return (
     <div className="flex flex-col items-center justify-center select-none">
-      <div
-        ref={trackRef}
-        role="slider"
-        tabIndex={0}
-        aria-label={label}
-        aria-orientation="vertical"
-        aria-valuemin={safeMin}
-        aria-valuemax={safeMax}
-        aria-valuenow={currentVal}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
-        onDoubleClick={() => field.setValue(defaultResetVal)}
-        onKeyDown={handleKeyDown}
-        title={`${label} fader — drag vertically (double-click to reset)`}
-        className={`relative flex ${trackHeightCls} w-[48px] touch-none cursor-ns-resize items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70`}
-      >
-        {/* Calibration ticks flanking the rail */}
-        <div className="pointer-events-none absolute inset-y-[12px] inset-x-0 flex flex-col justify-between">
-          {FADER_TICKS.map((t) => (
-            <div key={`ft-${t}`} className="flex items-center justify-between px-1">
-              <span
-                className={`block h-px ${t === 50 ? "w-2.5 opacity-70" : "w-1.5 opacity-35"}`}
-                style={{ backgroundColor: pal.knobTick }}
-              />
-              <span
-                className={`block h-px ${t === 50 ? "w-2.5 opacity-70" : "w-1.5 opacity-35"}`}
-                style={{ backgroundColor: pal.knobTick }}
-              />
-            </div>
-          ))}
-        </div>
+      <div className="flex items-stretch gap-1">
+        {/* Printed dB / % console calibration markings beside tall faders */}
+        {isTall && (
+          <div className="font-mono-tech hw-text-muted pointer-events-none hidden flex-col justify-between py-[10px] text-right text-[7.5px] leading-none opacity-75 sm:flex">
+            {scaleLabels.map((lbl, idx) => (
+              <span key={`${lbl}-${idx === 2 ? "mid" : idx}`}>{lbl}</span>
+            ))}
+          </div>
+        )}
 
-        {/* Recessed fader slot */}
         <div
-          className="relative h-[calc(100%-16px)] w-[8px] overflow-hidden rounded-full border"
-          style={{
-            backgroundColor: "var(--fader-slot)",
-            borderColor: "var(--well-border)",
-          }}
+          ref={trackRef}
+          role="slider"
+          tabIndex={0}
+          aria-label={label}
+          aria-orientation="vertical"
+          aria-valuemin={safeMin}
+          aria-valuemax={safeMax}
+          aria-valuenow={currentVal}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          onDoubleClick={() => field.setValue(defaultResetVal)}
+          onKeyDown={handleKeyDown}
+          title={`${label} fader — drag vertically (double-click to reset)`}
+          className={`relative flex ${trackHeightCls} w-[52px] touch-none cursor-ns-resize items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70`}
         >
+          {/* Calibration ticks flanking the rail */}
+          <div className="pointer-events-none absolute inset-y-[14px] inset-x-0 flex flex-col justify-between">
+            {FADER_TICKS.map((t) => (
+              <div key={`ft-${t}`} className="flex items-center justify-between px-1">
+                <span
+                  className={`block h-px ${t === 50 ? "w-3 opacity-85" : t % 25 === 0 ? "w-2 opacity-55" : "w-1.5 opacity-30"}`}
+                  style={{ backgroundColor: pal.knobTick }}
+                />
+                <span
+                  className={`block h-px ${t === 50 ? "w-3 opacity-85" : t % 25 === 0 ? "w-2 opacity-55" : "w-1.5 opacity-30"}`}
+                  style={{ backgroundColor: pal.knobTick }}
+                />
+              </div>
+            ))}
+          </div>
+
+          {/* Recessed fader slot */}
           <div
-            className="absolute right-0 bottom-0 left-0 rounded-full transition-[background-color]"
+            className="relative h-[calc(100%-16px)] w-[9px] overflow-hidden rounded-full border shadow-inner"
             style={{
-              height: `${Math.round(norm * 100)}%`,
-              backgroundColor: fillColor,
-              opacity: dimmed ? 0.35 : 0.78,
+              backgroundColor: "var(--fader-slot)",
+              borderColor: "var(--well-border)",
             }}
-          />
-        </div>
+          >
+            <div
+              className="absolute right-0 bottom-0 left-0 rounded-full"
+              style={{
+                height: `${Math.round(norm * 100)}%`,
+                backgroundColor: fillColor,
+                opacity: bypassed ? 0.35 : 0.85,
+                boxShadow: bypassed ? "none" : `0 0 8px ${fillColor}`,
+              }}
+            />
+          </div>
 
-        {/* Machined concave fader cap */}
-        <div
-          className={`fader-cap pointer-events-none absolute left-1/2 flex h-[22px] w-[30px] -translate-x-1/2 translate-y-1/2 items-center justify-center rounded-[3px] border ${
-            dragging ? "border-amber-400" : isPatched ? "border-emerald-400" : "hw-border"
-          }`}
-          style={{ bottom: `calc(12px + (100% - 24px) * ${norm.toFixed(4)})` }}
-        >
-          <span
-            className="h-[2px] w-[20px] rounded-full"
-            style={{ backgroundColor: dimmed ? "#6c7280" : "var(--fader-line)" }}
-          />
+          {/* Machined concave studio fader cap */}
+          <div
+            className={`fader-cap pointer-events-none absolute left-1/2 flex h-[24px] w-[34px] -translate-x-1/2 translate-y-1/2 items-center justify-center rounded-[3px] border ${
+              dragging ? "border-amber-400" : isPatched ? "border-emerald-400" : "hw-border"
+            }`}
+            style={{ bottom: `calc(14px + (100% - 28px) * ${norm.toFixed(4)})` }}
+          >
+            <span
+              className="h-[2.5px] w-[22px] rounded-full"
+              style={{
+                backgroundColor: bypassed ? "#6c7280" : "var(--fader-line)",
+                boxShadow: bypassed ? "none" : `0 0 6px ${fillColor}`,
+              }}
+            />
+          </div>
         </div>
       </div>
 
-      <span className="hw-text-secondary mt-1 max-w-[84px] truncate text-center text-[8.5px] font-semibold tracking-[0.09em] uppercase">
+      <span className="hw-text-secondary hw-control-label mt-1 max-w-[92px] truncate text-center font-semibold tracking-[0.09em] uppercase">
         {label}
       </span>
       <span
-        className={`font-mono-tech mt-0.5 rounded border px-1.5 py-[1px] text-[9.5px] font-medium leading-tight ${
+        className={`font-mono-tech hw-control-readout mt-0.5 rounded border px-1.5 py-[1px] font-medium leading-tight ${
           dragging
-            ? "border-amber-400/70 bg-amber-500/18 text-amber-400"
+            ? "border-amber-400/75 bg-amber-500/18 text-amber-400"
             : isPatched
-              ? "border-emerald-400/70 bg-emerald-500/18 text-emerald-400"
+              ? "border-emerald-400/75 bg-emerald-500/18 text-emerald-400"
               : "rack-well hw-text-primary"
         }`}
       >
@@ -563,11 +629,10 @@ function ToggleSwitchView({
 }) {
   const field = useStateField(param, rawValue);
   const { bypassed } = useModuleVisual();
-  const { patchedIds, rawBypass } = useRackRuntime();
+  const { patchedIds } = useRackRuntime();
   const varName = useMemo(() => extractBindingVarName(rawValue), [rawValue]);
   const isPatched = Boolean(varName && patchedIds.has(varName));
   const isOn = Boolean(field.value);
-  const dimmed = bypassed || rawBypass;
 
   return (
     <div className="flex flex-col items-center justify-center gap-1 select-none">
@@ -576,24 +641,26 @@ function ToggleSwitchView({
         role="switch"
         aria-checked={isOn}
         onClick={() => field.setValue(!isOn)}
-        className={`hw-button flex h-[34px] min-w-[76px] cursor-pointer items-center justify-center gap-1.5 border px-2.5 transition-all ${
+        className={`hw-button flex h-[36px] min-w-[82px] cursor-pointer items-center justify-center gap-1.5 border px-3 transition-all ${
           isPatched
             ? "border-emerald-400/80"
-            : isOn && !dimmed
+            : isOn && !bypassed
               ? "border-amber-400/65"
               : "hw-border"
         }`}
       >
         <span
           className={`h-2 w-2 rounded-full ${
-            isOn && !dimmed ? "bg-amber-400 shadow-[0_0_8px_rgba(245,158,11,0.9)]" : "bg-[#565c6a]"
+            isOn && !bypassed
+              ? "bg-amber-400 shadow-[0_0_8px_rgba(245,158,11,0.9)]"
+              : "bg-[#565c6a]"
           }`}
         />
         <span className="font-mono-tech hw-text-primary text-[9.5px] font-semibold tracking-wider uppercase">
           {isOn ? onLabel : offLabel}
         </span>
       </button>
-      <span className="hw-text-secondary max-w-[84px] truncate text-center text-[8.5px] font-semibold tracking-[0.09em] uppercase">
+      <span className="hw-text-secondary hw-control-label max-w-[92px] truncate text-center font-semibold tracking-[0.09em] uppercase">
         {label}
       </span>
     </div>
@@ -601,7 +668,7 @@ function ToggleSwitchView({
 }
 
 /* -------------------------------------------------------------------------- */
-/*  Backlit Curved Analog VU Needle Meter (for Compressor Gain Reduction)     */
+/*  Backlit Curved Analog VU Needle Meter (LA-2A Style with Glass Sheen)      */
 /* -------------------------------------------------------------------------- */
 
 const VU_MARKS = [
@@ -627,15 +694,12 @@ function AnalogVuMeter({ label }: { label: string }) {
     const tick = () => {
       const { bypassed: byp, stageId: sid, rawBypass: raw } = ctxRef.current;
       const tel = dspEngine.getTelemetry();
-      const dimmed = byp || raw;
-      const rawGr = tel.isPlaying && !dimmed ? (tel.stageGrDb[sid] ?? tel.gainReductionDb) : 0;
+      const rawGr = tel.isPlaying && !byp && !raw ? (tel.stageGrDb[sid] ?? tel.gainReductionDb) : 0;
 
-      // Physically damped analog needle ballistics (fast attack, smooth VU release)
       const prev = smoothGrRef.current;
       const next = rawGr > prev ? prev + (rawGr - prev) * 0.42 : prev + (rawGr - prev) * 0.14;
       smoothGrRef.current = next;
 
-      // 0 dB rests at +40° (right); -18 dB deflects left to -42°
       const norm = clampVal(next / 18, 0, 1);
       const deg = 40 - norm * 82;
       if (needleRef.current) {
@@ -651,40 +715,36 @@ function AnalogVuMeter({ label }: { label: string }) {
   }, []);
 
   const pal = SKIN_BY_ID[skin].canvas;
-  const dimmed = bypassed || rawBypass;
 
   return (
     <div
-      className={`flex flex-col items-center justify-center select-none ${dimmed ? "opacity-50" : ""}`}
+      className={`flex flex-col items-center justify-center select-none ${bypassed ? "opacity-50" : ""}`}
     >
       <div
         className="hw-vu-dial relative overflow-hidden rounded-[6px] border shadow-inner"
         style={{
           borderColor: "var(--well-border)",
-          background: `linear-gradient(180deg, ${pal.vuFaceHi} 0%, ${pal.vuFaceLo} 100%)`,
-          boxShadow: `inset 0 2px 10px ${pal.vuGlow}, inset 0 0 0 1px rgba(0,0,0,0.35)`,
+          background: `radial-gradient(ellipse 85% 90% at 50% 90%, ${pal.vuFaceHi} 0%, ${pal.vuFaceLo} 100%)`,
+          boxShadow: `inset 0 2px 14px ${pal.vuGlow}, inset 0 0 0 1px rgba(0,0,0,0.42), 0 2px 6px rgba(0,0,0,0.35)`,
         }}
       >
         <svg aria-hidden="true" viewBox="0 0 184 78" className="h-full w-full">
-          {/* Danger arc (-20 to -6) */}
           <path
             d={describeArc(92, 102, 78, -42, -7)}
             fill="none"
             stroke={pal.vuDanger}
-            strokeWidth="2.6"
+            strokeWidth="2.8"
             strokeLinecap="round"
           />
-          {/* Safe arc (-6 to 0) */}
           <path
             d={describeArc(92, 102, 78, -7, 40)}
             fill="none"
             stroke={pal.vuScale}
-            strokeWidth="1.7"
+            strokeWidth="1.8"
             strokeLinecap="round"
-            opacity="0.78"
+            opacity="0.82"
           />
 
-          {/* Wide, airy calibrated ticks & numbers */}
           {VU_MARKS.map((m) => {
             const inner = polarToCartesian(92, 102, 70, m.deg);
             const outer = polarToCartesian(92, 102, 80, m.deg);
@@ -697,7 +757,7 @@ function AnalogVuMeter({ label }: { label: string }) {
                   x2={outer.x}
                   y2={outer.y}
                   stroke={m.danger ? pal.vuDanger : pal.vuScale}
-                  strokeWidth="1.4"
+                  strokeWidth="1.5"
                 />
                 <text
                   x={txt.x}
@@ -723,12 +783,11 @@ function AnalogVuMeter({ label }: { label: string }) {
             fontWeight="700"
             letterSpacing="1.8"
             fill={pal.vuScale}
-            opacity="0.65"
+            opacity="0.68"
           >
             GR · VU
           </text>
 
-          {/* Physically pivoted needle */}
           <g
             ref={needleRef}
             style={{
@@ -742,19 +801,23 @@ function AnalogVuMeter({ label }: { label: string }) {
               x2="92"
               y2="16"
               stroke={pal.vuNeedle}
-              strokeWidth="2.1"
+              strokeWidth="2.2"
               strokeLinecap="round"
             />
           </g>
-          <circle cx="92" cy="102" r="7" fill={pal.vuScale} opacity="0.85" />
+          <circle cx="92" cy="102" r="7" fill={pal.vuScale} opacity="0.88" />
         </svg>
+        <div className="rack-screen-glass pointer-events-none absolute inset-0" />
       </div>
 
       <div className="mt-1 flex items-center gap-1.5">
-        <span className="hw-text-secondary text-[8px] font-semibold tracking-[0.1em] uppercase">
+        <span className="hw-text-secondary hw-control-label font-semibold tracking-[0.1em] uppercase">
           {label}
         </span>
-        <span ref={readoutRef} className="font-mono-tech hw-text-primary text-[9px] font-semibold">
+        <span
+          ref={readoutRef}
+          className="font-mono-tech hw-text-primary hw-control-readout font-semibold"
+        >
           0.0 dB
         </span>
       </div>
@@ -763,11 +826,14 @@ function AnalogVuMeter({ label }: { label: string }) {
 }
 
 /* -------------------------------------------------------------------------- */
-/*  Unified High-Res LED Meter (Single or Auto-Paired Dual Bridge)            */
+/*  Dynamic Full-Height 20-Segment Peak-Hold LED Bridge                       */
 /* -------------------------------------------------------------------------- */
 
-const HERO_SEGMENTS = 16;
-const COMPACT_SEGMENTS = 12;
+const LED_SEGMENTS = 20;
+const LED_SLOTS = Array.from({ length: LED_SEGMENTS }, (_, n) => ({
+  slotId: `led-${n}`,
+  slotIdx: n,
+}));
 
 interface MeterChannel {
   label: string;
@@ -778,21 +844,23 @@ function readMeterSample(
   source: MeterSource,
   tel: ReturnType<typeof dspEngine.getTelemetry>,
   graph: CompiledGraphSpec,
-  dimmed: boolean,
+  bypassed: boolean,
+  rawBypass: boolean,
 ): { level01: number; displayText: string } {
   if (source === "hum") {
-    const db = dimmed
-      ? 0
-      : tel.isPlaying
-        ? Math.max(0, tel.preHumDb - tel.postHumDb)
-        : Math.max(0, -evaluateCompiledTransferCurveDb(60, graph));
+    const db =
+      bypassed || rawBypass
+        ? 0
+        : tel.isPlaying
+          ? Math.max(0, tel.preHumDb - tel.postHumDb)
+          : Math.max(0, -evaluateCompiledTransferCurveDb(60, graph));
     return {
       level01: clampVal(db / 26, 0, 1),
       displayText: db > 0.5 ? `-${Math.round(db)} dB` : "0 dB",
     };
   }
   if (source === "gr") {
-    const gr = tel.isPlaying && !dimmed ? tel.gainReductionDb : 0;
+    const gr = tel.isPlaying && !bypassed && !rawBypass ? tel.gainReductionDb : 0;
     return {
       level01: clampVal(gr / 18, 0, 1),
       displayText: gr > 0.2 ? `-${gr.toFixed(1)}` : "0.0",
@@ -812,7 +880,7 @@ function paintColumn(
   litCount: number,
   peakIdx: number,
   isPlaying: boolean,
-  dimmed: boolean,
+  bypassed: boolean,
   winampMode: boolean,
 ) {
   const total = segs.length;
@@ -823,44 +891,35 @@ function paintColumn(
     const isLit = fromBottom < litCount;
     const isPeak = isPlaying && peakIdx > 0 && fromBottom === peakIdx;
     if (!isLit && !isPeak) {
-      el.style.backgroundColor = winampMode ? "#0d1610" : "#1c2029";
+      el.style.backgroundColor = winampMode ? "#0a160e" : "#1a1f28";
       el.style.boxShadow = "none";
       continue;
     }
     if (winampMode && isPeak && !isLit) {
       el.style.backgroundColor = "#f8fafc";
-      el.style.boxShadow = "0 0 4px rgba(255,255,255,0.8)";
+      el.style.boxShadow = "0 0 5px rgba(255,255,255,0.85)";
       continue;
     }
     const frac = fromBottom / Math.max(1, total - 1);
     let color = winampMode ? "#00ff41" : "#10b981";
     if (source === "gr") color = frac > 0.65 ? "#f59e0b" : "#22d3ee";
-    else if (source === "hum") color = dimmed ? "#4a505d" : winampMode ? "#00ff41" : "#2dd4bf";
+    else if (source === "hum") color = bypassed ? "#4a505d" : winampMode ? "#00ff41" : "#2dd4bf";
     else if (frac >= 0.84) color = winampMode ? "#ff3b30" : "#ef4444";
     else if (frac >= 0.58) color = winampMode ? "#ffde00" : "#f59e0b";
     el.style.backgroundColor = color;
-    el.style.boxShadow = isPeak ? `0 0 5px ${color}` : "none";
+    el.style.boxShadow = isPeak ? `0 0 6px ${color}` : "none";
   }
 }
 
 function StudioMeter({ channels }: { channels: MeterChannel[] }) {
   const { bypassed, controlCount } = useModuleVisual();
   const { rawBypass, compiledGraph, skin } = useRackRuntime();
-  const dimmed = bypassed || rawBypass;
 
   const isHero = controlCount <= 2;
-  const segCount = isHero ? HERO_SEGMENTS : COMPACT_SEGMENTS;
+  const meterHeightCls = isHero ? "hw-meter-hero" : "hw-meter-grid";
 
-  const dimmedRef = useRef(dimmed);
-  dimmedRef.current = dimmed;
-  const graphRef = useRef(compiledGraph);
-  graphRef.current = compiledGraph;
-  const skinRef = useRef(skin);
-  skinRef.current = skin;
-  const channelsRef = useRef(channels);
-  channelsRef.current = channels;
-  const segCountRef = useRef(segCount);
-  segCountRef.current = segCount;
+  const stateRef = useRef({ bypassed, rawBypass, compiledGraph, skin, channels });
+  stateRef.current = { bypassed, rawBypass, compiledGraph, skin, channels };
 
   const segCols = useRef<Array<Array<HTMLDivElement | null>>>(channels.map(() => []));
   const readouts = useRef<Array<HTMLSpanElement | null>>([]);
@@ -870,16 +929,20 @@ function StudioMeter({ channels }: { channels: MeterChannel[] }) {
   useEffect(() => {
     let rafId = 0;
     const tick = () => {
+      const {
+        bypassed: byp,
+        rawBypass: raw,
+        compiledGraph: gr,
+        skin: sk,
+        channels: list,
+      } = stateRef.current;
       const tel = dspEngine.getTelemetry();
-      const isDim = dimmedRef.current;
-      const list = channelsRef.current;
-      const total = segCountRef.current;
-      const winampMode = SKIN_BY_ID[skinRef.current].canvas.winampBars;
+      const winampMode = SKIN_BY_ID[sk].canvas.winampBars;
 
       for (let ci = 0; ci < list.length; ci++) {
         const ch = list[ci];
         if (!ch) continue;
-        const sample = readMeterSample(ch.source, tel, graphRef.current, isDim);
+        const sample = readMeterSample(ch.source, tel, gr, byp, raw);
         const prev = smooth.current[ci] ?? 0;
         const next =
           sample.level01 > prev
@@ -890,21 +953,15 @@ function StudioMeter({ channels }: { channels: MeterChannel[] }) {
           ? Math.max(next, Math.max(0, (peaks.current[ci] ?? 0) - 0.008))
           : 0;
 
-        const suppressed = isDim && ch.source !== "input";
-        const lit = suppressed ? 0 : Math.round((tel.isPlaying ? next : sample.level01) * total);
+        const suppressed = byp && ch.source !== "input";
+        const lit = suppressed
+          ? 0
+          : Math.round((tel.isPlaying ? next : sample.level01) * LED_SEGMENTS);
         const pk =
           tel.isPlaying && !suppressed
-            ? Math.min(total - 1, Math.round((peaks.current[ci] ?? 0) * total))
+            ? Math.min(LED_SEGMENTS - 1, Math.round((peaks.current[ci] ?? 0) * LED_SEGMENTS))
             : 0;
-        paintColumn(
-          (segCols.current[ci] ?? []).slice(0, total),
-          ch.source,
-          lit,
-          pk,
-          tel.isPlaying,
-          isDim,
-          winampMode,
-        );
+        paintColumn(segCols.current[ci] ?? [], ch.source, lit, pk, tel.isPlaying, byp, winampMode);
         const ro = readouts.current[ci];
         if (ro) ro.textContent = sample.displayText;
       }
@@ -915,44 +972,50 @@ function StudioMeter({ channels }: { channels: MeterChannel[] }) {
   }, []);
 
   const isDual = channels.length > 1;
-  const meterSlots = Array.from({ length: segCount }, (_, n) => ({
-    slotId: `seg-${n}`,
-    slotIdx: n,
-  }));
 
   return (
     <div
-      className={`flex flex-col items-center justify-center select-none ${dimmed && channels[0]?.source !== "input" ? "opacity-45" : ""}`}
+      className={`flex flex-col items-center justify-center select-none ${bypassed && channels[0]?.source !== "input" ? "opacity-45" : ""}`}
     >
-      <div className="rack-screen flex items-center gap-2 border px-2 py-1.5">
-        {channels.map((ch, ci) => (
-          <React.Fragment key={`${ch.source}-${ch.label}`}>
-            {ci > 0 && <div className="hw-meter-divider w-px bg-white/[0.08]" />}
-            <div className="flex flex-col gap-[2px] 2xl:gap-[3px]">
-              {meterSlots.map(({ slotId, slotIdx }) => (
-                <div
-                  key={slotId}
-                  ref={(el) => {
-                    const col = segCols.current[ci] ?? [];
-                    col[slotIdx] = el;
-                    segCols.current[ci] = col;
-                  }}
-                  className={`rounded-[1px] bg-[#1a1e26] ${
-                    isHero
-                      ? isDual
-                        ? "hw-meter-seg-hero w-4"
-                        : "hw-meter-seg-hero w-6"
-                      : isDual
-                        ? "h-[3px] w-3.5"
-                        : "h-[3px] w-5"
-                  }`}
-                />
-              ))}
-            </div>
-          </React.Fragment>
-        ))}
+      <div className="flex items-stretch gap-1">
+        <div
+          className={`rack-screen relative flex ${meterHeightCls} items-stretch gap-2 overflow-hidden border px-2.5 py-2`}
+        >
+          {channels.map((ch, ci) => (
+            <React.Fragment key={`${ch.source}-${ch.label}`}>
+              {ci > 0 && <div className="w-px self-stretch bg-white/[0.08]" />}
+              <div className="flex flex-col justify-between gap-[2px]">
+                {LED_SLOTS.map(({ slotId, slotIdx }) => (
+                  <div
+                    key={slotId}
+                    ref={(el) => {
+                      const col = segCols.current[ci] ?? [];
+                      col[slotIdx] = el;
+                      segCols.current[ci] = col;
+                    }}
+                    className={`min-h-[2px] flex-1 rounded-[1px] bg-[#1a1e26] ${
+                      isHero ? (isDual ? "w-4 sm:w-5" : "w-6 sm:w-8") : isDual ? "w-3.5" : "w-5"
+                    }`}
+                  />
+                ))}
+              </div>
+            </React.Fragment>
+          ))}
+          <div className="rack-screen-glass pointer-events-none absolute inset-0" />
+        </div>
+
+        {isHero && (
+          <div className="font-mono-tech hw-text-muted pointer-events-none hidden flex-col justify-between py-2 text-[7px] leading-none opacity-65 sm:flex">
+            <span>0</span>
+            <span>-6</span>
+            <span>-18</span>
+            <span>-36</span>
+            <span>-∞</span>
+          </div>
+        )}
       </div>
-      <span className="hw-text-secondary mt-1 max-w-[84px] truncate text-[8.5px] font-semibold tracking-[0.1em] uppercase">
+
+      <span className="hw-text-secondary hw-control-label mt-1 max-w-[92px] truncate font-semibold tracking-[0.1em] uppercase">
         {isDual
           ? channels
               .map((c) =>
@@ -961,7 +1024,7 @@ function StudioMeter({ channels }: { channels: MeterChannel[] }) {
               .join(" / ")
           : channels[0]?.label}
       </span>
-      <div className="font-mono-tech hw-text-primary flex items-center gap-1 text-[9.5px] font-medium leading-tight">
+      <div className="font-mono-tech hw-text-primary hw-control-readout flex items-center gap-1 font-medium leading-tight">
         {channels.map((ch, ci) => (
           <React.Fragment key={`${ch.source}-${ch.label}-val`}>
             {ci > 0 && <span className="hw-text-muted">·</span>}
@@ -1055,11 +1118,23 @@ function isMeterElement(item: unknown): item is { props: { label: string; source
   );
 }
 
-function renderPairedControls(
+function isFaderElement(item: unknown): boolean {
+  if (!item || typeof item !== "object") return false;
+  const el = item as { type?: string; typeName?: string };
+  return el.type === "element" && el.typeName === "Fader";
+}
+
+interface RenderedControlItem {
+  key: string;
+  isFader: boolean;
+  node: React.ReactNode;
+}
+
+function buildRenderedControls(
   raw: unknown[],
   renderNode: (v: unknown) => React.ReactNode,
-): React.ReactNode[] {
-  const out: React.ReactNode[] = [];
+): RenderedControlItem[] {
+  const out: RenderedControlItem[] = [];
   for (let i = 0; i < raw.length; i++) {
     const curr = raw[i];
     const next = raw[i + 1];
@@ -1069,18 +1144,25 @@ function renderPairedControls(
       curr.props.source !== "gr" &&
       next.props.source !== "gr"
     ) {
-      out.push(
-        <StudioMeter
-          key={`dual-${curr.props.source}-${next.props.source}`}
-          channels={[
-            { label: String(curr.props.label ?? curr.props.source), source: curr.props.source },
-            { label: String(next.props.label ?? next.props.source), source: next.props.source },
-          ]}
-        />,
-      );
+      out.push({
+        key: `dual-${curr.props.source}-${next.props.source}`,
+        isFader: false,
+        node: (
+          <StudioMeter
+            channels={[
+              { label: String(curr.props.label ?? curr.props.source), source: curr.props.source },
+              { label: String(next.props.label ?? next.props.source), source: next.props.source },
+            ]}
+          />
+        ),
+      });
       i += 1;
     } else {
-      out.push(<React.Fragment key={`ctrl-${i}`}>{renderNode(curr)}</React.Fragment>);
+      out.push({
+        key: `ctrl-${i}`,
+        isFader: isFaderElement(curr),
+        node: renderNode(curr),
+      });
     }
   }
   return out;
@@ -1100,7 +1182,7 @@ function ModuleFaceplate({
   accent: ModuleAccent;
   stageType: string;
   rawBypassed: unknown;
-  controls: React.ReactNode[];
+  controls: RenderedControlItem[];
   statementId?: string;
 }) {
   const bypassField = useStateField(`bypass_${id}`, rawBypassed);
@@ -1110,16 +1192,29 @@ function ModuleFaceplate({
   const tokens = ACCENT_TOKENS[accent] ?? ACCENT_TOKENS.amber;
   const isJustPatched = (statementId != null && patchedIds.has(statementId)) || patchedIds.has(id);
   const isFocused = activeStageId === id;
-  const dimmed = isBypassed || rawBypass;
 
   const compiledStage = compiledGraph.stages.find((s) => s.id === id);
   const isUnsupported = Boolean(compiledStage?.unsupported) || !VALID_DSP_STAGE_SET.has(stageType);
   const safeType = VALID_DSP_STAGE_SET.has(stageType) ? (stageType as DspStageType) : null;
   const isWinamp = skin === "winamp";
 
+  // Split console layout: 2-3 knobs/toggles on the left + 1 full-throw Fader channel strip on the right!
+  const lastCtrl = controls[controls.length - 1];
+  const isSplitFaderConsole =
+    controls.length >= 3 &&
+    controls.length <= 4 &&
+    Boolean(lastCtrl?.isFader) &&
+    controls.slice(0, -1).every((c) => !c.isFader);
+
   return (
     <ModuleVisualContext.Provider
-      value={{ accent, bypassed: isBypassed, stageId: id, controlCount: controls.length }}
+      value={{
+        accent,
+        bypassed: isBypassed,
+        stageId: id,
+        controlCount: controls.length,
+        splitFader: isSplitFaderConsole,
+      }}
     >
       <section
         key={isJustPatched ? `${id}-patch-${patchGeneration}` : id}
@@ -1127,7 +1222,7 @@ function ModuleFaceplate({
         data-stage-type={stageType}
         data-unsupported={isUnsupported ? "true" : "false"}
         data-patched={isJustPatched ? "true" : "false"}
-        className={`rack-faceplate relative flex min-h-[224px] min-w-[186px] flex-1 basis-0 flex-col overflow-hidden border transition-all duration-200 ${
+        className={`rack-faceplate relative flex min-h-[224px] min-w-[196px] flex-1 basis-0 flex-col overflow-hidden border transition-all duration-200 ${
           isUnsupported
             ? "border-amber-400/65"
             : isJustPatched
@@ -1135,43 +1230,49 @@ function ModuleFaceplate({
               : isFocused
                 ? "border-amber-400/75 shadow-[0_0_20px_rgba(245,158,11,0.22)]"
                 : "hw-border"
-        } ${dimmed ? "opacity-60" : "opacity-100"}`}
+        } ${isBypassed ? "opacity-55" : rawBypass ? "opacity-85" : "opacity-100"}`}
       >
+        {/* Top Accent LED Bar (stays vibrant green in Winamp even during Raw Preview!) */}
         <div
           className={`h-[3px] w-full shrink-0 ${
-            dimmed
+            isBypassed
               ? "bg-[#565c6a]"
               : isUnsupported
                 ? "bg-amber-400"
                 : isWinamp
-                  ? "bg-[#00ff41]"
+                  ? "bg-[#00ff41] shadow-[0_0_8px_rgba(0,255,65,0.65)]"
                   : tokens.stripClass
           }`}
         />
 
-        <div className="hw-border flex h-[36px] shrink-0 items-center justify-between gap-1.5 border-b px-2.5">
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <h3 className="font-display hw-text-primary truncate text-[11px] font-bold tracking-[0.06em] uppercase">
-                {name}
-              </h3>
-              {isUnsupported ? (
-                <span className="font-mono-tech shrink-0 rounded border border-amber-400/70 bg-amber-500/20 px-1 text-[7.5px] font-bold text-amber-400 uppercase">
-                  PASS
-                </span>
-              ) : isJustPatched ? (
-                <span className="font-mono-tech shrink-0 rounded border border-emerald-400/50 bg-emerald-500/20 px-1 text-[7.5px] font-semibold text-emerald-400 uppercase">
-                  NEW
-                </span>
-              ) : null}
+        {/* Module Header with subtle corner screws or Winamp horizontal embossed ridges */}
+        <div className="hw-border relative flex h-[36px] shrink-0 items-center justify-between gap-1.5 border-b px-2.5">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            {!isWinamp && <span aria-hidden="true" className="rack-screw shrink-0 opacity-70" />}
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <h3 className="font-display hw-text-primary truncate text-[11px] font-bold tracking-[0.06em] uppercase">
+                  {name}
+                </h3>
+                {isUnsupported ? (
+                  <span className="font-mono-tech shrink-0 rounded border border-amber-400/70 bg-amber-500/20 px-1 text-[7.5px] font-bold text-amber-400 uppercase">
+                    PASS
+                  </span>
+                ) : isJustPatched ? (
+                  <span className="font-mono-tech shrink-0 rounded border border-emerald-400/50 bg-emerald-500/20 px-1 text-[7.5px] font-semibold text-emerald-400 uppercase">
+                    NEW
+                  </span>
+                ) : null}
+              </div>
+              <span className="font-mono-tech hw-text-muted block truncate text-[8px] tracking-[0.1em] uppercase">
+                {isUnsupported
+                  ? `PASSTHROUGH · ${stageType}`
+                  : safeType
+                    ? STAGE_LABEL[safeType]
+                    : stageType}
+              </span>
             </div>
-            <span className="font-mono-tech hw-text-muted block truncate text-[8px] tracking-[0.1em] uppercase">
-              {isUnsupported
-                ? `PASSTHROUGH · ${stageType}`
-                : safeType
-                  ? STAGE_LABEL[safeType]
-                  : stageType}
-            </span>
+            {isWinamp && <div aria-hidden="true" className="winamp-ridge hidden flex-1 sm:block" />}
           </div>
 
           <button
@@ -1179,54 +1280,89 @@ function ModuleFaceplate({
             onClick={() => bypassField.setValue(!isBypassed)}
             title={isBypassed ? "Engage DSP stage" : "Bypass DSP stage"}
             className={`font-mono-tech flex shrink-0 cursor-pointer items-center gap-1 rounded border px-1.5 py-0.5 text-[8.5px] font-semibold tracking-wider uppercase ${
-              dimmed
+              isBypassed
                 ? "hw-chip hw-text-muted"
-                : isUnsupported
-                  ? "border-amber-400/50 bg-amber-500/15 text-amber-400"
-                  : isWinamp
-                    ? "border-[#00ff41]/55 bg-[#00ff41]/12 text-[#00ff41]"
-                    : "border-emerald-500/45 bg-emerald-500/14 text-emerald-500"
+                : rawBypass
+                  ? "border-amber-400/55 bg-amber-500/15 text-amber-400"
+                  : isUnsupported
+                    ? "border-amber-400/50 bg-amber-500/15 text-amber-400"
+                    : isWinamp
+                      ? "border-[#00ff41]/60 bg-[#00ff41]/14 text-[#00ff41]"
+                      : "border-emerald-500/45 bg-emerald-500/14 text-emerald-500"
             }`}
           >
             <span
               className={`h-1.5 w-1.5 rounded-full ${
-                dimmed
+                isBypassed
                   ? "bg-[#5e6472]"
-                  : isUnsupported
+                  : rawBypass
                     ? "bg-amber-400"
-                    : isWinamp
-                      ? "bg-[#00ff41] shadow-[0_0_6px_rgba(0,255,65,0.9)]"
-                      : "bg-emerald-400 shadow-[0_0_6px_rgba(16,185,129,0.9)]"
+                    : isUnsupported
+                      ? "bg-amber-400"
+                      : isWinamp
+                        ? "bg-[#00ff41] shadow-[0_0_6px_rgba(0,255,65,0.95)]"
+                        : "bg-emerald-400 shadow-[0_0_6px_rgba(16,185,129,0.9)]"
               }`}
             />
             {isBypassed ? "BYP" : rawBypass ? "RAW" : isUnsupported ? "PASS" : "ON"}
           </button>
         </div>
 
-        {/* Live Per-Module Visualizer Screen */}
-        <ModuleScope
-          stage={compiledStage}
-          accent={accent}
-          bypassed={isBypassed}
-          unsupported={isUnsupported}
-        />
+        {/* Container-queried body: Scope + Dynamic Hardware Control Deck */}
+        <div className="hw-module-body relative flex min-h-0 flex-1 flex-col">
+          <ModuleScope
+            stage={compiledStage}
+            accent={accent}
+            bypassed={isBypassed}
+            unsupported={isUnsupported}
+          />
 
-        <div
-          className={`hw-controls-grid grid flex-1 content-center place-items-center gap-x-2 ${
-            controls.length === 1 ? "grid-cols-1" : "grid-cols-2"
-          }`}
-        >
-          {controls.length % 2 === 1 && controls.length > 1
-            ? controls.map((ctrl, idx) =>
-                idx === controls.length - 1 ? (
-                  <div key="odd-tail" className="col-span-2 flex justify-center">
-                    {ctrl}
-                  </div>
-                ) : (
-                  ctrl
-                ),
-              )
-            : controls}
+          {isSplitFaderConsole && lastCtrl ? (
+            <div className="hw-control-deck mt-1.5 grid min-h-0 flex-1 grid-cols-[1.2fr_0.8fr] items-center gap-1.5 px-2 py-1.5">
+              <div className="flex flex-col items-center justify-evenly gap-1 self-stretch">
+                {controls.slice(0, -1).map((c) => (
+                  <React.Fragment key={c.key}>{c.node}</React.Fragment>
+                ))}
+              </div>
+              <div className="hw-border flex h-full items-center justify-center border-l pl-1.5">
+                {lastCtrl.node}
+              </div>
+            </div>
+          ) : (
+            <div
+              className={`hw-control-deck mt-1.5 grid min-h-0 flex-1 content-evenly place-items-center gap-x-2 gap-y-1.5 px-2.5 py-1.5 ${
+                controls.length === 1 ? "grid-cols-1" : "grid-cols-2"
+              }`}
+            >
+              {controls.length % 2 === 1 && controls.length > 1
+                ? controls.map((ctrl, idx) =>
+                    idx === controls.length - 1 ? (
+                      <div key={ctrl.key} className="col-span-2 flex justify-center">
+                        {ctrl.node}
+                      </div>
+                    ) : (
+                      <React.Fragment key={ctrl.key}>{ctrl.node}</React.Fragment>
+                    ),
+                  )
+                : controls.map((ctrl) => (
+                    <React.Fragment key={ctrl.key}>{ctrl.node}</React.Fragment>
+                  ))}
+            </div>
+          )}
+
+          {/* Subtle bottom corner mounting bolts */}
+          {!isWinamp && (
+            <>
+              <span
+                aria-hidden="true"
+                className="rack-screw pointer-events-none absolute bottom-1.5 left-1.5 opacity-45"
+              />
+              <span
+                aria-hidden="true"
+                className="rack-screw pointer-events-none absolute right-1.5 bottom-1.5 opacity-45"
+              />
+            </>
+          )}
         </div>
       </section>
     </ModuleVisualContext.Provider>
@@ -1251,7 +1387,7 @@ export const Module = defineComponent({
       accent={props.accent}
       stageType={props.stageType}
       rawBypassed={props.bypassed}
-      controls={renderPairedControls(props.controls ?? [], renderNode)}
+      controls={buildRenderedControls(props.controls ?? [], renderNode)}
       statementId={statementId}
     />
   ),
@@ -1310,7 +1446,7 @@ export const Rack = defineComponent({
     source: z.optional(Groove.ref),
   }),
   component: ({ props, renderNode }) => {
-    const { rawBypass, isStreaming } = useRackRuntime();
+    const { rawBypass, isStreaming, demoRevealSecLeft, onEngageNow } = useRackRuntime();
     const hasNotes = Array.isArray(props.notes) && props.notes.length > 0;
 
     return (
@@ -1320,7 +1456,7 @@ export const Rack = defineComponent({
             <span
               className={`h-2 w-2 shrink-0 rounded-full ${
                 rawBypass
-                  ? "bg-red-500"
+                  ? "animate-led-pulse bg-amber-400"
                   : isStreaming
                     ? "animate-led-pulse bg-emerald-400"
                     : "bg-amber-400"
@@ -1335,10 +1471,23 @@ export const Rack = defineComponent({
               </span>
             )}
           </div>
-          {props.source && renderNode(props.source)}
+
+          <div className="flex shrink-0 items-center gap-2">
+            {demoRevealSecLeft !== null && rawBypass && (
+              <button
+                type="button"
+                onClick={onEngageNow}
+                className="font-mono-tech flex cursor-pointer items-center gap-1.5 rounded border border-amber-400/65 bg-amber-500/18 px-2 py-0.5 text-[9px] font-semibold text-amber-400 uppercase hover:bg-amber-500/28"
+              >
+                <span>RAW PREVIEW · {demoRevealSecLeft.toFixed(1)}s</span>
+                <span className="underline">ENGAGE NOW</span>
+              </button>
+            )}
+            {props.source && renderNode(props.source)}
+          </div>
         </div>
 
-        <div className="flex min-h-0 flex-1 items-stretch gap-2 overflow-x-auto overflow-y-hidden p-2">
+        <div className="flex min-h-0 flex-1 items-stretch gap-2.5 overflow-x-auto overflow-y-hidden p-2.5">
           {renderNode(props.modules)}
         </div>
 

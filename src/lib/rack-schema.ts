@@ -24,6 +24,8 @@ export const DSP_STAGE_TYPES = [
   "delay",
   "reverb",
   "chorus",
+  "phaser",
+  "tremolo",
   "lofi",
   "gain",
 ] as const;
@@ -34,7 +36,7 @@ export const VALID_DSP_STAGE_SET = new Set<string>(DSP_STAGE_TYPES);
 export const VALID_ACCENT_SET = new Set<string>(MODULE_ACCENTS);
 
 export const COMPONENT_DESCRIPTIONS = {
-  Knob: "Rotary studio hardware encoder bound two-way to a reactive numeric $variable. param identifies the local DSP stage parameter (freq, gain, q, mix, drive, tone, time, feedback, damp, decay, predelay, rate, depth, threshold, ratio, makeup, lowGain, midFreq, midGain, highGain) compiled directly into WebAudio AudioParams.",
+  Knob: "Rotary studio hardware encoder bound two-way to a reactive numeric $variable. param identifies the local DSP stage parameter (freq, gain, q, mix, drive, tone, time, feedback, damp, decay, predelay, rate, depth, stereo, threshold, ratio, makeup, lowGain, midFreq, midGain, highGain) compiled directly into WebAudio AudioParams.",
   Fader:
     "Vertical machined studio channel fader bound two-way to a reactive numeric $variable (identical arguments to Knob). Ideal for master gain, wet/dry mix sends, and graphic EQ gain bands.",
   Toggle:
@@ -42,7 +44,7 @@ export const COMPONENT_DESCRIPTIONS = {
   Meter:
     'Live 60fps calibrated LED studio meter reading WebAudio DSP telemetry. source must be "input", "output", "gr" (compressor gain reduction), or "hum" (60Hz attenuation).',
   Module:
-    "Anodized 500-series studio rack module compiled directly into a live WebAudio DSP processing stage in series order. stageType selects the WebAudio node topology: highpass, lowpass, notch, peaking, lowshelf, highshelf, bandpass, eq3, saturator, compressor, delay, reverb, chorus, lofi, or gain.",
+    "Anodized 500-series studio rack module compiled directly into a live WebAudio DSP processing stage in series order. stageType selects the WebAudio node topology: highpass, lowpass, notch, peaking, lowshelf, highshelf, bandpass, eq3, saturator, compressor, delay, reverb, chorus, phaser, tremolo, lofi, or gain.",
   Note: "Concise one-line audio engineering rationale chip explaining why a DSP stage or live edit patch was wired.",
   Groove:
     "Procedural 4-bar stereo musical beat & synth loop compiled directly into a fresh WebAudio AudioBuffer. Emit as the 6th argument of Rack(..., source) whenever the user asks for original music, a beat, a soundtrack, or a musical vibe. Omit when processing existing audio.",
@@ -55,8 +57,8 @@ export const RACK_COMPONENT_GROUPS = [
     components: ["Rack", "Module", "Note", "Groove"],
     notes: [
       "Always start with root = Rack(title, subtitle, signalTag, [modules...], [notes...]) — or pass a 6th argument `groove` when composing brand-new original music/beats.",
-      "Every Module compiles directly into real WebAudio nodes in exact series order. stageType: highpass, lowpass, notch, peaking, lowshelf, highshelf, bandpass, eq3, saturator, compressor, delay, reverb, chorus, lofi, gain.",
-      "Groove(title, bpm, instrument, drumStyle, melody, bass, chords, swing) synthesizes a brand-new 4-bar stereo track. instrument: marimba|brass|piano|rhodes|synth|chiptune|pluck|organ. drumStyle: swing|four-on-floor|boom-bap|bossa|chiptune|funk|none. melody & bass: 16 or 32 comma-separated note names like 'C5,E5,G5,.,A5' ('.' rest, '~' sustain). chords: 4 comma-separated bar chords like 'Cmaj7,Am7,Dm7,G7'. swing: 0..0.45.",
+      "Every Module compiles directly into real WebAudio nodes in exact series order. stageType: highpass, lowpass, notch, peaking, lowshelf, highshelf, bandpass, eq3, saturator, compressor, delay, reverb, chorus, phaser, tremolo, lofi, gain.",
+      "Groove(title, bpm, instrument, drumStyle, melody, bass, chords, swing) synthesizes a brand-new 4-bar stereo track. instrument: marimba|brass|piano|rhodes|wurlitzer|guitar|pad|arp|synth|chiptune|pluck|organ. drumStyle: swing|four-on-floor|disco|psych|boom-bap|bossa|chiptune|funk|none. melody & bass: 16 or 32 comma-separated note names like 'C5,E5,G5,.,A5' ('.' rest, '~' sustain). chords: 4 comma-separated bar chords (supports maj7, m7, maj9, m9, add9, 6, m6, 9, 7sus4, dim, aug). swing: 0..0.45.",
       'Keep module names crisp (<= 14 chars, e.g. "HPF-95", "VISOR RING", "LEX HALL", "MASTER OUT") so 500-series faceplates never truncate.',
     ],
   },
@@ -66,7 +68,7 @@ export const RACK_COMPONENT_GROUPS = [
     notes: [
       "Bind every Knob, Fader, and Toggle value to a unique reactive $variable and every Module bypassed prop to a unique reactive boolean like $bypassHpf = false.",
       "Use Fader(...) for vertical studio sliders like master output gain, wet/dry mix sends, or graphic EQ bands; use Knob(...) for rotary frequencies, Q, threshold, ratio, drive, and time.",
-      "Local stage param names per stageType: highpass/lowpass/notch (freq, q); peaking/lowshelf/highshelf (freq, gain, q); bandpass (freq, q, mix, drive); eq3 (lowGain, midFreq, midGain, highGain); saturator (drive, tone, mix); compressor (threshold, ratio, makeup); delay (time, feedback, damp, mix); reverb (decay in s, predelay in ms, damp in Hz, mix in %); chorus (rate in Hz, depth in %, tone in Hz, mix in %); lofi (crackle, drive, tone, mix); gain (gain).",
+      "Local stage param names per stageType: highpass/lowpass/notch (freq, q); peaking/lowshelf/highshelf (freq, gain, q); bandpass (freq, q, mix, drive); eq3 (lowGain, midFreq, midGain, highGain); saturator (drive, tone, mix); compressor (threshold, ratio, makeup); delay (time, feedback, damp, mix); reverb (decay in s, predelay in ms, damp in Hz, mix in %); chorus (rate in Hz, depth in %, tone in Hz, mix in %); phaser (rate in Hz, depth in %, feedback in %, mix in %); tremolo (rate in Hz, depth in %, stereo in % where 0=sidechain pump & 100=autopan, mix in %); lofi (crackle, drive, tone, mix); gain (gain).",
     ],
   },
 ];
