@@ -15,10 +15,20 @@ export interface SkinCanvasPalette {
   scopeAccentFallback: string;
   scopeWave: string;
   scopeGrid: string;
-  /** True on Winamp '98 to render iconic blocky segmented green->yellow->red EQ & meter bars */
+  /** True on Winamp '98 and loaded .wsz skins to render iconic blocky segmented EQ & meter bars */
   winampBars: boolean;
-  /** True on light-chassis skins (TE Silver) */
+  /** True on light-chassis skins (TE Silver or light Winamp .wsz skins like Win95 / Game Boy) */
   isLight: boolean;
+  /** Optional 16-stop bottom-to-top analyzer colors extracted from viscolor.txt */
+  visBars?: readonly string[];
+  /** Optional peak-hold cap color extracted from viscolor.txt */
+  visPeak?: string;
+  /** Optional analyzer dot-grid color extracted from viscolor.txt */
+  visDots?: string;
+  /** Optional oscilloscope primary stroke extracted from viscolor.txt */
+  visOsc?: string;
+  /** True when palette originates from a compiled Winamp .wsz skin */
+  isWsz?: boolean;
   /** Knob & VU styling tokens for SVG rendering */
   knobCapHi: string;
   knobCapLo: string;

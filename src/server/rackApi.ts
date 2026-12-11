@@ -8,6 +8,10 @@ import {
 import { getRackLibrarySpec } from "../lib/rack-schema";
 
 export interface RackApiEnv {
+  OPENAI_API_KEY?: string;
+  OPENAI_MODEL?: string;
+  OPENAI_REASONING_EFFORT?: string;
+  OPENAI_SERVICE_TIER?: string;
   THESYS_API_KEY?: string;
   OPENUI_MODEL?: string;
 }
@@ -20,10 +24,16 @@ export interface RackApiRequest {
   editId?: EditPatchId;
 }
 
+export const OPENAI_BUILD_MODEL = "gpt-6.2-sol";
+export const OPENAI_FALLBACK_MODEL = "gpt-6.1-sol";
+export const OPENAI_REASONING_EFFORT = "medium";
+export const OPENAI_SERVICE_TIER = "fast";
+
 export const BUILD_MODEL = "google/gemini-4-neon-free";
 export const EDIT_MODEL = "google/gemini-4-hydrogen-free";
 export const FALLBACK_MODEL = "google/gemini-3.6-flash-free";
 
+const OPENAI_URL = "https://api.openai.com/v1/chat/completions";
 const GATEWAY_URL = "https://api.thesys.dev/v1/chat/completions";
 
 const EDIT_LEAD_RE =
@@ -45,12 +55,34 @@ export function classifyPromptMode(
   return "edit";
 }
 
+export function getOpenAIModelCandidates(envModel: string | undefined): string[] {
+  const ordered = [OPENAI_BUILD_MODEL, OPENAI_FALLBACK_MODEL, "gpt-6-sol"];
+  const custom = envModel?.trim();
+  return custom ? [custom, ...ordered.filter((m) => m !== custom)] : ordered;
+}
+
 export function getModelCandidates(envModel: string | undefined, isEdit: boolean): string[] {
   const ordered = isEdit
     ? [EDIT_MODEL, FALLBACK_MODEL, BUILD_MODEL]
     : [BUILD_MODEL, EDIT_MODEL, FALLBACK_MODEL];
   const custom = envModel?.trim();
   return custom ? [custom, ...ordered.filter((m) => m !== custom)] : ordered;
+}
+
+/** Builds an OpenAI Chat Completions request body using gpt-6.2-sol + medium reasoning + fast service tier. */
+export function buildOpenAIRequestBody(
+  model: string,
+  messages: Array<{ role: "system" | "user" | "assistant"; content: string }>,
+  reasoningEffort: string = OPENAI_REASONING_EFFORT,
+  serviceTier: string = OPENAI_SERVICE_TIER,
+): Record<string, unknown> {
+  return {
+    model,
+    messages,
+    stream: true,
+    reasoning_effort: reasoningEffort,
+    service_tier: serviceTier,
+  };
 }
 
 /** Builds the OpenUI Gateway request body with fast reasoning_effort on ALL Gemini 4 models. */
@@ -187,9 +219,23 @@ function createDemoTextStream(code: string): ReadableStream<Uint8Array> {
 }
 
 export function handleStatusRequest(env: RackApiEnv): Response {
+  const hasOpenAI = Boolean(env.OPENAI_API_KEY?.trim());
+  const hasThesys = Boolean(env.THESYS_API_KEY?.trim());
+  if (hasOpenAI) {
+    const model = env.OPENAI_MODEL?.trim() || OPENAI_BUILD_MODEL;
+    return Response.json({
+      mode: "gateway",
+      provider: "openai",
+      model,
+      editModel: model,
+      reasoningEffort: env.OPENAI_REASONING_EFFORT?.trim() || OPENAI_REASONING_EFFORT,
+      serviceTier: env.OPENAI_SERVICE_TIER?.trim() || OPENAI_SERVICE_TIER,
+    });
+  }
   return Response.json({
-    mode: env.THESYS_API_KEY ? "gateway" : "demo",
-    model: env.OPENUI_MODEL || BUILD_MODEL,
+    mode: hasThesys ? "gateway" : "demo",
+    provider: hasThesys ? "thesys" : "demo",
+    model: env.OPENUI_MODEL?.trim() || BUILD_MODEL,
     editModel: EDIT_MODEL,
   });
 }
@@ -264,41 +310,74 @@ export async function handleRackRequest(request: Request, env: RackApiEnv): Prom
           : classifyPromptMode(prompt, body.currentProgram);
     const isEdit = resolvedMode === "edit" && hasExisting;
 
-    const apiKey = env.THESYS_API_KEY?.trim();
-    const candidates = getModelCandidates(env.OPENUI_MODEL, isEdit);
+    const openaiKey = env.OPENAI_API_KEY?.trim();
+    const thesysKey = env.THESYS_API_KEY?.trim();
     const messages = buildMessages(body, prompt, isEdit);
     let gatewayFailureReason: string | null = null;
 
-    if (apiKey) {
-      for (const model of candidates) {
-        try {
-          const upstream = await fetch(GATEWAY_URL, {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${apiKey}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify(buildGatewayRequestBody(model, messages)),
-          });
+    const attempts: Array<{
+      provider: "openai" | "thesys";
+      url: string;
+      apiKey: string;
+      model: string;
+      body: Record<string, unknown>;
+    }> = [];
 
-          if (upstream.ok && upstream.body) {
-            const verifiedStream = await openVerifiedTextStream(upstream.body);
-            return new Response(verifiedStream, {
-              status: 200,
-              headers: {
-                "Content-Type": "text/plain; charset=utf-8",
-                "Cache-Control": "no-cache",
-                "X-Racksmith-Mode": "gateway",
-                "X-Racksmith-Model": model,
-                "X-Racksmith-Edit": isEdit ? "true" : "false",
-              },
-            });
-          }
-          gatewayFailureReason = `HTTP ${upstream.status}`;
-        } catch (err) {
-          gatewayFailureReason = err instanceof Error ? err.message : "Gateway unavailable";
-          // Try next model in failover chain
+    if (openaiKey) {
+      const effort = env.OPENAI_REASONING_EFFORT?.trim() || OPENAI_REASONING_EFFORT;
+      const tier = env.OPENAI_SERVICE_TIER?.trim() || OPENAI_SERVICE_TIER;
+      for (const model of getOpenAIModelCandidates(env.OPENAI_MODEL)) {
+        attempts.push({
+          provider: "openai",
+          url: OPENAI_URL,
+          apiKey: openaiKey,
+          model,
+          body: buildOpenAIRequestBody(model, messages, effort, tier),
+        });
+      }
+    }
+
+    if (thesysKey) {
+      for (const model of getModelCandidates(env.OPENUI_MODEL, isEdit)) {
+        attempts.push({
+          provider: "thesys",
+          url: GATEWAY_URL,
+          apiKey: thesysKey,
+          model,
+          body: buildGatewayRequestBody(model, messages),
+        });
+      }
+    }
+
+    for (const attempt of attempts) {
+      try {
+        const upstream = await fetch(attempt.url, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${attempt.apiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(attempt.body),
+        });
+
+        if (upstream.ok && upstream.body) {
+          const verifiedStream = await openVerifiedTextStream(upstream.body);
+          return new Response(verifiedStream, {
+            status: 200,
+            headers: {
+              "Content-Type": "text/plain; charset=utf-8",
+              "Cache-Control": "no-cache",
+              "X-Racksmith-Mode": "gateway",
+              "X-Racksmith-Provider": attempt.provider,
+              "X-Racksmith-Model": attempt.model,
+              "X-Racksmith-Edit": isEdit ? "true" : "false",
+            },
+          });
         }
+        gatewayFailureReason = `${attempt.provider} HTTP ${upstream.status}`;
+      } catch (err) {
+        gatewayFailureReason = err instanceof Error ? err.message : "Gateway unavailable";
+        // Try next model/provider in failover chain
       }
     }
 

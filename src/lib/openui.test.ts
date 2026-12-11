@@ -19,10 +19,13 @@ import {
 } from "../audio/grooveSynth";
 import {
   buildGatewayRequestBody,
+  buildOpenAIRequestBody,
   classifyPromptMode,
   createSseToTextStream,
   getModelCandidates,
+  getOpenAIModelCandidates,
   handleRackRequest,
+  handleStatusRequest,
 } from "../server/rackApi";
 import { rackLibrary } from "./openui";
 import { promptOptions } from "./prompt-options";
@@ -605,7 +608,27 @@ describe("Honest WebAudio DSP Engine, Quadrature Chorus, Clickless Reverb & Stan
 });
 
 describe("Shared Server API, Reasoning Effort Speed Fix, SSE Error Handling & Share URLs", () => {
-  it("applies fast reasoning_effort to BOTH Gemini 4 Hydrogen (low) and Gemini 4 Neon (minimal)", () => {
+  it("configures OpenAI gpt-6.2-sol (medium reasoning, fast service tier) first and keeps Gemini 4 fallback fast", async () => {
+    const openaiCandidates = getOpenAIModelCandidates(undefined);
+    expect(openaiCandidates[0]).toBe("gpt-6.2-sol");
+    const openaiReq = buildOpenAIRequestBody("gpt-6.2-sol", []);
+    expect(openaiReq.reasoning_effort).toBe("medium");
+    expect(openaiReq.service_tier).toBe("fast");
+    expect(openaiReq.stream).toBe(true);
+
+    const status = (await handleStatusRequest({ OPENAI_API_KEY: "sk-test" }).json()) as {
+      mode: string;
+      provider: string;
+      model: string;
+      reasoningEffort: string;
+      serviceTier: string;
+    };
+    expect(status.mode).toBe("gateway");
+    expect(status.provider).toBe("openai");
+    expect(status.model).toBe("gpt-6.2-sol");
+    expect(status.reasoningEffort).toBe("medium");
+    expect(status.serviceTier).toBe("fast");
+
     const editCandidates = getModelCandidates(undefined, true);
     expect(editCandidates[0]).toBe("google/gemini-4-hydrogen-free");
     const buildCandidates = getModelCandidates(undefined, false);

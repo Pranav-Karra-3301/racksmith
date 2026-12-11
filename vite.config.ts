@@ -6,6 +6,10 @@ import { handleRackRequest, handleStatusRequest, type RackApiEnv } from "./src/s
 
 function readProcessRackEnv(): RackApiEnv {
   return {
+    OPENAI_API_KEY: process.env.OPENAI_API_KEY,
+    OPENAI_MODEL: process.env.OPENAI_MODEL,
+    OPENAI_REASONING_EFFORT: process.env.OPENAI_REASONING_EFFORT,
+    OPENAI_SERVICE_TIER: process.env.OPENAI_SERVICE_TIER,
     THESYS_API_KEY: process.env.THESYS_API_KEY,
     OPENUI_MODEL: process.env.OPENUI_MODEL,
   };
@@ -97,9 +101,16 @@ function racksmithApiPlugin(): Plugin {
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
-  if (env.THESYS_API_KEY && !process.env.THESYS_API_KEY)
-    process.env.THESYS_API_KEY = env.THESYS_API_KEY;
-  if (env.OPENUI_MODEL && !process.env.OPENUI_MODEL) process.env.OPENUI_MODEL = env.OPENUI_MODEL;
+  for (const key of [
+    "OPENAI_API_KEY",
+    "OPENAI_MODEL",
+    "OPENAI_REASONING_EFFORT",
+    "OPENAI_SERVICE_TIER",
+    "THESYS_API_KEY",
+    "OPENUI_MODEL",
+  ] as const) {
+    if (env[key] && !process.env[key]) process.env[key] = env[key];
+  }
 
   return {
     plugins: [react(), tailwindcss(), racksmithApiPlugin()],

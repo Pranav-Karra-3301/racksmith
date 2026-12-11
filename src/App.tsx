@@ -140,7 +140,7 @@ export function App() {
   const [streamElapsedMs, setStreamElapsedMs] = useState<number>(0);
   const [liveStreamSnippet, setLiveStreamSnippet] = useState<string>("");
   const [activePromptLabel, setActivePromptLabel] = useState<string | null>(null);
-  const [activeModel, setActiveModel] = useState<string>("google/gemini-4-neon-free");
+  const [activeModel, setActiveModel] = useState<string>("gpt-6.2-sol");
   const [streamMode, setStreamMode] = useState<"gateway" | "demo">("demo");
   const [parseResult, setParseResult] = useState<ParseResult | null>(null);
   const [openuiErrors, setOpenuiErrors] = useState<OpenUIError[]>([]);
