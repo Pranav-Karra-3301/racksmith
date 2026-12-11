@@ -3,7 +3,7 @@ import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import type { RackSkinId } from "../lib/skins";
 
-export const EARBUDS_SEEN_KEY = "racksmith-earbuds-island-v4";
+export const EARBUDS_SEEN_KEY = "racksmith-earbuds-sheet-v5";
 const AIRPODS_MODEL_URL = "/models/airpods-pro-3.glb";
 
 interface EarbudsModalProps {
@@ -15,60 +15,34 @@ interface EarbudsModalProps {
 function AirPodsLoadingFallback() {
   return (
     <svg
-      viewBox="0 0 120 84"
-      className="h-full w-full opacity-80"
+      viewBox="0 0 260 190"
+      className="h-full w-full opacity-75"
       role="img"
-      aria-label="AirPods Pro 3 earbuds"
+      aria-label="AirPods Pro 3 in charging case"
     >
-      <g fill="#f5f5f7">
-        <ellipse cx="42" cy="30" rx="12" ry="12" />
-        <ellipse cx="28" cy="30" rx="9" ry="11" fill="#c7cdd8" />
-        <circle cx="43" cy="28" r="2.6" fill="#111318" />
-        <rect x="39" y="38" width="6.5" height="28" rx="3.2" />
-
-        <ellipse cx="78" cy="30" rx="12" ry="12" />
-        <ellipse cx="92" cy="30" rx="9" ry="11" fill="#c7cdd8" />
-        <circle cx="77" cy="28" r="2.6" fill="#111318" />
-        <rect x="74.5" y="38" width="6.5" height="28" rx="3.2" />
-      </g>
+      <ellipse cx="130" cy="168" rx="52" ry="7" fill="rgba(0,0,0,0.28)" />
+      <rect x="70" y="76" width="120" height="80" rx="26" fill="#e8ebf1" />
+      <rect x="78" y="28" width="104" height="50" rx="22" fill="#f4f6fa" />
+      <circle cx="130" cy="112" r="3.5" fill="#22c55e" />
     </svg>
   );
 }
 
-export function EarbudsModal({ open, onClose }: EarbudsModalProps) {
+export function EarbudsModal({ open, onClose, skin }: EarbudsModalProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [modelReady, setModelReady] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
-  const [expanded, setExpanded] = useState(false);
 
   // Interactive 1:1 pointer spin with Apple velocity handoff
   const spinRef = useRef({
-    yaw: -0.35,
-    pitch: 0.12,
-    velYaw: 1.35,
+    yaw: -0.32,
+    pitch: 0.14,
+    velYaw: 1.25,
     dragging: false,
     lastX: 0,
     lastY: 0,
     lastTs: 0,
   });
-
-  // Authentic iPhone Dynamic Island 2-stage morph: compact pill -> expanded AirPods banner
-  useEffect(() => {
-    if (!open) {
-      setExpanded(false);
-      return;
-    }
-    const prefersReduced =
-      typeof window !== "undefined" &&
-      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    if (prefersReduced) {
-      setExpanded(true);
-      return;
-    }
-    setExpanded(false);
-    const t = window.setTimeout(() => setExpanded(true), 320);
-    return () => window.clearTimeout(t);
-  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -111,7 +85,7 @@ export function EarbudsModal({ open, onClose }: EarbudsModalProps) {
         });
         renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
-        renderer.toneMappingExposure = 0.94;
+        renderer.toneMappingExposure = skin === "te-silver" ? 0.88 : 0.94;
         renderer.outputColorSpace = THREE.SRGBColorSpace;
         renderer.setClearColor(0x000000, 0);
 
@@ -124,7 +98,7 @@ export function EarbudsModal({ open, onClose }: EarbudsModalProps) {
         scene.environment = envRT.texture;
         roomEnv.dispose();
 
-        // 3-point keynote studio lighting rig (balanced so white ceramic gradients never clip)
+        // Balanced 3-point studio lighting so white ceramic contours never clip
         const keyLight = new THREE.DirectionalLight(0xffffff, 1.05);
         keyLight.position.set(-2.8, 3.8, 3.8);
         scene.add(keyLight);
@@ -137,8 +111,8 @@ export function EarbudsModal({ open, onClose }: EarbudsModalProps) {
         rimLight.position.set(0.0, 2.4, -4.2);
         scene.add(rimLight);
 
-        const camera = new THREE.PerspectiveCamera(28, 116 / 82, 0.1, 100);
-        camera.position.set(0, 0.08, 4.35);
+        const camera = new THREE.PerspectiveCamera(27, 308 / 224, 0.1, 100);
+        camera.position.set(0, 0.08, 4.45);
         camera.lookAt(0, 0, 0);
 
         const pivot = new THREE.Group();
@@ -154,7 +128,6 @@ export function EarbudsModal({ open, onClose }: EarbudsModalProps) {
         }
 
         const model = gltf.scene;
-        // Center & normalize exact AirPods Pro 3 CAD geometry cleanly around origin
         const box = new THREE.Box3().setFromObject(model);
         const center = box.getCenter(new THREE.Vector3());
         const size = box.getSize(new THREE.Vector3());
@@ -167,9 +140,8 @@ export function EarbudsModal({ open, onClose }: EarbudsModalProps) {
         modelWrap.add(model);
         pivot.add(modelWrap);
 
-        // Reset clean starting spin pose
         spinRef.current.yaw = -0.32;
-        spinRef.current.pitch = 0.12;
+        spinRef.current.pitch = 0.14;
         spinRef.current.velYaw = 1.25;
         setModelReady(true);
 
@@ -187,16 +159,16 @@ export function EarbudsModal({ open, onClose }: EarbudsModalProps) {
           const sp = spinRef.current;
           if (!sp.dragging) {
             if (!prefersReduced) {
-              const baseSpeed = 0.78;
+              const baseSpeed = 0.72;
               sp.velYaw += (baseSpeed - sp.velYaw) * Math.min(1, dt * 2.6);
               sp.yaw += sp.velYaw * dt;
             }
-            sp.pitch += (0.12 - sp.pitch) * Math.min(1, dt * 4.0);
+            sp.pitch += (0.14 - sp.pitch) * Math.min(1, dt * 4.0);
           }
 
           pivot.rotation.y = sp.yaw;
           pivot.rotation.x = sp.pitch;
-          pivot.position.y = prefersReduced ? 0 : Math.sin(elapsed * 1.9) * 0.035;
+          pivot.position.y = prefersReduced ? 0 : Math.sin(elapsed * 1.85) * 0.035;
 
           const cw = canvas.clientWidth;
           const ch = canvas.clientHeight;
@@ -239,9 +211,11 @@ export function EarbudsModal({ open, onClose }: EarbudsModalProps) {
       cancelAnimationFrame(rafId);
       cleanupThree?.();
     };
-  }, [open]);
+  }, [open, skin]);
 
   if (!open) return null;
+
+  const isLight = skin === "te-silver";
 
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -259,7 +233,7 @@ export function EarbudsModal({ open, onClose }: EarbudsModalProps) {
     const dt = Math.max(0.004, (now - sp.lastTs) / 1000);
     const dx = e.clientX - sp.lastX;
     const dy = e.clientY - sp.lastY;
-    const dYaw = dx * 0.013;
+    const dYaw = dx * 0.012;
     sp.yaw += dYaw;
     sp.pitch = Math.max(-0.55, Math.min(0.65, sp.pitch + dy * 0.009));
     sp.velYaw = Math.max(-9, Math.min(9, dYaw / dt));
@@ -280,23 +254,57 @@ export function EarbudsModal({ open, onClose }: EarbudsModalProps) {
   return (
     <div
       role="dialog"
-      aria-label="Best experienced with earbuds"
-      className="pointer-events-none fixed inset-x-0 top-3 z-[70] flex justify-center px-3"
+      aria-modal="true"
+      aria-labelledby="earbuds-sheet-title"
+      className="fixed inset-0 z-[70] flex items-end justify-center p-4 sm:items-center"
     >
-      {/* Authentic iPhone Dynamic Island Pure-Black OLED Pill (non-blocking — studio stays interactive!) */}
+      {/* Translucent scrim — click anywhere outside to dismiss */}
+      <button
+        type="button"
+        aria-label="Close earbuds suggestion"
+        onClick={onClose}
+        className="ios-sheet-scrim absolute inset-0 cursor-default bg-black/45 backdrop-blur-[4px]"
+      />
+
+      {/* Classic iPhone AirPods Pairing Sheet Card */}
       <div
-        className={`ios-dynamic-island pointer-events-auto relative flex items-center overflow-hidden border border-white/14 bg-black text-white shadow-[0_22px_60px_rgba(0,0,0,0.82),inset_0_1px_0_rgba(255,255,255,0.16)] ${
-          expanded
-            ? "h-[96px] w-full max-w-[444px] rounded-[48px] px-4"
-            : "h-[44px] w-[148px] justify-center rounded-[24px] px-3"
+        className={`ios-airpods-sheet relative z-10 w-full max-w-[356px] overflow-hidden rounded-[34px] border px-6 pt-5 pb-6 text-center shadow-[0_30px_80px_rgba(0,0,0,0.62)] ${
+          isLight
+            ? "border-black/10 bg-white/90 text-[#14161a]"
+            : "border-white/14 bg-[#1c1e24]/90 text-[#f5f5f7]"
         }`}
       >
-        {/* Real 3D Apple AirPods Pro 3 GLB rendered with Three.js PBR + Clearcoat + MSAA */}
-        <div
-          className={`relative shrink-0 select-none transition-all duration-500 ${
-            expanded ? "h-[84px] w-[120px]" : "h-[36px] w-[62px]"
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Dismiss"
+          className={`absolute top-4 right-4 flex h-7 w-7 cursor-pointer items-center justify-center rounded-full transition-transform active:scale-90 ${
+            isLight
+              ? "bg-black/8 text-black/55 hover:bg-black/14 hover:text-black"
+              : "bg-white/10 text-white/60 hover:bg-white/18 hover:text-white"
           }`}
         >
+          <X className="h-3.5 w-3.5 stroke-[2.5]" />
+        </button>
+
+        <div className="mt-1">
+          <h2
+            id="earbuds-sheet-title"
+            className="text-[22px] leading-[1.15] font-semibold tracking-[-0.025em]"
+          >
+            Best with Earbuds
+          </h2>
+          <p
+            className={`mx-auto mt-1.5 max-w-[260px] text-[13px] leading-[1.38] ${
+              isLight ? "text-black/60" : "text-white/65"
+            }`}
+          >
+            Spatial chorus, 4-stage phaser &amp; stereo hall reverb shine on headphones.
+          </p>
+        </div>
+
+        {/* Full-Size Real 3D AirPods Pro 3 GLB Showcase */}
+        <div className="relative mx-auto my-2 h-[224px] w-full select-none">
           {loadFailed ? (
             <AirPodsLoadingFallback />
           ) : (
@@ -313,75 +321,52 @@ export function EarbudsModal({ open, onClose }: EarbudsModalProps) {
                 onPointerUp={onPointerUp}
                 onPointerCancel={onPointerUp}
                 title="Drag to spin 3D AirPods Pro 3"
-                aria-label="Interactive 3D spinning AirPods Pro 3 earbuds"
+                aria-label="Interactive 3D spinning AirPods Pro 3"
                 className={`h-full w-full cursor-grab touch-none transition-opacity duration-300 active:cursor-grabbing ${
                   modelReady ? "opacity-100" : "opacity-0"
                 }`}
               />
             </>
           )}
+          {/* Subtle grounded soft shadow below floating model */}
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none absolute bottom-1.5 left-1/2 h-4 w-36 -translate-x-1/2 rounded-full blur-md ${
+              isLight ? "bg-black/12" : "bg-black/45"
+            }`}
+          />
         </div>
 
-        {/* Connected Copy + Iconic Emerald Ring (morphs smoothly in when island expands) */}
         <div
-          className={`flex min-w-0 flex-1 items-center justify-between gap-2.5 overflow-hidden transition-all duration-300 ${
-            expanded
-              ? "ml-1.5 max-w-[314px] translate-x-0 opacity-100 delay-100"
-              : "ml-0 max-w-0 -translate-x-2 opacity-0"
+          className={`mx-auto mb-4 flex items-center justify-center gap-4 text-[11px] font-medium ${
+            isLight ? "text-black/65" : "text-white/70"
           }`}
         >
-          <div className="min-w-0 text-left">
-            <p className="text-[10.5px] leading-tight font-medium tracking-[0.01em] text-[#34d399]">
-              Spatial Stereo DSP
-            </p>
-            <p className="truncate text-[15px] leading-[1.2] font-semibold tracking-[-0.02em] text-[#f5f5f7]">
-              Best with Earbuds
-            </p>
-            <p className="mt-0.5 truncate text-[11px] leading-tight text-white/55">
-              Wide chorus, phaser &amp; hall reverb
-            </p>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-2">
-            {/* Iconic iOS Dynamic Island Emerald Ring Indicator */}
-            <div className="relative flex h-10 w-10 items-center justify-center" aria-hidden="true">
-              <svg viewBox="0 0 40 40" className="h-10 w-10 -rotate-90" aria-hidden="true">
-                <circle
-                  cx="20"
-                  cy="20"
-                  r="16.5"
-                  fill="none"
-                  stroke="rgba(52, 211, 153, 0.22)"
-                  strokeWidth="3.2"
-                />
-                <circle
-                  cx="20"
-                  cy="20"
-                  r="16.5"
-                  fill="none"
-                  stroke="#34d399"
-                  strokeWidth="3.2"
-                  strokeLinecap="round"
-                  strokeDasharray="103.67"
-                  strokeDashoffset={expanded ? "8" : "103.67"}
-                  className="transition-[stroke-dashoffset] duration-700 ease-out"
-                />
-              </svg>
-              <Headphones className="absolute h-4 w-4 text-[#34d399]" />
-            </div>
-
-            {/* Crisp Apple Circular Dismiss Button */}
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Dismiss earbuds tip"
-              title="Dismiss"
-              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-white/12 text-white/70 transition-transform duration-100 hover:bg-white/22 hover:text-white active:scale-90"
-            >
-              <X className="h-3.5 w-3.5 stroke-[2.5]" />
-            </button>
-          </div>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
+            48kHz Stereo DSP
+          </span>
+          <span className="opacity-35">·</span>
+          <span className="inline-flex items-center gap-1">
+            <Headphones className="h-3 w-3 opacity-80" />L / R Wide Stage
+          </span>
         </div>
+
+        <button
+          type="button"
+          onClick={onClose}
+          className={`w-full cursor-pointer rounded-full py-3 text-[15px] font-semibold tracking-[-0.01em] transition-transform duration-100 active:scale-[0.97] ${
+            isLight
+              ? "bg-[#14161a] text-white hover:bg-[#23262d]"
+              : "bg-white text-[#111318] hover:bg-white/92"
+          }`}
+        >
+          Continue
+        </button>
+
+        <p className={`mt-2.5 text-[11px] ${isLight ? "text-black/40" : "text-white/40"}`}>
+          Drag to spin · Press Space to play
+        </p>
       </div>
     </div>
   );
