@@ -3,6 +3,7 @@ import { synthesizeGrooveBuffer } from "./grooveSynth";
 export type DemoClipId =
   | "podcast-mic"
   | "nu-disco-psych"
+  | "raw-synth-arp"
   | "arcade-platformer"
   | "arcade-maze"
   | "funk-rhodes"
@@ -46,6 +47,19 @@ export const DEMO_CLIPS: DemoClipMeta[] = [
     highlightFreqs: [
       { hz: 220, label: "WARM PAD", severity: "info" },
       { hz: 3600, label: "GUITAR SHINE", severity: "warn" },
+    ],
+  },
+  {
+    id: "raw-synth-arp",
+    name: "Raw Synth Arp — Harsh & Piercing",
+    shortName: "Raw Synth Arp",
+    issueTag: "4.8kHz BITE · DYNAMIC PEAKS",
+    description:
+      "Punchy D-minor analog arpeggio with spiky transient highs — great for live phaser, chorus, reverb, or AM radio patching.",
+    durationSec: 8.0,
+    highlightFreqs: [
+      { hz: 1350, label: "1.35kHz AM", severity: "info" },
+      { hz: 4800, label: "4.8kHz BITE", severity: "warn" },
     ],
   },
   {
@@ -826,6 +840,65 @@ function renderNuDiscoPsych(ctx: BaseAudioContext): AudioBuffer {
   return out;
 }
 
+/** Original punchy D-minor analog synth arpeggio with spiky 4.8kHz transient highs. */
+function renderRawSynthArp(sampleRate: number, durationSec: number): [Float32Array, Float32Array] {
+  const total = Math.floor(sampleRate * durationSec);
+  const left = new Float32Array(total);
+  const right = new Float32Array(total);
+  const rng = createRng(55109);
+  const pattern = [
+    146.83, 220.0, 261.63, 329.63, 349.23, 329.63, 261.63, 220.0, 174.61, 220.0, 261.63, 329.63,
+    392.0, 329.63, 261.63, 220.0, 196.0, 233.08, 293.66, 349.23, 440.0, 349.23, 293.66, 233.08,
+    164.81, 220.0, 277.18, 329.63, 392.0, 329.63, 277.18, 220.0,
+  ];
+  const bassNotes = [73.42, 87.31, 98.0, 82.41];
+
+  const biteL = new OfflineBiquad();
+  const biteR = new OfflineBiquad();
+  const hatFilter = new OfflineBiquad();
+  biteL.setPeaking(4800, 2.0, 9.0, sampleRate);
+  biteR.setPeaking(4800, 2.0, 9.0, sampleRate);
+  hatFilter.setHighpass(6800, 0.85, sampleRate);
+
+  let p1 = 0;
+  let p2 = 0;
+  let bp = 0;
+
+  for (let i = 0; i < total; i++) {
+    const t = i / sampleRate;
+    const step = Math.floor(t / 0.125);
+    const local = t - step * 0.125;
+    const noteFreq = pattern[step % pattern.length] ?? 220;
+    const bassFreq = bassNotes[Math.floor(t / 2.0) % bassNotes.length] ?? 73.42;
+
+    const swell =
+      0.62 + 0.42 * Math.sin((t / durationSec) * Math.PI * 2 - 0.6) ** 2 + 0.18 * Math.sin(t * 1.4);
+    const accent = (step % 4 === 0 ? 1.35 : step % 4 === 2 ? 0.95 : 0.62) * swell;
+    const arpEnv = Math.min(1, local / 0.004) * Math.exp(-local * 13.5) * accent;
+
+    p1 = (p1 + noteFreq / sampleRate) % 1;
+    p2 = (p2 + (noteFreq * 1.004) / sampleRate) % 1;
+    const saw1 = 2 * p1 - 1;
+    const pulse2 = p2 < 0.35 ? 1 : -1;
+
+    const beatLocal = t % 0.5;
+    bp = (bp + bassFreq / sampleRate) % 1;
+    const bass =
+      (Math.sin(2 * Math.PI * bp) * 0.7 + (2 * bp - 1) * 0.3) *
+      Math.min(1, beatLocal / 0.008) *
+      Math.exp(-beatLocal * 4.5) *
+      0.42;
+    const hat =
+      hatFilter.process(rng() * 2 - 1) * Math.exp(-local * 36) * (step % 2 === 1 ? 0.14 : 0.06);
+
+    left[i] = biteL.process((saw1 * 0.48 + pulse2 * 0.25) * arpEnv + bass + hat * 0.9);
+    right[i] = biteR.process((pulse2 * 0.48 + saw1 * 0.25) * arpEnv + bass + hat * 1.1);
+  }
+  finalizeLoopChannel(left, sampleRate);
+  finalizeLoopChannel(right, sampleRate);
+  return [left, right];
+}
+
 export function synthesizeDemoClip(ctx: BaseAudioContext, clipId: DemoClipId): AudioBuffer {
   if (clipId === "nu-disco-psych") {
     return renderNuDiscoPsych(ctx);
@@ -834,15 +907,17 @@ export function synthesizeDemoClip(ctx: BaseAudioContext, clipId: DemoClipId): A
   const duration = meta?.durationSec ?? 8.0;
   const sr = ctx.sampleRate;
   const [left, right] =
-    clipId === "arcade-platformer"
-      ? renderArcadePlatformer(sr, duration)
-      : clipId === "arcade-maze"
-        ? renderArcadeMaze(sr, duration)
-        : clipId === "funk-rhodes"
-          ? renderFunkRhodes(sr, duration)
-          : clipId === "bedroom-acoustic"
-            ? renderBedroomAcoustic(sr, duration)
-            : renderPodcastPlaceholder(sr, duration);
+    clipId === "raw-synth-arp"
+      ? renderRawSynthArp(sr, duration)
+      : clipId === "arcade-platformer"
+        ? renderArcadePlatformer(sr, duration)
+        : clipId === "arcade-maze"
+          ? renderArcadeMaze(sr, duration)
+          : clipId === "funk-rhodes"
+            ? renderFunkRhodes(sr, duration)
+            : clipId === "bedroom-acoustic"
+              ? renderBedroomAcoustic(sr, duration)
+              : renderPodcastPlaceholder(sr, duration);
 
   const buffer = ctx.createBuffer(2, left.length, sr);
   buffer.getChannelData(0).set(left);

@@ -400,8 +400,8 @@ describe("Honest WebAudio DSP Engine, Quadrature Chorus, Clickless Reverb & Stan
     expect(buf.numberOfChannels).toBe(2);
     expect(buf.duration).toBeGreaterThan(5);
 
-    // Verify all 6 built-in demo clips (including Sunlit Nu-Disco) synthesize healthy stereo audio
-    expect(DEMO_CLIPS.length).toBe(6);
+    // Verify all 7 built-in demo clips (including Sunlit Nu-Disco & original Raw Synth Arp) synthesize healthy stereo audio
+    expect(DEMO_CLIPS.length).toBe(7);
     for (const clip of DEMO_CLIPS) {
       const res = engine.loadDemoClip(clip.id);
       expect(res.buffer, clip.id).not.toBeNull();

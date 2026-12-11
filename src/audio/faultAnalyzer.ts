@@ -77,6 +77,28 @@ const DEMO_FAULT_PINS: Record<DemoClipId, AudioFaultPin[]> = {
       fixDeltaDb: -3.5,
     },
   ],
+  "raw-synth-arp": [
+    {
+      id: "fault-bite-4800",
+      hz: 4800,
+      label: "4.8kHz BITE",
+      shortLabel: "4.8kHz BITE",
+      severity: "warn",
+      faultKind: "harsh",
+      patchPrompt: "Add surgical 4.8kHz cut to smooth piercing synth bite",
+      fixDeltaDb: -3.5,
+    },
+    {
+      id: "fault-mud-180",
+      hz: 180,
+      label: "180Hz BOOM",
+      shortLabel: "180Hz BOOM",
+      severity: "info",
+      faultKind: "mud",
+      patchPrompt: "Carve 180Hz low-mid buildup for cleaner synth punch",
+      fixDeltaDb: -3.5,
+    },
+  ],
   "bedroom-acoustic": [
     {
       id: "fault-thin-180",
