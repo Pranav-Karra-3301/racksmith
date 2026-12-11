@@ -26,7 +26,7 @@ pnpm dev
 
 Open [http://localhost:5173](http://localhost:5173).
 
-- **With `THESYS_API_KEY` set in `.env.local`:** streams live OpenUI Lang via the OpenUI Gateway (`https://api.thesys.dev/v1`, default model `google/gemini-3.6-flash-free`, overrideable via `OPENUI_MODEL`). The API key stays strictly server-side in Vite middleware (`/api/rack`).
+- **With `THESYS_API_KEY` set in `.env.local`:** streams live OpenUI Lang via the OpenUI Gateway (`https://api.thesys.dev/v1`, default model `google/gemini-4-neon-free`, overrideable via `OPENUI_MODEL`). The API key stays strictly server-side in Vite middleware (`/api/rack`).
 - **Without an API key:** automatically falls back to built-in local OpenUI Lang streaming so every demo clip, fault pin, creative prompt, and groove works out of the box.
 
 ## Scripts

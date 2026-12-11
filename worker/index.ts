@@ -22,7 +22,7 @@ interface RackApiRequest {
   editId?: EditPatchId;
 }
 
-const DEFAULT_MODEL = "google/gemini-3.6-flash-free";
+const DEFAULT_MODEL = "google/gemini-4-neon-free";
 
 let cachedSystemPrompt: string | null = null;
 function getSystemPrompt(): string {

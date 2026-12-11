@@ -62,7 +62,7 @@ function racksmithApiPlugin(): Plugin {
         res.end(
           JSON.stringify({
             mode: hasKey ? "gateway" : "demo",
-            model: process.env.OPENUI_MODEL || "google/gemini-3.6-flash-free",
+            model: process.env.OPENUI_MODEL || "google/gemini-4-neon-free",
           }),
         );
       },
@@ -102,7 +102,7 @@ function racksmithApiPlugin(): Plugin {
               });
 
               const model =
-                process.env.OPENUI_MODEL || "google/gemini-3.6-flash-free";
+                process.env.OPENUI_MODEL || "google/gemini-4-neon-free";
 
               const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
                 { role: "system", content: systemPrompt },
