@@ -8,6 +8,7 @@ import {
   AudioWaveform,
   Code2,
   Download,
+  Headphones,
   HelpCircle,
   Loader2,
   Mic,
@@ -40,6 +41,7 @@ import {
 } from "./audio/graphCompiler";
 import type { CompiledGrooveSpec } from "./audio/grooveSynth";
 import { DspStateBridge } from "./components/DspStateBridge";
+import { EARBUDS_SEEN_KEY, EarbudsModal } from "./components/EarbudsModal";
 import { OpenUIInspector } from "./components/OpenUIInspector";
 import { SpectrumDeck } from "./components/SpectrumDeck";
 import { rackLibrary } from "./lib/openui";
@@ -161,7 +163,24 @@ export function App() {
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(false);
   const [helpOpen, setHelpOpen] = useState<boolean>(false);
   const [skinOpen, setSkinOpen] = useState<boolean>(false);
+  const [earbudsOpen, setEarbudsOpen] = useState<boolean>(() => {
+    if (typeof window === "undefined" || initialShared) return false;
+    try {
+      return !window.localStorage.getItem(EARBUDS_SEEN_KEY);
+    } catch {
+      return false;
+    }
+  });
   const [skin, setSkin] = useState<RackSkinId>(() => readSavedSkin());
+
+  const handleCloseEarbuds = useCallback(() => {
+    setEarbudsOpen(false);
+    try {
+      window.localStorage.setItem(EARBUDS_SEEN_KEY, "1");
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const promptInputRef = useRef<HTMLInputElement | null>(null);
@@ -1136,8 +1155,23 @@ export function App() {
           )}
         </div>
 
-        {/* Right Actions: Skin Switcher + Share + Shortcuts (?) + Inspector [I] */}
+        {/* Right Actions: Earbuds 3D + Skin Switcher + Share + Shortcuts (?) + Inspector [I] */}
         <div className="relative flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setEarbudsOpen(true);
+              setSkinOpen(false);
+              setHelpOpen(false);
+            }}
+            aria-label="Best experienced with earbuds"
+            title="Best with earbuds & headphones"
+            className="hw-button font-mono-tech flex cursor-pointer items-center gap-1.5 border px-2 py-1 text-[9.5px] font-semibold tracking-wider uppercase"
+          >
+            <Headphones className="h-3 w-3 text-emerald-500" />
+            <span className="hidden md:inline">EARBUDS</span>
+          </button>
+
           <div ref={skinPopoverRef} className="relative">
             <button
               type="button"
@@ -1647,6 +1681,8 @@ export function App() {
           {statusToast}
         </div>
       )}
+
+      <EarbudsModal open={earbudsOpen} onClose={handleCloseEarbuds} skin={skin} />
     </div>
   );
 }

@@ -478,12 +478,21 @@ describe("Honest WebAudio DSP Engine, Quadrature Chorus, Clickless Reverb & Stan
       });
       const ch0 = buf.getChannelData(0);
       let peak = 0;
-      for (let i = 0; i < ch0.length; i += 37) {
+      let sumSq = 0;
+      let count = 0;
+      for (let i = 0; i < ch0.length; i += 19) {
         const v = ch0[i] ?? 0;
         expect(Number.isFinite(v), `${inst} NaN sample`).toBe(true);
+        sumSq += v * v;
+        count += 1;
         if (Math.abs(v) > peak) peak = Math.abs(v);
       }
+      const rms = Math.sqrt(sumSq / Math.max(1, count));
       expect(peak, `${inst} should be audible`).toBeGreaterThan(0.2);
+      expect(peak, `${inst} must stay below harsh clipping ceiling`).toBeLessThanOrEqual(0.76);
+      expect(rms, `${inst} RMS loudness must stay comfortable (not deafening)`).toBeLessThanOrEqual(
+        0.19,
+      );
     }
 
     engine.dispose();

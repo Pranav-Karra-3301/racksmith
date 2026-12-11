@@ -4,7 +4,7 @@
  * tracks feel genuinely record-worthy, distinct, and expressive.
  */
 export const RACKSMITH_PLAYBOOK = `
-SOUND DESIGN & DSP PLAYBOOK (commit boldly — never output timid 20% generic chains):
+SOUND DESIGN & DSP PLAYBOOK (commit boldly, keep gain staging warm & balanced — set MASTER OUT gain between -1.5 and +1.5dB, never +6dB+, and keep reverb/delay damping warm at 3.2–6.5kHz so tracks never sound tinny or harsh):
 - Psychedelic Swirl (Tame Impala / Small Stone / Lonerism / Currents): 4-stage analog phaser (rate 0.3–0.55Hz, depth 78%, feedback 64%, mix 66%) + Juno chorus (0.75Hz, depth 65%, mix 52%) + warm saturator (drive 56%, tone 7.2kHz) + heavy glue compressor (-22dB, 6:1) + hall reverb (decay 2.8s, predelay 36ms, mix 44%).
 - French-Touch / Nu-Disco Breathing Glue (Parcels / Daft Punk / Scenic "Mesmerised"): tempo-locked tremolo sidechain pump (rate = bpm/60 Hz e.g. 1.95Hz at 117 BPM, depth 44%, stereo 0–25%, mix 72%) + wide stereo chorus (0.7Hz, depth 68%, mix 50%) + subtle phaser (0.35Hz, fb 45%, mix 34%) OR crisp tape saturator (drive 32%) + bright plate/hall reverb (decay 2.6–3.4s, damp 7.5kHz, mix 44%).
 - Hypnotic Auto-Pan / Dreamy Rhodes / Indie Tape (Mac DeMarco / Khruangbin / Men I Trust): stereo tremolo autopan (rate 1.6–3.4Hz, depth 48%, stereo 95%, mix 78%) + syrupy vibrato chorus (1.1Hz, depth 74%, mix 58%) + lofi tape (drive 52%, tone 4.8kHz, crackle=false) + spring/hall reverb (decay 2.4s, mix 42%).

@@ -41,6 +41,8 @@ interface PermanentShell {
   postBus: GainNode;
   preAnalyser: AnalyserNode;
   postAnalyser: AnalyserNode;
+  ceilingLimiter: DynamicsCompressorNode;
+  ceilingShaper: WaveShaperNode;
   masterGain: GainNode;
 }
 
@@ -426,9 +428,9 @@ function instantiateStage(
         setSmooth(bp.frequency, freq, now, imm);
         setSmooth(bp.Q, readNumParam(st.params, ["q"], 2.2, 0.5, 10), now, imm);
         setSmooth(presence.frequency, Math.min(8000, freq * 1.25), now, imm);
-        setSmooth(preDrive.gain, 1 + drive * 2.4, now, imm);
+        setSmooth(preDrive.gain, 1 + drive * 1.9, now, imm);
         setSmooth(dryPath.gain, 1 - mix * 0.94, now, imm);
-        setSmooth(wetPath.gain, mix * 1.55, now, imm);
+        setSmooth(wetPath.gain, mix * 1.05, now, imm);
       });
     }
 
@@ -454,8 +456,8 @@ function instantiateStage(
         const mix = readNumParam(st.params, ["mix"], Math.min(100, drive * 105), 0, 100) / 100;
         const tone = readNumParam(st.params, ["tone", "freq"], 17200 - drive * 9500, 1200, maxFreq);
         setSmooth(dryPath.gain, 1 - mix * 0.86, now, imm);
-        setSmooth(preGain.gain, 1 + drive * 4.2, now, imm);
-        setSmooth(wetPath.gain, mix * (0.96 - drive * 0.18), now, imm);
+        setSmooth(preGain.gain, 1 + drive * 3.4, now, imm);
+        setSmooth(wetPath.gain, mix * (0.86 - drive * 0.24), now, imm);
         setSmooth(toneLP.frequency, tone, now, imm);
       });
     }
@@ -522,7 +524,7 @@ function instantiateStage(
         setSmooth(fbGain.gain, st.bypassed ? 0 : fb, now, imm, 0.02);
         setSmooth(dampLP.frequency, damp, now, imm);
         setSmooth(dryPath.gain, 1 - mix * 0.45, now, imm);
-        setSmooth(wetPath.gain, mix * 0.95, now, imm);
+        setSmooth(wetPath.gain, mix * 0.72, now, imm);
       });
     }
 
@@ -591,12 +593,13 @@ function instantiateStage(
         );
         setSmooth(
           dampLP.frequency,
-          readNumParam(st.params, ["damp", "tone"], 6200, 1200, 14500),
+          readNumParam(st.params, ["damp", "tone"], 4600, 1000, 12500),
           now,
           imm,
         );
-        setSmooth(dryPath.gain, 1 - mix * 0.42, now, imm);
-        setSmooth(wetPath.gain, mix * 1.15, now, imm);
+        // Unity-balanced wet/dry headroom so stacking hall reverb never boosts bus loudness +6dB
+        setSmooth(dryPath.gain, 1 - mix * 0.5, now, imm);
+        setSmooth(wetPath.gain, mix * 0.82, now, imm);
       });
     }
 
@@ -655,7 +658,7 @@ function instantiateStage(
         setBypassMix(st.bypassed, now, imm);
         const rate = readNumParam(st.params, ["rate", "freq", "speed"], 1.2, 0.1, 6.0);
         const depth = readNumParam(st.params, ["depth", "width"], 55, 0, 100) / 100;
-        const tone = readNumParam(st.params, ["tone", "damp"], 9500, 1500, 16000);
+        const tone = readNumParam(st.params, ["tone", "damp"], 7600, 1500, 14000);
         const mix = readNumParam(st.params, ["mix"], 48, 0, 100) / 100;
         const swingSec = 0.0005 + depth * 0.0055;
         setSmooth(lfoSin.frequency, rate, now, imm, 0.025);
@@ -663,8 +666,8 @@ function instantiateStage(
         setSmooth(depthL.gain, swingSec, now, imm, 0.025);
         setSmooth(depthR.gain, swingSec, now, imm, 0.025);
         setSmooth(toneLP.frequency, tone, now, imm);
-        setSmooth(dryPath.gain, 1 - mix * 0.35, now, imm);
-        setSmooth(wetPath.gain, mix * 0.92, now, imm);
+        setSmooth(dryPath.gain, 1 - mix * 0.46, now, imm);
+        setSmooth(wetPath.gain, mix * 0.68, now, imm);
       });
     }
 
@@ -816,11 +819,11 @@ function instantiateStage(
         const tone = readNumParam(st.params, ["tone", "freq"], 3800, 900, 14000);
         const mix = readNumParam(st.params, ["mix", "radioMix"], 78, 0, 100) / 100;
         const crackle = readBool(st.params, ["crackle", "lofiCrackle"], true);
-        setSmooth(preGain.gain, 1 + drive * 2.8, now, imm);
+        setSmooth(preGain.gain, 1 + drive * 2.3, now, imm);
         setSmooth(lp.frequency, tone, now, imm);
         setSmooth(dryPath.gain, 1 - mix * 0.8, now, imm);
-        setSmooth(wetPath.gain, mix * 0.96, now, imm);
-        setSmooth(crackleGain.gain, !st.bypassed && crackle && isPlaying ? 0.14 : 0, now, imm);
+        setSmooth(wetPath.gain, mix * 0.82, now, imm);
+        setSmooth(crackleGain.gain, !st.bypassed && crackle && isPlaying ? 0.1 : 0, now, imm);
       });
     }
 
@@ -907,7 +910,10 @@ function instantiateCompiledChain(
   };
 }
 
-function buildPermanentShell(ctx: BaseAudioContext): PermanentShell {
+function buildPermanentShell(
+  ctx: BaseAudioContext,
+  safetyCurve: Float32Array<ArrayBuffer>,
+): PermanentShell {
   const input = ctx.createGain();
   const dryGain = ctx.createGain();
   const wetGain = ctx.createGain();
@@ -925,18 +931,42 @@ function buildPermanentShell(ctx: BaseAudioContext): PermanentShell {
   const preAnalyser = makeAnalyser();
   const postAnalyser = makeAnalyser();
   const postBus = ctx.createGain();
+
+  // Transparent brickwall safety limiter + soft analog cushion so stacked AI FX never clip or blast earbuds
+  const ceilingLimiter = ctx.createDynamicsCompressor();
+  ceilingLimiter.threshold.value = -4.5;
+  ceilingLimiter.knee.value = 4.0;
+  ceilingLimiter.ratio.value = 16;
+  ceilingLimiter.attack.value = 0.002;
+  ceilingLimiter.release.value = 0.09;
+
+  const ceilingShaper = ctx.createWaveShaper();
+  ceilingShaper.curve = safetyCurve;
+
   const masterGain = ctx.createGain();
-  masterGain.gain.value = 0.92;
+  masterGain.gain.value = 0.76;
 
   input.connect(preAnalyser);
   input.connect(dryGain);
   dryGain.connect(postBus);
   wetGain.connect(postBus);
-  postBus.connect(postAnalyser);
+  postBus.connect(ceilingLimiter);
+  ceilingLimiter.connect(ceilingShaper);
+  ceilingShaper.connect(postAnalyser);
   postAnalyser.connect(masterGain);
   masterGain.connect(ctx.destination);
 
-  return { input, dryGain, wetGain, postBus, preAnalyser, postAnalyser, masterGain };
+  return {
+    input,
+    dryGain,
+    wetGain,
+    postBus,
+    preAnalyser,
+    postAnalyser,
+    ceilingLimiter,
+    ceilingShaper,
+    masterGain,
+  };
 }
 
 function encodeWav16(buffer: AudioBuffer): Blob {
@@ -1132,7 +1162,7 @@ export class DspEngine {
         if (!Ctor) return null;
         this.ctx = new Ctor();
       }
-      this.shell = buildPermanentShell(this.ctx);
+      this.shell = buildPermanentShell(this.ctx, this.curves.safetyCurve);
       this.crackleBuffer = createVinylCrackleBuffer(this.ctx);
       this.setBypass(this.rawBypass);
       if (this.compiledGraph.stages.length > 0) {

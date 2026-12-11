@@ -88,8 +88,8 @@ export function parseChordToFreqs(symbol: string): number[] {
   if (accidental === "#") rootSemi += 1;
   if (accidental === "b") rootSemi -= 1;
 
-  // Keep chord voicings warm in studio mid-register (midi 52..67) with rich jazz/indie extensions
-  const rootMidi = 54 + ((rootSemi + 120) % 12);
+  // Keep chord voicings warm in studio low-mid chest register (C3..B3, midi 48..59) so pads/guitars never sound thin
+  const rootMidi = 48 + ((rootSemi + 120) % 12);
   let intervals: number[];
   if (quality.includes("dim")) {
     intervals = [0, 3, 6, 9];
@@ -148,6 +148,28 @@ class SimpleOnePole {
   }
 }
 
+/** Polynomial Band-Limited Step (PolyBLEP) removes harsh digital aliasing fizz from saw & pulse oscillators. */
+function polyBlep(t: number, dt: number): number {
+  if (t < dt) {
+    const x = t / dt;
+    return x + x - x * x - 1;
+  }
+  if (t > 1 - dt) {
+    const x = (t - 1) / dt;
+    return x * x + x + x + 1;
+  }
+  return 0;
+}
+
+function blepSaw(ph: number, dt: number): number {
+  return 2 * ph - 1 - polyBlep(ph, dt);
+}
+
+function blepPulse(ph: number, dt: number, duty: number): number {
+  const raw = ph < duty ? 1 : -1;
+  return raw + polyBlep(ph, dt) - polyBlep((ph + 1 - duty) % 1, dt);
+}
+
 /** 2-pole State-Variable Resonant Lowpass Filter for creamy Juno-106 / Prophet-5 analog synth sweeps. */
 class ResonantSVF {
   private low = 0;
@@ -162,6 +184,68 @@ class ResonantSVF {
     this.band += f * high;
     this.low += f * this.band;
     return this.low;
+  }
+}
+
+/** Offline RBJ biquad for warm analog console mastering tilt inside GrooveSynth. */
+class ConsoleBiquad {
+  private b0 = 1;
+  private b1 = 0;
+  private b2 = 0;
+  private a1 = 0;
+  private a2 = 0;
+  private x1 = 0;
+  private x2 = 0;
+  private y1 = 0;
+  private y2 = 0;
+
+  setLowShelf(freq: number, gainDb: number, sr: number) {
+    const A = 10 ** (gainDb / 40);
+    const w0 = (2 * Math.PI * freq) / sr;
+    const cosw0 = Math.cos(w0);
+    const sinw0 = Math.sin(w0);
+    const beta = Math.sqrt(A) / 0.72;
+    const a0 = A + 1 + (A - 1) * cosw0 + beta * sinw0;
+    this.b0 = (A * (A + 1 - (A - 1) * cosw0 + beta * sinw0)) / a0;
+    this.b1 = (2 * A * (A - 1 - (A + 1) * cosw0)) / a0;
+    this.b2 = (A * (A + 1 - (A - 1) * cosw0 - beta * sinw0)) / a0;
+    this.a1 = (-2 * (A - 1 + (A + 1) * cosw0)) / a0;
+    this.a2 = (A + 1 + (A - 1) * cosw0 - beta * sinw0) / a0;
+  }
+
+  setPeaking(freq: number, q: number, gainDb: number, sr: number) {
+    const A = 10 ** (gainDb / 40);
+    const w0 = (2 * Math.PI * freq) / sr;
+    const cosw0 = Math.cos(w0);
+    const alpha = Math.sin(w0) / (2 * q);
+    const a0 = 1 + alpha / A;
+    this.b0 = (1 + alpha * A) / a0;
+    this.b1 = (-2 * cosw0) / a0;
+    this.b2 = (1 - alpha * A) / a0;
+    this.a1 = (-2 * cosw0) / a0;
+    this.a2 = (1 - alpha / A) / a0;
+  }
+
+  setLowPass(freq: number, q: number, sr: number) {
+    const w0 = (2 * Math.PI * Math.min(freq, sr * 0.44)) / sr;
+    const cosw0 = Math.cos(w0);
+    const alpha = Math.sin(w0) / (2 * q);
+    const a0 = 1 + alpha;
+    this.b0 = (1 - cosw0) / 2 / a0;
+    this.b1 = (1 - cosw0) / a0;
+    this.b2 = (1 - cosw0) / 2 / a0;
+    this.a1 = (-2 * cosw0) / a0;
+    this.a2 = (1 - alpha) / a0;
+  }
+
+  process(x: number): number {
+    const y =
+      this.b0 * x + this.b1 * this.x1 + this.b2 * this.x2 - this.a1 * this.y1 - this.a2 * this.y2;
+    this.x2 = this.x1;
+    this.x1 = x;
+    this.y2 = this.y1;
+    this.y1 = y;
+    return y;
   }
 }
 
@@ -265,14 +349,17 @@ function renderLeadNote(
         break;
       }
       case "brass": {
-        // Punchy horn ensemble stab with bright lip-buzz brassiness & stereo spread
-        ph2 = (ph2 + (freq * 1.0065) / sampleRate) % 1;
-        ph3 = (ph3 + (freq * 0.994) / sampleRate) % 1;
-        const saw = (2 * ph1 - 1) * 0.42 + (2 * ph2 - 1) * 0.34 + (2 * ph3 - 1) * 0.24;
-        const bright = 0.2 + 0.62 * Math.min(1, t / 0.038) * Math.exp(-t * 3.1);
-        const shaped = lp.processLowpass(saw, bright);
+        // Punchy warm horn ensemble stab (PolyBLEP band-limited saws — zero digital fizz)
+        const dt1 = freq / sampleRate;
+        const dt2 = (freq * 1.0065) / sampleRate;
+        const dt3 = (freq * 0.994) / sampleRate;
+        ph2 = (ph2 + dt2) % 1;
+        ph3 = (ph3 + dt3) % 1;
+        const saw = blepSaw(ph1, dt1) * 0.42 + blepSaw(ph2, dt2) * 0.34 + blepSaw(ph3, dt3) * 0.24;
+        const cutoff = 620 + 2600 * Math.min(1, t / 0.038) * Math.exp(-t * 3.1);
+        const shaped = svf.processLowpass(saw, cutoff, 0.28, sampleRate);
         const decay = Math.exp(-t * 2.6);
-        val = Math.tanh(shaped * 1.45) * 0.92 * attack * decay;
+        val = Math.tanh(shaped * 1.38) * 0.9 * attack * decay;
         break;
       }
       case "piano": {
@@ -310,56 +397,68 @@ function renderLeadNote(
         break;
       }
       case "pad": {
-        // Lush Tame Impala / Scenic Juno-106 analog poly-lead with PWM + creamy resonant filter swell
+        // Lush Tame Impala / Scenic Juno-106 analog poly-lead with PolyBLEP PWM + creamy resonant filter swell
         const drift = 1 + 0.0028 * Math.sin(2 * Math.PI * 0.75 * t + freq * 0.01);
-        ph2 = (ph2 + (freq * 1.007 * drift) / sampleRate) % 1;
-        ph3 = (ph3 + (freq * 0.9935 * drift) / sampleRate) % 1;
+        const dt1 = freq / sampleRate;
+        const dt2 = (freq * 1.007 * drift) / sampleRate;
+        const dt3 = (freq * 0.9935 * drift) / sampleRate;
+        ph2 = (ph2 + dt2) % 1;
+        ph3 = (ph3 + dt3) % 1;
         subPh = (subPh + (freq * 0.5) / sampleRate) % 1;
         const pw = 0.5 + 0.22 * Math.sin(2 * Math.PI * 1.3 * t);
-        const pwm = ph1 < pw ? 0.55 : -0.55;
+        const pwm = blepPulse(ph1, dt1, pw) * 0.5;
         const saw =
-          (2 * ph2 - 1) * 0.38 + (2 * ph3 - 1) * 0.38 + Math.sin(2 * Math.PI * subPh) * 0.26;
-        const cutoff = 520 + 2100 * Math.sin(Math.min(Math.PI, t * 2.4)) + 480 * Math.exp(-t * 2.2);
+          blepSaw(ph2, dt2) * 0.35 +
+          blepSaw(ph3, dt3) * 0.35 +
+          Math.sin(2 * Math.PI * subPh) * 0.32;
+        const cutoff = 460 + 1850 * Math.sin(Math.min(Math.PI, t * 2.4)) + 420 * Math.exp(-t * 2.2);
         val =
-          Math.tanh(svf.processLowpass((pwm + saw) * 0.65, cutoff, 0.52, sampleRate) * 1.3) *
+          Math.tanh(svf.processLowpass((pwm + saw) * 0.64, cutoff, 0.46, sampleRate) * 1.25) *
           0.82 *
           attack *
           Math.exp(-t * 1.15);
         break;
       }
       case "arp": {
-        // Scenic "Mesmerised" / Balearic dreamy Juno/Prophet glassy bell-pluck lead
-        ph2 = (ph2 + (freq * 1.0055) / sampleRate) % 1;
+        // Scenic "Mesmerised" / Balearic dreamy Juno/Prophet glassy bell-pluck lead (band-limited)
+        const dt1 = freq / sampleRate;
+        const dt2 = (freq * 1.0055) / sampleRate;
+        ph2 = (ph2 + dt2) % 1;
         const body =
-          (2 * ph1 - 1) * 0.45 +
-          (2 * ph2 - 1) * 0.45 +
-          Math.sin(4 * Math.PI * ph1) * 0.28 * Math.exp(-t * 9);
-        const cutoff = 680 + 3400 * Math.exp(-t * 8.5);
+          blepSaw(ph1, dt1) * 0.42 +
+          blepSaw(ph2, dt2) * 0.42 +
+          Math.sin(4 * Math.PI * ph1) * 0.24 * Math.exp(-t * 9);
+        const cutoff = 580 + 2600 * Math.exp(-t * 8.5);
         val =
-          svf.processLowpass(body, cutoff, 0.44, sampleRate) * 0.88 * attack * Math.exp(-t * 3.2);
+          svf.processLowpass(body, cutoff, 0.38, sampleRate) * 0.86 * attack * Math.exp(-t * 3.2);
         break;
       }
       case "synth": {
-        // Wide 3-oscillator detuned analog Juno/Pro-One lead with resonant envelope sweep
-        ph2 = (ph2 + (freq * 1.0085) / sampleRate) % 1;
-        ph3 = (ph3 + (freq * 0.992) / sampleRate) % 1;
-        const sub = Math.sin(2 * Math.PI * (freq * 0.5) * t) * 0.24;
-        const raw = (2 * ph1 - 1) * 0.42 + (2 * ph2 - 1) * 0.34 + (2 * ph3 - 1) * 0.28 + sub;
-        const cutoff = 560 + 4400 * Math.exp(-t * 6.5);
+        // Wide 3-oscillator detuned analog Juno/Pro-One lead with PolyBLEP saws & creamy filter sweep
+        const dt1 = freq / sampleRate;
+        const dt2 = (freq * 1.0085) / sampleRate;
+        const dt3 = (freq * 0.992) / sampleRate;
+        ph2 = (ph2 + dt2) % 1;
+        ph3 = (ph3 + dt3) % 1;
+        const sub = Math.sin(2 * Math.PI * (freq * 0.5) * t) * 0.3;
+        const raw =
+          blepSaw(ph1, dt1) * 0.4 + blepSaw(ph2, dt2) * 0.32 + blepSaw(ph3, dt3) * 0.28 + sub;
+        const cutoff = 520 + 3200 * Math.exp(-t * 6.5);
         val =
-          Math.tanh(svf.processLowpass(raw, cutoff, 0.5, sampleRate) * 1.35) *
-          0.86 *
+          Math.tanh(svf.processLowpass(raw, cutoff, 0.42, sampleRate) * 1.3) *
+          0.84 *
           attack *
           Math.exp(-t * 2.0);
         break;
       }
       case "chiptune": {
-        // Authentic Ricoh 2A03 NES pulse: 50% bold attack shifting to 25% hollow sustain + delayed vibrato
+        // Warm CRT-speaker Ricoh 2A03 NES pulse: PolyBLEP smoothed edges (retro without ear-piercing aliasing)
         const vibDepth = t > 0.09 ? 0.0065 : 0;
         const vib = 1 + vibDepth * Math.sin(2 * Math.PI * 6.8 * t);
-        ph2 = (ph2 + (freq * vib) / sampleRate) % 1;
+        const dt = (freq * vib) / sampleRate;
+        ph2 = (ph2 + dt) % 1;
         const duty = t < 0.042 ? 0.5 : 0.25;
-        const sq = ph2 < duty ? 0.68 : -0.68;
+        const sq = lp.processLowpass(blepPulse(ph2, dt, duty) * 0.66, 0.52);
         const decay = Math.exp(-t * 2.6);
         val = sq * 0.62 * attack * decay;
         break;
@@ -461,19 +560,21 @@ function renderGuitarStrum(
         (rng() * 2 - 1) * (muted ? 0.92 : 0.72) + Math.sin((2 * Math.PI * k) / delayLen) * 0.25;
     }
     const hp = new SimpleOnePole();
+    const toneLp = new SimpleOnePole();
     let ptr = 0;
     let prev = 0;
     const pan = -0.45 + (sIdx / Math.max(1, freqs.length - 1)) * 0.9;
     for (let n = 0; n < len; n++) {
       const t = n / sampleRate;
       const cur = ring[ptr] ?? 0;
-      const next = (cur * 0.62 + prev * 0.38) * (muted ? 0.92 : 0.994);
+      const next = (cur * 0.58 + prev * 0.42) * (muted ? 0.91 : 0.994);
       prev = cur;
       ring[ptr] = next;
       ptr = (ptr + 1) % delayLen;
-      const crisp = hp.processHighpass(cur, 0.08);
-      const env = Math.min(1, t / 0.002) * Math.exp(-t * (muted ? 42 : 7.5));
-      addStereoSample(left, right, start + n, crisp * env * perString * 1.15, pan);
+      // 135Hz gentle HPF (keeps warm guitar body!) + 4.8kHz warm vintage Strat pickup rolloff (zero tinny fizz!)
+      const warmBody = toneLp.processLowpass(hp.processHighpass(cur, 0.018), 0.48);
+      const env = Math.min(1, t / 0.002) * Math.exp(-t * (muted ? 38 : 6.8));
+      addStereoSample(left, right, start + n, warmBody * env * perString * 1.12, pan);
     }
   }
 }
@@ -529,16 +630,18 @@ function renderChordStab(
         const absSec = startSec + s * stepSec + t;
         const beatPhase = (absSec % beatSec) / beatSec;
         const pump = sidechainPump ? 0.48 + 0.52 * (1 - Math.exp(-beatPhase * 6.5)) : 1;
-        ph1 = (ph1 + noteFreq / sampleRate) % 1;
-        ph2 = (ph2 + (noteFreq * 1.005) / sampleRate) % 1;
-        const saw = (2 * ph1 - 1) * 0.5 + (2 * ph2 - 1) * 0.5;
-        const cut = 540 + 2800 * Math.exp(-t * 11);
-        const filtered = svf.processLowpass(saw, cut, 0.42, sampleRate);
+        const dt1 = noteFreq / sampleRate;
+        const dt2 = (noteFreq * 1.005) / sampleRate;
+        ph1 = (ph1 + dt1) % 1;
+        ph2 = (ph2 + dt2) % 1;
+        const saw = blepSaw(ph1, dt1) * 0.5 + blepSaw(ph2, dt2) * 0.5;
+        const cut = 480 + 2200 * Math.exp(-t * 11);
+        const filtered = svf.processLowpass(saw, cut, 0.36, sampleRate);
         const env =
           Math.min(1, t / 0.004) *
           Math.exp(-t * 6.8) *
           (n > noteLen - 240 ? (noteLen - n) / 240 : 1);
-        addStereoSample(left, right, noteStart + n, filtered * env * pump * amp * 0.72, pan);
+        addStereoSample(left, right, noteStart + n, filtered * env * pump * amp * 0.68, pan);
       }
     }
   }
@@ -573,11 +676,15 @@ function renderChordStab(
       const release = n > len - 900 ? (len - n) / 900 : 1;
       let raw = 0;
       if (instrument === "pad" || instrument === "arp") {
-        // Lush wide Juno-106 detuned stereo pad with slow sweeping warm resonant lowpass filter
+        // Lush wide Juno-106 detuned stereo pad (PolyBLEP band-limited — warm & silky, zero metallic fizz)
+        const dt1 = freq / sampleRate;
+        const dt2 = (freq * 1.0065) / sampleRate;
+        const dt3 = (freq * 0.994) / sampleRate;
         const pw = 0.5 + 0.18 * Math.sin(2 * Math.PI * 0.85 * t + idx);
-        const sawStack = (2 * ph - 1) * 0.35 + (2 * ph2 - 1) * 0.35 + (ph3 < pw ? 0.3 : -0.3);
-        const sweepHz = 620 + 1180 * (0.5 + 0.5 * Math.sin(2 * Math.PI * 0.32 * t + idx * 0.4));
-        raw = svf.processLowpass(sawStack, sweepHz, 0.38, sampleRate) * 1.08;
+        const sawStack =
+          blepSaw(ph, dt1) * 0.34 + blepSaw(ph2, dt2) * 0.34 + blepPulse(ph3, dt3, pw) * 0.28;
+        const sweepHz = 520 + 960 * (0.5 + 0.5 * Math.sin(2 * Math.PI * 0.32 * t + idx * 0.4));
+        raw = svf.processLowpass(sawStack, sweepHz, 0.34, sampleRate) * 1.05;
       } else if (instrument === "wurlitzer") {
         const reed =
           Math.sin(2 * Math.PI * ph) * 0.74 + Math.sin(4 * Math.PI * ph) * 0.28 * Math.exp(-t * 5);
@@ -686,10 +793,10 @@ function renderDrumHit(
         break;
       }
       case "shaker": {
-        // Silky nu-disco 16th shaker / tambourine pulse
-        const noise = hp.processHighpass(rng() * 2 - 1, 0.62);
+        // Silky nu-disco 16th shaker / tambourine pulse (band-limited so highs feel silky, never hissy)
+        const noise = lp.processLowpass(hp.processHighpass(rng() * 2 - 1, 0.44), 0.56);
         const swell = Math.min(1, t / 0.016) * Math.exp(-t * 38);
-        val = noise * swell * 0.28;
+        val = noise * swell * 0.24;
         break;
       }
       case "rim": {
@@ -708,13 +815,13 @@ function renderDrumHit(
         break;
       }
       case "hat": {
-        const noise = hp.processHighpass(rng() * 2 - 1, 0.55);
-        val = noise * Math.exp(-t * 72) * 0.42;
+        const noise = lp.processLowpass(hp.processHighpass(rng() * 2 - 1, 0.45), 0.62);
+        val = noise * Math.exp(-t * 72) * 0.36;
         break;
       }
       case "openhat": {
-        const noise = hp.processHighpass(rng() * 2 - 1, 0.5);
-        val = noise * Math.exp(-t * 15) * 0.36;
+        const noise = lp.processLowpass(hp.processHighpass(rng() * 2 - 1, 0.42), 0.58);
+        val = noise * Math.exp(-t * 15) * 0.3;
         break;
       }
       case "ride": {
@@ -731,19 +838,43 @@ function renderDrumHit(
   }
 }
 
-function finalizeGrooveChannel(buf: Float32Array, sampleRate: number, targetPeak = 0.84) {
+function finalizeGrooveChannel(
+  buf: Float32Array,
+  sampleRate: number,
+  targetRms = 0.145,
+  maxPeak = 0.64,
+) {
+  // 1. Warm analog console mastering tilt: rich low-end body + smooth 3.8kHz tamer + silky 11kHz tape ceiling
+  const lowBody = new ConsoleBiquad();
+  const antiTinny = new ConsoleBiquad();
+  const silkLp = new ConsoleBiquad();
+  lowBody.setLowShelf(135, 3.0, sampleRate);
+  antiTinny.setPeaking(3800, 1.15, -3.2, sampleRate);
+  silkLp.setLowPass(10800, 0.72, sampleRate);
+
+  let sumSq = 0;
   let maxAbs = 0;
   for (let i = 0; i < buf.length; i++) {
-    const a = Math.abs(buf[i] ?? 0);
+    const warmed = silkLp.process(antiTinny.process(lowBody.process(buf[i] ?? 0)));
+    buf[i] = warmed;
+    sumSq += warmed * warmed;
+    const a = Math.abs(warmed);
     if (a > maxAbs) maxAbs = a;
   }
-  const scale = maxAbs > 0.001 ? targetPeak / maxAbs : 1;
+
+  // 2. Consistent studio RMS loudness normalization (capped safely below maxPeak for clean DSP headroom!)
+  const rms = Math.sqrt(sumSq / Math.max(1, buf.length));
+  const rmsScale = rms > 1e-4 ? targetRms / rms : 1;
+  const peakCapScale = maxAbs > 1e-4 ? maxPeak / maxAbs : 1;
+  const scale = Math.min(rmsScale, peakCapScale);
+
   for (let i = 0; i < buf.length; i++) {
     const v = (buf[i] ?? 0) * scale;
     buf[i] =
-      Math.abs(v) < 0.88 ? v : Math.sign(v) * (0.88 + 0.12 * Math.tanh((Math.abs(v) - 0.88) * 5));
+      Math.abs(v) < 0.62 ? v : Math.sign(v) * (0.62 + 0.14 * Math.tanh((Math.abs(v) - 0.62) * 4.5));
   }
-  // Tiny 6ms boundary fade for clickless infinite looping
+
+  // 3. Tiny 6ms boundary fade for clickless infinite looping
   const fade = Math.min(Math.floor(sampleRate * 0.006), Math.floor(buf.length / 8));
   for (let i = 0; i < fade; i++) {
     const g = i / fade;
@@ -1000,7 +1131,7 @@ export function synthesizeGrooveBuffer<
     const swingOffset = s % 2 === 1 ? bassStepSec * swingAmount * 0.4 : 0;
     const startSec = s * bassStepSec + swingOffset;
     const durSec = Math.min(durationSec - startSec, bassStepSec * 1.35);
-    renderBassNote(left, right, sampleRate, startSec, durSec, hz, 0.52, spec.drumStyle);
+    renderBassNote(left, right, sampleRate, startSec, durSec, hz, 0.62, spec.drumStyle);
   }
 
   // 4. Render Drum & Percussion Groove (32 eighth-note or 64 16th-note grid over 4 bars)
@@ -1203,8 +1334,8 @@ export function synthesizeGrooveBuffer<
     }
   }
 
-  finalizeGrooveChannel(left, sampleRate, 0.84);
-  finalizeGrooveChannel(right, sampleRate, 0.84);
+  finalizeGrooveChannel(left, sampleRate, 0.145, 0.64);
+  finalizeGrooveChannel(right, sampleRate, 0.145, 0.64);
 
   const buffer = ctx.createBuffer(2, totalSamples, sampleRate);
   buffer.copyToChannel(left as Float32Array<ArrayBuffer>, 0);

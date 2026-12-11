@@ -174,7 +174,12 @@ class OfflineBiquad {
   }
 }
 
-function finalizeLoopChannel(samples: Float32Array, sampleRate: number, targetPeak = 0.84): void {
+function finalizeLoopChannel(
+  samples: Float32Array,
+  sampleRate: number,
+  targetRms = 0.145,
+  maxPeak = 0.66,
+): void {
   const fadeLen = Math.min(Math.floor(sampleRate * 0.02), Math.floor(samples.length / 8));
   for (let i = 0; i < fadeLen; i++) {
     const g = i / fadeLen;
@@ -183,12 +188,16 @@ function finalizeLoopChannel(samples: Float32Array, sampleRate: number, targetPe
     samples[tail] = (samples[tail] ?? 0) * g;
   }
   let peak = 0;
+  let sumSq = 0;
   for (let i = 0; i < samples.length; i++) {
-    const a = Math.abs(samples[i] ?? 0);
+    const v = samples[i] ?? 0;
+    sumSq += v * v;
+    const a = Math.abs(v);
     if (a > peak) peak = a;
   }
-  if (peak > 1e-5) {
-    const scale = targetPeak / peak;
+  const rms = Math.sqrt(sumSq / Math.max(1, samples.length));
+  if (peak > 1e-5 && rms > 1e-5) {
+    const scale = Math.min(targetRms / rms, maxPeak / peak);
     for (let i = 0; i < samples.length; i++) samples[i] = (samples[i] ?? 0) * scale;
   }
 }
@@ -219,13 +228,15 @@ function addPulseNote(
   const len = Math.max(64, Math.floor(durSec * sr));
   const hz = midiToHz(midi);
   let ph = 0;
+  let lp = 0;
   for (let n = 0; n < len; n++) {
     const t = n / sr;
     ph = (ph + hz / sr) % 1;
     const d = t < 0.03 ? Math.min(0.5, duty * 1.4) : duty;
     const sq = ph < d ? 1 : -1;
+    lp += 0.42 * (sq - lp);
     const env = Math.min(1, t / 0.003) * Math.exp(-t * 2.2) * (n > len - 180 ? (len - n) / 180 : 1);
-    mixPan(left, right, start + n, sq * env * amp, pan);
+    mixPan(left, right, start + n, lp * env * amp, pan);
   }
 }
 
@@ -832,8 +843,8 @@ function renderNuDiscoPsych(ctx: BaseAudioContext): AudioBuffer {
     left[i] = (aL[i] ?? 0) * 0.78 + (gL[i] ?? 0) * 0.34;
     right[i] = (aR[i] ?? 0) * 0.78 + (gR[i] ?? 0) * 0.34;
   }
-  finalizeLoopChannel(left, ctx.sampleRate, 0.85);
-  finalizeLoopChannel(right, ctx.sampleRate, 0.85);
+  finalizeLoopChannel(left, ctx.sampleRate);
+  finalizeLoopChannel(right, ctx.sampleRate);
   const out = ctx.createBuffer(2, len, ctx.sampleRate);
   out.getChannelData(0).set(left);
   out.getChannelData(1).set(right);
