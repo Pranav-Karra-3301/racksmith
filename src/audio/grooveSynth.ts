@@ -56,16 +56,16 @@ export function parseNoteToHz(token: string): number | null {
   }
   const match = cleaned.match(/^([A-Ga-g])([#b]?)(-?\d)$/);
   if (!match) return null;
-  const letter = match[1].toUpperCase();
-  const accidental = match[2];
-  const octave = Number(match[3]);
+  const letter = (match[1] ?? "C").toUpperCase();
+  const accidental = match[2] ?? "";
+  const octave = Number(match[3] ?? 4);
   let semi = NOTE_SEMITONES[letter];
   if (semi === undefined) return null;
   if (accidental === "#") semi += 1;
   if (accidental === "b") semi -= 1;
   const midi = (octave + 1) * 12 + semi;
   if (midi < 24 || midi > 108) return null;
-  return 440 * Math.pow(2, (midi - 69) / 12);
+  return 440 * 2 ** ((midi - 69) / 12);
 }
 
 /** Parses a chord symbol like "Cmaj7", "Am7", "F#m", "Bb7", "G" into voiced Hz frequencies around octave 3–4. */
@@ -74,9 +74,9 @@ export function parseChordToFreqs(symbol: string): number[] {
   const match = cleaned.match(/^([A-Ga-g])([#b]?)(.*)$/);
   if (!match) return [261.63, 329.63, 392.0]; // safe C major fallback
 
-  const letter = match[1].toUpperCase();
-  const accidental = match[2];
-  const quality = match[3].toLowerCase();
+  const letter = (match[1] ?? "C").toUpperCase();
+  const accidental = match[2] ?? "";
+  const quality = (match[3] ?? "").toLowerCase();
 
   let rootSemi = NOTE_SEMITONES[letter] ?? 0;
   if (accidental === "#") rootSemi += 1;
@@ -105,7 +105,7 @@ export function parseChordToFreqs(symbol: string): number[] {
     intervals = [0, 4, 7, 12];
   }
 
-  return intervals.map((iv) => 440 * Math.pow(2, (rootMidi + iv - 69) / 12));
+  return intervals.map((iv) => 440 * 2 ** ((rootMidi + iv - 69) / 12));
 }
 
 function createRng(seed: number) {
@@ -139,8 +139,8 @@ function addStereoSample(
   const p = Math.max(-1, Math.min(1, pan));
   const lGain = Math.cos((p + 1) * (Math.PI / 4));
   const rGain = Math.sin((p + 1) * (Math.PI / 4));
-  left[idx] += sample * lGain;
-  right[idx] += sample * rGain;
+  left[idx] = (left[idx] ?? 0) + sample * lGain;
+  right[idx] = (right[idx] ?? 0) + sample * rGain;
 }
 
 /** Renders one expressive melody note into the stereo buffer. */
@@ -169,7 +169,7 @@ function renderLeadNote(
     let ptr = 0;
     let prev = 0;
     for (let n = 0; n < len; n++) {
-      const curr = ring[ptr];
+      const curr = ring[ptr] ?? 0;
       const next = (curr * 0.56 + prev * 0.44) * 0.994;
       prev = curr;
       ring[ptr] = next;
@@ -186,8 +186,12 @@ function renderLeadNote(
 
   for (let n = 0; n < len; n++) {
     const t = n / sampleRate;
-    const attack = Math.min(1, t / (instrument === "brass" ? 0.022 : instrument === "organ" ? 0.012 : 0.004));
-    const release = n > len - Math.floor(sampleRate * 0.025) ? (len - n) / Math.floor(sampleRate * 0.025) : 1;
+    const attack = Math.min(
+      1,
+      t / (instrument === "brass" ? 0.022 : instrument === "organ" ? 0.012 : 0.004),
+    );
+    const release =
+      n > len - Math.floor(sampleRate * 0.025) ? (len - n) / Math.floor(sampleRate * 0.025) : 1;
 
     ph1 = (ph1 + freq / sampleRate) % 1;
     let val = 0;
@@ -198,7 +202,8 @@ function renderLeadNote(
         const decay = Math.exp(-t * 6.8);
         const overtone = Math.sin(2 * Math.PI * freq * 3.98 * t) * Math.exp(-t * 24) * 0.34;
         const mallet = (rng() * 2 - 1) * Math.exp(-t * 140) * 0.16;
-        const fund = Math.sin(2 * Math.PI * ph1) + Math.sin(4 * Math.PI * ph1) * 0.11 * Math.exp(-t * 14);
+        const fund =
+          Math.sin(2 * Math.PI * ph1) + Math.sin(4 * Math.PI * ph1) * 0.11 * Math.exp(-t * 14);
         val = (fund + overtone + mallet) * attack * decay;
         break;
       }
@@ -226,7 +231,8 @@ function renderLeadNote(
         // Silky Fender Rhodes bell tine + warm sine body + gentle tremolo
         const decay = Math.exp(-t * 2.6);
         const tine = Math.sin(2 * Math.PI * freq * 7.0 * t) * Math.exp(-t * 19) * 0.18;
-        const body = Math.sin(2 * Math.PI * ph1) + Math.sin(4 * Math.PI * ph1) * 0.14 * Math.exp(-t * 5);
+        const body =
+          Math.sin(2 * Math.PI * ph1) + Math.sin(4 * Math.PI * ph1) * 0.14 * Math.exp(-t * 5);
         const trem = 0.88 + 0.12 * Math.sin(2 * Math.PI * 4.8 * t);
         val = (body + tine) * 0.82 * trem * attack * decay;
         break;
@@ -235,7 +241,8 @@ function renderLeadNote(
         // Lush detuned analog saw/pulse synth lead with resonant pluck
         ph2 = (ph2 + (freq * 1.006) / sampleRate) % 1;
         ph3 = (ph3 + (freq * 0.5) / sampleRate) % 1;
-        const raw = (2 * ph1 - 1) * 0.45 + (ph2 < 0.35 ? 0.32 : -0.32) + Math.sin(2 * Math.PI * ph3) * 0.25;
+        const raw =
+          (2 * ph1 - 1) * 0.45 + (ph2 < 0.35 ? 0.32 : -0.32) + Math.sin(2 * Math.PI * ph3) * 0.25;
         const cutoffAlpha = 0.1 + 0.48 * Math.exp(-t * 7.5);
         val = lp.processLowpass(raw, cutoffAlpha) * attack * Math.exp(-t * 2.8);
         break;
@@ -288,7 +295,7 @@ function renderBassNote(
     const release = n > len - 400 ? (len - n) / 400 : 1;
     const raw =
       drumStyle === "chiptune"
-        ? (Math.abs((ph * 4) % 4 - 2) - 1) * 0.95 // crisp NES triangle bass
+        ? (Math.abs(((ph * 4) % 4) - 2) - 1) * 0.95 // crisp NES triangle bass
         : Math.sin(2 * Math.PI * ph) * 0.72 +
           Math.sin(4 * Math.PI * ph) * 0.22 +
           (2 * ph - 1) * 0.16;
@@ -405,7 +412,10 @@ function renderDrumHit(
       }
       case "ride": {
         const ping = Math.sin(2 * Math.PI * 2960 * t) * Math.exp(-t * 28) * 0.22;
-        const shimmer = lp.processLowpass(hp.processHighpass(rng() * 2 - 1, 0.52), 0.65) * Math.exp(-t * 14) * 0.32;
+        const shimmer =
+          lp.processLowpass(hp.processHighpass(rng() * 2 - 1, 0.52), 0.65) *
+          Math.exp(-t * 14) *
+          0.32;
         val = ping + shimmer;
         break;
       }
@@ -417,20 +427,22 @@ function renderDrumHit(
 function finalizeGrooveChannel(buf: Float32Array, sampleRate: number, targetPeak = 0.84) {
   let maxAbs = 0;
   for (let i = 0; i < buf.length; i++) {
-    const a = Math.abs(buf[i]);
+    const a = Math.abs(buf[i] ?? 0);
     if (a > maxAbs) maxAbs = a;
   }
   const scale = maxAbs > 0.001 ? targetPeak / maxAbs : 1;
   for (let i = 0; i < buf.length; i++) {
-    const v = buf[i] * scale;
-    buf[i] = Math.abs(v) < 0.88 ? v : Math.sign(v) * (0.88 + 0.12 * Math.tanh((Math.abs(v) - 0.88) * 5));
+    const v = (buf[i] ?? 0) * scale;
+    buf[i] =
+      Math.abs(v) < 0.88 ? v : Math.sign(v) * (0.88 + 0.12 * Math.tanh((Math.abs(v) - 0.88) * 5));
   }
   // Tiny 6ms boundary fade for clickless infinite looping
   const fade = Math.min(Math.floor(sampleRate * 0.006), Math.floor(buf.length / 8));
   for (let i = 0; i < fade; i++) {
     const g = i / fade;
-    buf[i] *= g;
-    buf[buf.length - 1 - i] *= g;
+    buf[i] = (buf[i] ?? 0) * g;
+    const tail = buf.length - 1 - i;
+    buf[tail] = (buf[tail] ?? 0) * g;
   }
 }
 
@@ -483,7 +495,9 @@ export function synthesizeGrooveBuffer<
   const bars = 4;
   const resolvedChords =
     chordSymbols.length > 0
-      ? Array.from({ length: bars }, (_, b) => parseChordToFreqs(chordSymbols[b % chordSymbols.length]))
+      ? Array.from({ length: bars }, (_, b) =>
+          parseChordToFreqs(chordSymbols[b % chordSymbols.length] ?? "Cmaj7"),
+        )
       : [
           parseChordToFreqs("Cmaj7"),
           parseChordToFreqs("Am7"),
@@ -494,7 +508,7 @@ export function synthesizeGrooveBuffer<
   // 1. Render rhythmic chord comping across 4 bars
   for (let bar = 0; bar < bars; bar++) {
     const barStart = bar * 4 * beatSec;
-    const freqs = resolvedChords[bar];
+    const freqs = resolvedChords[bar] ?? [261.63, 329.63, 392.0];
     if (spec.drumStyle === "swing") {
       // Bouncy Overcooked / upbeat jazz comping on 1, 2-and, 4!
       const hits = [
@@ -503,7 +517,16 @@ export function synthesizeGrooveBuffer<
         { beat: 3.0, dur: 0.65, amp: 0.21 },
       ];
       for (const h of hits) {
-        renderChordStab(left, right, sampleRate, barStart + h.beat * beatSec, h.dur * beatSec, freqs, h.amp, spec.instrument);
+        renderChordStab(
+          left,
+          right,
+          sampleRate,
+          barStart + h.beat * beatSec,
+          h.dur * beatSec,
+          freqs,
+          h.amp,
+          spec.instrument,
+        );
       }
     } else if (spec.drumStyle === "bossa") {
       const hits = [
@@ -512,7 +535,16 @@ export function synthesizeGrooveBuffer<
         { beat: 3.0, dur: 0.85, amp: 0.22 },
       ];
       for (const h of hits) {
-        renderChordStab(left, right, sampleRate, barStart + h.beat * beatSec, h.dur * beatSec, freqs, h.amp, spec.instrument);
+        renderChordStab(
+          left,
+          right,
+          sampleRate,
+          barStart + h.beat * beatSec,
+          h.dur * beatSec,
+          freqs,
+          h.amp,
+          spec.instrument,
+        );
       }
     } else if (spec.drumStyle === "funk" || spec.drumStyle === "four-on-floor") {
       const hits = [
@@ -521,11 +553,29 @@ export function synthesizeGrooveBuffer<
         { beat: 2.5, dur: 0.6, amp: 0.2 },
       ];
       for (const h of hits) {
-        renderChordStab(left, right, sampleRate, barStart + h.beat * beatSec, h.dur * beatSec, freqs, h.amp, spec.instrument);
+        renderChordStab(
+          left,
+          right,
+          sampleRate,
+          barStart + h.beat * beatSec,
+          h.dur * beatSec,
+          freqs,
+          h.amp,
+          spec.instrument,
+        );
       }
     } else {
       // Warm sustained pad across bar (boom-bap, chiptune, none)
-      renderChordStab(left, right, sampleRate, barStart, 3.85 * beatSec, freqs, 0.26, spec.instrument);
+      renderChordStab(
+        left,
+        right,
+        sampleRate,
+        barStart,
+        3.85 * beatSec,
+        freqs,
+        0.26,
+        spec.instrument,
+      );
     }
   }
 
@@ -547,10 +597,24 @@ export function synthesizeGrooveBuffer<
       if (nextTok === "~") span += 1;
       else break;
     }
-    const durSec = Math.min(durationSec - startSec, span * melStepSec * (spec.instrument === "marimba" ? 1.18 : 1.05));
+    const durSec = Math.min(
+      durationSec - startSec,
+      span * melStepSec * (spec.instrument === "marimba" ? 1.18 : 1.05),
+    );
     const accent = s % 4 === 0 ? 0.56 : s % 2 === 0 ? 0.48 : 0.42;
     const pan = Math.sin(s * 0.7) * 0.22;
-    renderLeadNote(left, right, sampleRate, startSec, durSec, hz, accent, pan, spec.instrument, rng);
+    renderLeadNote(
+      left,
+      right,
+      sampleRate,
+      startSec,
+      durSec,
+      hz,
+      accent,
+      pan,
+      spec.instrument,
+      rng,
+    );
   }
 
   // 3. Render Bassline across 16 steps (quarter/eighth grid over 4 bars)
@@ -584,12 +648,37 @@ export function synthesizeGrooveBuffer<
           if (inBar === 4 || inBar === 12) {
             renderDrumHit(left, right, sampleRate, t, "snare", 0.5, -0.08, rng);
           }
-          if (inBar === 0 || inBar === 4 || inBar === 6 || inBar === 8 || inBar === 12 || inBar === 14) {
-            renderDrumHit(left, right, sampleRate, t, "ride", inBar % 4 === 0 ? 0.32 : 0.22, 0.28, rng);
+          if (
+            inBar === 0 ||
+            inBar === 4 ||
+            inBar === 6 ||
+            inBar === 8 ||
+            inBar === 12 ||
+            inBar === 14
+          ) {
+            renderDrumHit(
+              left,
+              right,
+              sampleRate,
+              t,
+              "ride",
+              inBar % 4 === 0 ? 0.32 : 0.22,
+              0.28,
+              rng,
+            );
           }
           // Playful kitchen woodblock syncopation!
           if (inBar === 2 || inBar === 10 || (step >= 48 && inBar === 15)) {
-            renderDrumHit(left, right, sampleRate, t, "woodblock", 0.34, inBar === 2 ? -0.35 : 0.35, rng);
+            renderDrumHit(
+              left,
+              right,
+              sampleRate,
+              t,
+              "woodblock",
+              0.34,
+              inBar === 2 ? -0.35 : 0.35,
+              rng,
+            );
           }
           break;
         }
@@ -615,7 +704,16 @@ export function synthesizeGrooveBuffer<
             renderDrumHit(left, right, sampleRate, t, "snare", 0.6, -0.05, rng);
           }
           if (inBar % 2 === 0) {
-            renderDrumHit(left, right, sampleRate, t, "hat", inBar % 4 === 0 ? 0.32 : 0.22, 0.2, rng);
+            renderDrumHit(
+              left,
+              right,
+              sampleRate,
+              t,
+              "hat",
+              inBar % 4 === 0 ? 0.32 : 0.22,
+              0.2,
+              rng,
+            );
           }
           break;
         }
@@ -639,7 +737,16 @@ export function synthesizeGrooveBuffer<
             renderDrumHit(left, right, sampleRate, t, "snare", 0.52, 0, rng);
           }
           if (inBar % 2 === 0) {
-            renderDrumHit(left, right, sampleRate, t, "hat", 0.24, inBar % 4 === 0 ? -0.2 : 0.2, rng);
+            renderDrumHit(
+              left,
+              right,
+              sampleRate,
+              t,
+              "hat",
+              0.24,
+              inBar % 4 === 0 ? -0.2 : 0.2,
+              rng,
+            );
           }
           break;
         }
@@ -653,7 +760,16 @@ export function synthesizeGrooveBuffer<
             renderDrumHit(left, right, sampleRate, t, "snare", 0.22, -0.1, rng);
           }
           if (inBar % 2 === 0) {
-            renderDrumHit(left, right, sampleRate, t, "hat", inBar % 4 === 0 ? 0.3 : 0.18, 0.24, rng);
+            renderDrumHit(
+              left,
+              right,
+              sampleRate,
+              t,
+              "hat",
+              inBar % 4 === 0 ? 0.3 : 0.18,
+              0.24,
+              rng,
+            );
           }
           if (inBar === 2 || inBar === 14) {
             renderDrumHit(left, right, sampleRate, t, "woodblock", 0.26, 0.32, rng);

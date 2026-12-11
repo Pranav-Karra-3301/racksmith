@@ -5,15 +5,17 @@
 - **Live Demo:** [https://racksmith.pranavkarra.me](https://racksmith.pranavkarra.me)
 - **Built for:** [Burn The Chat](https://burnthechat.com) (Application Track)
 
+![Racksmith live studio interface](public/og-card.png)
+
 ## What Makes It Different
 
 Racksmith doesn't render chat cards or mock sliders — every OpenUI Lang statement compiles directly into **real live WebAudio DSP nodes** (and optional procedural 4-bar stereo grooves) wired in series order:
 
-- **OpenUI AST → Live WebAudio Graph (`src/audio/graphCompiler.ts`, `src/audio/dspEngine.ts`)** — `Module(..., stageType, ...)` compiles into real `BiquadFilterNode` stages (`highpass`, `lowpass`, `notch`, `peaking`, `lowshelf`, `highshelf`, `bandpass`, `eq3`), `WaveShaperNode` (`saturator`), `DynamicsCompressorNode` (`compressor`), feedback `DelayNode` (`delay`), vinyl crackle (`lofi`), and master `gain` with calibrated 60fps LED telemetry meters.
-- **Zero-Drop Mid-Loop Patching (`mergeStatements`)** — In **Live Edit** mode (or when clicking a red `⚡` spectral fault pin), OpenUI streams only the changed/added statements and crossfades the live WebAudio chain in ~35ms with **0ms playhead interruption**.
-- **Two-Way Reactive `$variables` (`useStateField` + `useDataSources`)** — Dragging glowing EQ handles on the Dual-Trace FFT spectrum rotates the OpenUI hardware knobs in sync, and turning any knob updates the real WebAudio `AudioParam`s and transfer curve immediately.
-- **Procedural Music & Beats (`Groove(...)`)** — In **New Rack** mode, describe a musical vibe or beat (e.g. `"overcooked music"`, `"rainy lo-fi hip hop beat"`, `"8-bit boss battle"`) and the model emits an OpenUI `Groove(...)` component that synthesizes a fresh 4-bar stereo 48kHz loop (`marimba`, `brass`, `piano`, `rhodes`, `synth`, `chiptune`, `pluck`, `organ` + 7 drum grooves) and pipes it straight into the freshly compiled studio rack.
-- **Bring Your Own Audio + WAV Export** — Drag & drop any `.wav`, `.mp3`, or `.m4a` onto the window, compare **Processed vs. Raw Input (`B`)**, inspect live streaming tokens & AST diffs in **Inspector (`I`)**, and bounce a processed 16-bit WAV offline.
+- **OpenUI AST → Live WebAudio Graph (`src/audio/graphCompiler.ts`, `src/audio/dspEngine.ts`)** — `Module(..., stageType, ...)` compiles into real `BiquadFilterNode` stages (`highpass`, `lowpass`, `notch`, `peaking`, `lowshelf`, `highshelf`, `bandpass`, `eq3`), `WaveShaperNode` (`saturator`), `DynamicsCompressorNode` (`compressor`), feedback `DelayNode` (`delay`), clickless dual-`ConvolverNode` stereo hall (`reverb`), true 90° quadrature-LFO stereo BBD (`chorus`), vinyl crackle (`lofi`), and master `gain` with calibrated 60fps LED telemetry meters.
+- **Zero-Drop Mid-Loop Patching (`mergeStatements`)** — Type any edit (or click a red `⚡` spectral fault pin) and OpenUI streams only the changed/added statements, crossfading the live WebAudio chain in 20ms with **0ms playhead interruption**.
+- **Two-Way Reactive `$variables` (`useStateField` + `useDataSources`)** — Dragging glowing EQ handles on the real-time Dual-Trace FFT spectrum rotates the OpenUI hardware knobs in sync, and turning any knob updates the WebAudio `AudioParam`s and transfer curve immediately.
+- **Procedural Music & Beats (`Groove(...)`)** — Describe a musical vibe or beat (e.g. `"overcooked music"`, `"rainy lo-fi hip hop beat"`, `"8-bit boss battle"`) and the model emits an OpenUI `Groove(...)` component that synthesizes a fresh 4-bar stereo 48kHz loop (`marimba`, `brass`, `piano`, `rhodes`, `synth`, `chiptune`, `pluck`, `organ` + 7 drum grooves) and pipes it straight into the freshly compiled studio rack.
+- **Record Your Mic, Bring Your Own Audio, Share Live Racks & Export WAV** — Record a 6-second live voice take with **Mic**, drag & drop any `.wav`, `.mp3`, or `.m4a`, copy a stateless **`#rack=` share link** preserving the exact OpenUI program + knob `$state`, undo rack + audio atomically (`⌘Z`), compare **Processed vs. Raw Input (`B`)**, inspect live streaming tokens & AST diffs in **Inspector (`I`)**, and bounce a 16-bit processed WAV offline.
 
 ## Quick Start
 
@@ -26,28 +28,32 @@ pnpm dev
 
 Open [http://localhost:5173](http://localhost:5173).
 
-- **With `THESYS_API_KEY` set in `.env.local`:** streams live OpenUI Lang via the OpenUI Gateway (`https://api.thesys.dev/v1`, default model `google/gemini-4-neon-free`, overrideable via `OPENUI_MODEL`). The API key stays strictly server-side in Vite middleware (`/api/rack`).
+- **With `THESYS_API_KEY` set in `.env.local`:** streams live OpenUI Lang via the OpenUI Gateway (`https://api.thesys.dev/v1`, fast `google/gemini-4-hydrogen-free` with `reasoning_effort: "low"` for mid-loop edits and `google/gemini-4-neon-free` with `reasoning_effort: "minimal"` for fresh racks/beats, with automatic multi-model failover). The API key stays strictly server-side in `src/server/rackApi.ts` (shared by Vite dev middleware and the Cloudflare Worker).
 - **Without an API key:** automatically falls back to built-in local OpenUI Lang streaming so every demo clip, fault pin, creative prompt, and groove works out of the box.
 
 ## Scripts
 
 ```bash
-pnpm dev       # Start local dev server + /api/rack OpenUI Gateway middleware
-pnpm test      # Run Vitest suite (OpenUI schema sync, AST compiler, DSP nodes & Groove synth)
-pnpm build     # Type-check (tsc -b) and build production bundle
-pnpm preview   # Preview production build with /api/rack middleware
+pnpm dev        # Start local dev server + /api/rack OpenUI Gateway middleware
+pnpm lint       # Run strict Biome lint + format checks across app, worker, and tests
+pnpm typecheck  # Run strict TypeScript check (tsc -b) across browser + worker
+pnpm test       # Run Vitest suite (schema sync, DSP nodes, standby FFT, server API, share links)
+pnpm build      # Type-check (tsc -b) and build production bundle
+pnpm preview    # Preview production build with /api/rack middleware
 ```
 
 ## Architecture
 
 | File | Responsibility |
 | --- | --- |
-| `src/lib/rack-spec.ts` | Server-safe OpenUI library spec (`Rack`, `Module`, `Knob`, `Toggle`, `Meter`, `Note`, `Groove`) for `generateSystemPrompt` |
-| `src/lib/openui.tsx` | Browser OpenUI React components (machined 500-series modules, rotary encoders, 60fps LED meters, animated SVG patch rail) |
+| `src/lib/rack-schema.ts` | Single source of truth for OpenUI component schemas (`Rack`, `Module`, `Knob`, `Toggle`, `Meter`, `Note`, `Groove`) shared by browser & server |
+| `src/lib/openui.tsx` | Browser OpenUI React components (machined 500-series modules, touch-safe rotary encoders, unified 60fps LED meters) |
 | `src/lib/prompt-options.ts` | OpenUI system prompt rules, DSP parameter contract, and few-shot examples |
+| `src/lib/share-hash.ts` | Stateless base64url `#rack=...` URL encoder/decoder for sharing live racks & knob states |
+| `src/server/rackApi.ts` | Unified Web-Standard `/api/rack` & `/api/rack/status` handler (smart mode classifier, fast `reasoning_effort`, SSE error detection, failover) |
 | `src/audio/graphCompiler.ts` | Compiles parsed OpenUI AST + live `$state` into ordered DSP stages, draggable EQ handles, and `Groove` specs |
-| `src/audio/dspEngine.ts` | Real WebAudio engine with clickless chain crossfading, dual-trace FFT telemetry, A/B bypass, and offline WAV export |
+| `src/audio/dspEngine.ts` | Real WebAudio engine with clickless crossfading, dual-convolver reverb, 90° quadrature stereo chorus, Goertzel standby FFT, and WAV export |
 | `src/audio/grooveSynth.ts` | Deterministic 4-bar stereo procedural synthesizer for OpenUI `Groove(...)` tracks |
-| `src/components/SpectrumDeck.tsx` | Dual-trace Raw/Post FFT canvas, interactive EQ curve handles, click-to-fix fault pins, and seekable waveform |
+| `src/components/SpectrumDeck.tsx` | Dual-trace Raw/Post FFT canvas, interactive EQ curve handles, collision-free fault pins, and seekable waveform |
 | `src/components/OpenUIInspector.tsx` | Live token stream feed, syntax-highlighted OpenUI Lang code, green diff highlights, and reactive `$state` telemetry |
-| `vite.config.ts` | Server-side `/api/rack` streaming endpoint (OpenUI Gateway + local fallback) |
+| `worker/index.ts` & `vite.config.ts` | Thin Cloudflare Worker & Vite middleware wrappers delegating directly to `src/server/rackApi.ts` |

@@ -1,6 +1,7 @@
 import type { OpenUIError, ParseResult } from "@openuidev/react-lang";
 import { CheckCircle2, Code2, Sparkles, X } from "lucide-react";
-import React, { useEffect, useRef } from "react";
+import type React from "react";
+import { useEffect, useRef } from "react";
 
 interface OpenUIInspectorProps {
   program: string;
@@ -27,20 +28,14 @@ function formatStateVal(val: unknown): string {
   return String(val);
 }
 
-/**
- * Splits a comma-separated OpenUI argument string cleanly on comma boundaries
- * (respecting quoted strings & bracket depth) so wrapped lines break ONLY on commas,
- * never mid-word and never clipping trailing $variable bindings off the right edge!
- */
 function splitOpenUIArgTokens(inner: string): string[] {
   const tokens: string[] = [];
   let current = "";
   let inQuotes = false;
   let escaped = false;
-  let bracketDepth = 0;
 
   for (let i = 0; i < inner.length; i++) {
-    const ch = inner[i];
+    const ch = inner[i] ?? "";
     if (escaped) {
       current += ch;
       escaped = false;
@@ -56,27 +51,16 @@ function splitOpenUIArgTokens(inner: string): string[] {
       current += ch;
       continue;
     }
-    if (!inQuotes) {
-      if (ch === "[" || ch === "(") bracketDepth += 1;
-      else if (ch === "]" || ch === ")") bracketDepth = Math.max(0, bracketDepth - 1);
-
-      if (ch === ",") {
-        current += ",";
-        // Consume optional space after comma
-        if (inner[i + 1] === " ") {
-          i += 1;
-        }
-        tokens.push(current.trim());
-        current = "";
-        continue;
-      }
+    if (!inQuotes && ch === ",") {
+      current += ",";
+      if (inner[i + 1] === " ") i += 1;
+      tokens.push(current.trim());
+      current = "";
+      continue;
     }
     current += ch;
   }
-
-  if (current.trim().length > 0) {
-    tokens.push(current.trim());
-  }
+  if (current.trim().length > 0) tokens.push(current.trim());
   return tokens;
 }
 
@@ -86,15 +70,12 @@ function renderArgToken(token: string, key: number) {
   const trimmed = core.trim();
 
   let styled: React.ReactNode;
-  if (/^\$[A-Za-z_][\w]*$/.test(trimmed)) {
+  if (/^\$[A-Za-z_][\w]*$/.test(trimmed))
     styled = <span className="font-semibold text-cyan-300">{core}</span>;
-  } else if (/^".*"$/.test(trimmed)) {
-    styled = <span className="text-[#d9d0be]">{core}</span>;
-  } else if (/^-?\d+(?:\.\d+)?$/.test(trimmed) || trimmed === "true" || trimmed === "false") {
+  else if (/^".*"$/.test(trimmed)) styled = <span className="text-[#d9d0be]">{core}</span>;
+  else if (/^-?\d+(?:\.\d+)?$/.test(trimmed) || trimmed === "true" || trimmed === "false") {
     styled = <span className="text-emerald-300">{core}</span>;
-  } else {
-    styled = <span className="text-[#aeb6c5]">{core}</span>;
-  }
+  } else styled = <span className="text-[#aeb6c5]">{core}</span>;
 
   return (
     <span key={key} className="inline">
@@ -110,44 +91,26 @@ function renderArgToken(token: string, key: number) {
 }
 
 function renderHighlightedLine(line: string) {
-  const assignMatch = line.match(/^(\$?[A-Za-z_][\w]*)(\s*=\s*)(.*)$/);
-  if (!assignMatch) {
-    return <span className="text-[#8e95a3]">{line}</span>;
-  }
-
-  const [, lhs, eq, rhs] = assignMatch;
+  const m = line.match(/^(\$?[A-Za-z_][\w]*)(\s*=\s*)(.*)$/);
+  if (!m) return <span className="text-[#8e95a3]">{line}</span>;
+  const lhs = m[1] ?? "";
+  const eq = m[2] ?? "=";
+  const rhs = m[3] ?? "";
   const isVar = lhs.startsWith("$");
 
-  const compMatch = rhs.match(/^([A-Z][A-Za-z0-9_]*)\((.*)\)$/);
-  if (compMatch) {
-    const [, compName, innerArgs] = compMatch;
-    const tokens = splitOpenUIArgTokens(innerArgs);
+  const comp = rhs.match(/^([A-Z][A-Za-z0-9_]*)\((.*)\)$/);
+  if (comp) {
     return (
       <>
         <span className={isVar ? "text-cyan-300" : "text-[#e5e1d8]"}>{lhs}</span>
         <span className="text-[#6c727f]">{eq}</span>
-        <span className="font-semibold text-amber-300">{compName}</span>
+        <span className="font-semibold text-amber-300">{comp[1]}</span>
         <span className="text-[#788090]">(</span>
-        {tokens.map((tok, i) => renderArgToken(tok, i))}
+        {splitOpenUIArgTokens(comp[2] ?? "").map((tok, i) => renderArgToken(tok, i))}
         <span className="text-[#788090]">)</span>
       </>
     );
   }
-
-  // Partial streaming line (component call still opening)
-  const partialComp = rhs.match(/^([A-Z][A-Za-z0-9_]*)(\(.*)$/);
-  if (partialComp) {
-    const [, compName, rest] = partialComp;
-    return (
-      <>
-        <span className={isVar ? "text-cyan-300" : "text-[#e5e1d8]"}>{lhs}</span>
-        <span className="text-[#6c727f]">{eq}</span>
-        <span className="font-semibold text-amber-300">{compName}</span>
-        <span className="text-[#a8b0bf]">{rest}</span>
-      </>
-    );
-  }
-
   return (
     <>
       <span className={isVar ? "font-semibold text-cyan-300" : "text-[#e5e1d8]"}>{lhs}</span>
@@ -184,88 +147,82 @@ export function OpenUIInspector({
     : [];
 
   useEffect(() => {
-    if (isStreaming && liveFeedEndRef.current) {
-      liveFeedEndRef.current.scrollIntoView({ behavior: "auto", block: "end" });
+    if (isStreaming && streamLines.length > 0) {
+      liveFeedEndRef.current?.scrollIntoView({ behavior: "auto", block: "end" });
     }
-  }, [isStreaming, liveStreamSnippet]);
+  }, [isStreaming, streamLines.length]);
+
+  useEffect(() => {
+    if (patchGeneration > 0) {
+      firstPatchedRowRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [patchGeneration]);
 
   const lines = program ? program.split("\n") : [];
-  const statementCount = parseResult?.meta.statementCount ?? lines.filter((l) => l.trim()).length;
+  const streamEntries = streamLines.slice(-6).map((text, offset) => ({
+    id: `stream-${streamLines.length - 6 + offset}`,
+    text,
+  }));
+  const programLines = lines.map((text, offset) => ({
+    id: `line-${offset + 1}`,
+    lineNo: offset + 1,
+    text,
+  }));
+  const stmtCount = parseResult?.meta.statementCount ?? lines.filter((l) => l.trim()).length;
   const unresolvedCount = parseResult?.meta.unresolved.length ?? 0;
   const orphanCount = parseResult?.meta.orphaned.length ?? 0;
-  const errorCount = errors.length;
 
-  // Sort newly patched $variables FIRST so they are ALWAYS immediately visible!
   const stateEntries = Object.entries(liveState)
     .filter(([k]) => k.startsWith("$"))
     .sort(([a], [b]) => {
-      const aPatched = patchedIds.has(a) ? 0 : 1;
-      const bPatched = patchedIds.has(b) ? 0 : 1;
-      if (aPatched !== bPatched) return aPatched - bPatched;
-      return a.localeCompare(b);
+      const d = (patchedIds.has(a) ? 0 : 1) - (patchedIds.has(b) ? 0 : 1);
+      return d !== 0 ? d : a.localeCompare(b);
     });
-
-  // Auto-scroll smoothly straight to newly merged statements on every live patch!
-  useEffect(() => {
-    if (patchGeneration === 0) return;
-    if (firstPatchedRowRef.current) {
-      firstPatchedRowRef.current.scrollIntoView({
-        behavior: "smooth",
-        block: "center",
-      });
-    }
-  }, [patchGeneration, program]);
 
   let assignedFirstRef = false;
 
   return (
-    <aside className="rack-faceplate flex h-full w-[364px] shrink-0 flex-col overflow-hidden border-l border-[#282d37]">
-      {/* Inspector Header */}
-      <div className="flex h-[38px] shrink-0 items-center justify-between gap-2 border-b border-[#252932] bg-[#161920] px-3">
+    <aside className="rack-faceplate fixed inset-0 z-40 flex h-full w-full flex-col overflow-hidden border-l border-[#282d37] md:static md:w-[356px] md:shrink-0">
+      <div className="flex h-[42px] shrink-0 items-center justify-between gap-2 border-b border-[#252932] bg-[#161920] px-3">
         <div className="flex min-w-0 items-center gap-2">
           <Code2 className="h-3.5 w-3.5 shrink-0 text-amber-400" />
           <span className="font-display whitespace-nowrap text-[11.5px] font-bold tracking-[0.08em] text-[#f4f1ea] uppercase">
             OpenUI Compiler
           </span>
           <span
-            className={`font-mono-tech shrink-0 rounded border px-1.5 py-[1px] text-[8.5px] font-semibold tracking-wider uppercase ${
+            className={`font-mono-tech shrink-0 rounded border px-1.5 py-[1px] text-[8.5px] font-semibold uppercase ${
               streamMode === "gateway"
                 ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-300"
                 : "border-amber-500/30 bg-amber-500/10 text-amber-300/90"
             }`}
-            title={`Active OpenUI Gateway model: ${activeModel}`}
           >
-            {streamMode === "gateway" ? shortModel : "LIVE AST"}
+            {streamMode === "gateway" ? shortModel : "OFFLINE"}
           </span>
         </div>
-
         <button
           type="button"
           onClick={onClose}
-          className="cursor-pointer rounded p-1 text-[#8f8c85] transition-colors hover:bg-white/5 hover:text-[#f4f1ea]"
+          className="cursor-pointer rounded p-1 text-[#8f8c85] hover:bg-white/5 hover:text-[#f4f1ea]"
           aria-label="Close OpenUI Compiler Inspector"
         >
-          <X className="h-3.5 w-3.5" />
+          <X className="h-4 w-4" />
         </button>
       </div>
 
-      {/* Separate AST Statements vs Live WebAudio DSP Nodes Telemetry Strip */}
+      {/* Compact single telemetry row */}
       <div className="font-mono-tech flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[#232730] bg-[#111318] px-3 py-1.5 text-[8.5px]">
         <span
           className={`flex items-center gap-1 rounded border px-1.5 py-0.5 font-semibold ${
-            errorCount === 0
+            errors.length === 0
               ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-300"
               : "border-red-500/40 bg-red-500/15 text-red-300"
           }`}
         >
           <CheckCircle2 className="h-2.5 w-2.5" />
-          {errorCount} ERR
+          {errors.length} ERR
         </span>
         <span className="rounded border border-[#2c303a] bg-[#171a20] px-1.5 py-0.5 text-[#c9c5bc]">
-          AST: {statementCount} STMTS
-        </span>
-        <span className="rounded border border-cyan-500/30 bg-cyan-500/10 px-1.5 py-0.5 text-cyan-200">
-          DSP: {liveNodeCount} LIVE NODES
+          {stmtCount} STMTS · {liveNodeCount} NODES
         </span>
         <span className="rounded border border-[#2c303a] bg-[#171a20] px-1.5 py-0.5 text-[#8c909c]">
           {unresolvedCount} UNRES · {orphanCount} ORPH
@@ -273,41 +230,36 @@ export function OpenUIInspector({
         {isStreaming && (
           <span className="flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 font-semibold text-amber-300">
             <Sparkles className="h-2.5 w-2.5 animate-pulse" />
-            STREAM
+            LIVE
           </span>
         )}
       </div>
 
-      {/* Live Incoming Token Stream Feed — visibly shows tokens & lines mutating in real time! */}
       {isStreaming && (
         <div className="relative shrink-0 overflow-hidden border-b border-amber-500/40 bg-[#0d1218] px-3 py-2">
-          <div
-            aria-hidden="true"
-            className="prompt-scan-bar pointer-events-none absolute top-0 left-0 h-[2px] w-2/5 bg-gradient-to-r from-transparent via-amber-400 to-emerald-400"
-          />
           <div className="font-mono-tech mb-1 flex items-center justify-between gap-2 text-[8.5px]">
-            <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap font-semibold tracking-wider text-amber-300 uppercase">
-              <span className="h-1.5 w-1.5 shrink-0 animate-ping rounded-full bg-emerald-400" />
+            <span className="flex shrink-0 items-center gap-1.5 font-semibold text-amber-300 uppercase">
+              <span className="h-1.5 w-1.5 animate-ping rounded-full bg-emerald-400" />
               {streamPhase === "thinking"
-                ? `GATEWAY THINKING · ${(streamElapsedMs / 1000).toFixed(1)}s`
-                : `STREAMING LIVE · ${streamLines.length} LINES · ${(streamElapsedMs / 1000).toFixed(1)}s`}
+                ? `THINKING · ${(streamElapsedMs / 1000).toFixed(1)}s`
+                : `STREAMING · ${streamLines.length} LINES · ${(streamElapsedMs / 1000).toFixed(1)}s`}
             </span>
             <span className="min-w-0 truncate text-[#8d96a6]">
-              {activePromptLabel ? `“${activePromptLabel}”` : shortModel}
+              {activePromptLabel ?? shortModel}
             </span>
           </div>
-          <div className="font-mono-tech max-h-[84px] overflow-y-auto rounded border border-[#232a36] bg-[#080b0f] px-2 py-1.5 text-[9.5px] leading-[1.45] text-emerald-200">
+          <div className="font-mono-tech max-h-[80px] overflow-y-auto rounded border border-[#232a36] bg-[#080b0f] px-2 py-1.5 text-[9.5px] leading-[1.45] text-emerald-200">
             {streamLines.length === 0 ? (
               <span className="text-amber-300/85">
-                Waiting for first OpenUI Lang statement from {shortModel}
+                Waiting for first token from {shortModel}
                 <span className="stream-cursor ml-0.5 inline-block text-emerald-300">▌</span>
               </span>
             ) : (
               <>
-                {streamLines.slice(-6).map((l, i) => (
-                  <div key={i} className="truncate text-emerald-200/95">
+                {streamEntries.map((entry) => (
+                  <div key={entry.id} className="truncate">
                     <span className="mr-1.5 text-emerald-400">+</span>
-                    {l}
+                    {entry.text}
                   </div>
                 ))}
                 <span className="stream-cursor inline-block text-emerald-300">▌</span>
@@ -318,28 +270,25 @@ export function OpenUIInspector({
         </div>
       )}
 
-      {/* Last Patch Green Diff Strip */}
       {!isStreaming && lastPatchLineCount > 0 && (
         <div className="font-mono-tech flex shrink-0 items-center justify-between border-b border-emerald-500/25 bg-emerald-950/35 px-3 py-1 text-[9px] text-emerald-300">
-          <span className="font-semibold tracking-wider uppercase">
-            LAST PATCH DIFF · +{lastPatchLineCount} LINES MERGED
-          </span>
+          <span className="font-semibold uppercase">PATCH DIFF · +{lastPatchLineCount} LINES</span>
           <span className="text-emerald-400/80">
             {streamElapsedMs > 0 ? `${(streamElapsedMs / 1000).toFixed(1)}s` : "mergeStatements()"}
           </span>
         </div>
       )}
 
-      {/* Live Reactive $state Bindings: pinned header + cleanly scrollable 78px tray, newly patched FIRST */}
+      {/* Cleanly padded scrollable $state chips (never slices a row mid-text!) */}
       <div className="shrink-0 border-b border-[#232730] bg-[#14171c] px-3 py-2">
-        <div className="mb-1.5 flex items-center justify-between gap-2 whitespace-nowrap">
+        <div className="mb-1.5 flex items-center justify-between">
           <span className="font-mono-tech text-[9px] font-semibold tracking-[0.12em] text-[#9b9890] uppercase">
-            REACTIVE $STATE · 2-WAY ({stateEntries.length})
+            REACTIVE $STATE ({stateEntries.length})
           </span>
-          <span className="font-mono-tech text-[8.5px] text-cyan-300/80">useDataSources()</span>
+          <span className="font-mono-tech text-[8.5px] text-cyan-300/80">2-way</span>
         </div>
-        <div className="max-h-[78px] overflow-y-auto pr-1 pb-0.5">
-          <div className="flex flex-wrap gap-1">
+        <div className="max-h-[116px] overflow-y-auto pr-1 pb-1.5">
+          <div className="flex flex-wrap gap-1.5">
             {stateEntries.length === 0 ? (
               <span className="font-mono-tech text-[10px] text-[#6d6a64]">Awaiting rack AST…</span>
             ) : (
@@ -348,13 +297,15 @@ export function OpenUIInspector({
                 return (
                   <span
                     key={key}
-                    className={`font-mono-tech rounded border px-1.5 py-[2px] text-[9px] whitespace-nowrap transition-colors ${
+                    className={`font-mono-tech rounded border px-1.5 py-[2px] text-[9px] leading-snug whitespace-nowrap ${
                       isPatched
-                        ? "border-emerald-400/85 bg-emerald-500/22 text-emerald-100 shadow-[0_0_8px_rgba(16,185,129,0.28)]"
+                        ? "border-emerald-400/85 bg-emerald-500/22 text-emerald-100"
                         : "border-[#2a2f3a] bg-[#101216] text-[#d9d5cc]"
                     }`}
                   >
-                    <span className={isPatched ? "font-semibold text-emerald-200" : "text-cyan-300"}>
+                    <span
+                      className={isPatched ? "font-semibold text-emerald-200" : "text-cyan-300"}
+                    >
                       {key}
                     </span>
                     <span className="text-[#696f7c]">=</span>
@@ -367,23 +318,20 @@ export function OpenUIInspector({
         </div>
       </div>
 
-      {/* OpenUI Lang Source — Smart comma-boundary wrapped indentation (ZERO right-edge clipping!) */}
+      {/* Syntax-highlighted OpenUI Lang Source */}
       <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-[#0d0f13] p-2.5">
         <div className="font-mono-tech flex flex-col gap-[2px] text-[10px] leading-[1.55]">
-          {lines.map((line, idx) => {
-            const stmtMatch = line.trim().match(/^(\$?[A-Za-z_][\w]*)\s*=/);
-            const stmtId = stmtMatch?.[1];
+          {programLines.map(({ id, lineNo, text }) => {
+            const stmtId = text.trim().match(/^(\$?[A-Za-z_][\w]*)\s*=/)?.[1];
             const isPatched = Boolean(stmtId && patchedIds.has(stmtId));
-
             let attachRef = false;
             if (isPatched && !assignedFirstRef) {
               assignedFirstRef = true;
               attachRef = true;
             }
-
             return (
               <div
-                key={idx}
+                key={id}
                 ref={attachRef ? firstPatchedRowRef : undefined}
                 className={`flex items-start gap-1.5 rounded px-1 py-[1.5px] ${
                   isPatched
@@ -391,18 +339,16 @@ export function OpenUIInspector({
                     : "border-l-2 border-transparent"
                 }`}
               >
-                <span className="w-4 shrink-0 pt-[0.5px] text-right text-[8.5px] text-[#4c525f] select-none">
-                  {idx + 1}
+                <span className="w-4 shrink-0 text-right text-[8.5px] text-[#4c525f] select-none">
+                  {lineNo}
                 </span>
                 <span
-                  className={`w-2 shrink-0 text-center text-[10px] font-bold select-none ${
-                    isPatched ? "text-emerald-400" : "text-transparent"
-                  }`}
+                  className={`w-2 shrink-0 text-center font-bold select-none ${isPatched ? "text-emerald-400" : "text-transparent"}`}
                 >
                   +
                 </span>
                 <code className="min-w-0 flex-1 whitespace-pre-wrap break-words">
-                  {renderHighlightedLine(line)}
+                  {renderHighlightedLine(text)}
                 </code>
               </div>
             );

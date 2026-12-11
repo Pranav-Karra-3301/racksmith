@@ -1,11 +1,12 @@
-import { useDataSources, type ParseResult } from "@openuidev/react-lang";
+import { type ParseResult, useDataSources } from "@openuidev/react-lang";
 import { useEffect, useRef } from "react";
 import { dspEngine } from "../audio/dspEngine";
-import { compileRackGraph, type CompiledGraphSpec } from "../audio/graphCompiler";
+import { type CompiledGraphSpec, compileRackGraph } from "../audio/graphCompiler";
 
 interface DspStateBridgeProps {
   parseResult: ParseResult | null;
   declaredDefaults: Record<string, unknown>;
+  isStreaming: boolean;
   onLiveGraphChange: (
     liveState: Record<string, unknown>,
     compiledGraph: CompiledGraphSpec,
@@ -13,15 +14,11 @@ interface DspStateBridgeProps {
   ) => void;
 }
 
-/**
- * Mounted inside `<Renderer.Root>` so it subscribes directly to OpenUI Lang's
- * reactive `$variable` store via `useDataSources()`, compiles the live OpenUI AST
- * into an ordered WebAudio DSP graph, and crossfades/updates WebAudio mid-playback
- * with 0ms playhead interruption!
- */
+/** Subscribes to OpenUI reactive $variables inside <Renderer.Root> and compiles directly into WebAudio. */
 export function DspStateBridge({
   parseResult,
   declaredDefaults,
+  isStreaming,
   onLiveGraphChange,
 }: DspStateBridgeProps) {
   const sources = useDataSources();
@@ -32,16 +29,16 @@ export function DspStateBridge({
     const mergedState: Record<string, unknown> = { ...declaredDefaults };
     if (sources?.state) {
       for (const [k, v] of Object.entries(sources.state)) {
-        if (v !== undefined && v !== null) {
+        if (k.startsWith("$") && v !== undefined && v !== null) {
           mergedState[k] = v;
         }
       }
     }
 
     const compiled = compileRackGraph(parseResult, mergedState);
-    dspEngine.syncGraph(compiled);
+    dspEngine.syncGraph(compiled, isStreaming);
     callbackRef.current(mergedState, compiled, dspEngine.getInstantiatedNodeCount());
-  }, [parseResult, sources, declaredDefaults]);
+  }, [parseResult, sources, declaredDefaults, isStreaming]);
 
   return null;
 }

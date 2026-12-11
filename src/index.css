@@ -6,17 +6,7 @@
     --font-sans: "Inter", system-ui, -apple-system, sans-serif;
     --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
     --chassis-bg: #111214;
-    --chassis-surface: #17191d;
-    --module-bg: #1f2228;
-    --module-bg-deep: #181a1f;
     --ink-primary: #f4f1ea;
-    --ink-secondary: #a8a49c;
-    --ink-muted: #6f6c66;
-    --accent-amber: #f59e0b;
-    --accent-vermilion: #f97316;
-    --accent-emerald: #10b981;
-    --accent-cyan: #22d3ee;
-    --accent-violet: #a78bfa;
   }
 
   * {
@@ -28,11 +18,20 @@
   #root {
     margin: 0;
     padding: 0;
-    height: 100%;
+    min-height: 100%;
     background-color: var(--chassis-bg);
     color: var(--ink-primary);
     font-family: var(--font-sans);
-    overflow: hidden;
+    overflow-x: hidden;
+  }
+
+  @media (min-width: 1024px) {
+    html,
+    body,
+    #root {
+      height: 100%;
+      overflow: hidden;
+    }
   }
 }
 
@@ -45,36 +44,21 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Brushed anodized chassis background with subtle studio grain */
 .studio-chassis {
   background-color: #111214;
-  background-image:
-    radial-gradient(ellipse 90% 50% at 50% -10%, rgba(245, 158, 11, 0.06), transparent 65%),
-    repeating-linear-gradient(
-      180deg,
-      rgba(255, 255, 255, 0.012) 0px,
-      rgba(255, 255, 255, 0.012) 1px,
-      transparent 1px,
-      transparent 3px
-    );
+  background-image: radial-gradient(
+    ellipse 90% 45% at 50% -10%,
+    rgba(245, 158, 11, 0.055),
+    transparent 65%
+  );
 }
 
-/* Hardware rack faceplate with brushed anodized texture and top specular bevel */
 .rack-faceplate {
-  background:
-    repeating-linear-gradient(
-      90deg,
-      rgba(255, 255, 255, 0.008) 0px,
-      rgba(255, 255, 255, 0.008) 1px,
-      transparent 1px,
-      transparent 4px
-    ),
-    linear-gradient(180deg, #242830 0%, #1c1f25 18%, #181b20 100%);
+  background: linear-gradient(180deg, #22262e 0%, #1b1e24 22%, #171a20 100%);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
     inset 0 -1px 0 rgba(0, 0, 0, 0.55),
-    0 10px 26px -12px rgba(0, 0, 0, 0.8),
-    0 2px 6px rgba(0, 0, 0, 0.45);
+    0 8px 22px -12px rgba(0, 0, 0, 0.78);
 }
 
 .rack-well {
@@ -84,17 +68,10 @@
     inset 0 0 0 1px rgba(255, 255, 255, 0.04);
 }
 
-/* Machined rack rail perforation */
-.rack-rail {
-  background: linear-gradient(90deg, #15171b 0%, #1b1e24 50%, #14161a 100%);
-  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.04), inset 1px 0 0 rgba(0, 0, 0, 0.5);
-}
-
-/* Subtle machined button surface */
 .hw-button {
-  background: linear-gradient(180deg, #2b2f38 0%, #20232a 100%);
+  background: linear-gradient(180deg, #2a2e37 0%, #1f2229 100%);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
     0 2px 4px rgba(0, 0, 0, 0.45);
 }
 
@@ -103,66 +80,41 @@
   box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.6);
 }
 
-/* Animated flowing signal pulse along SVG patch cables */
-@keyframes racksmith-cable-flow {
-  from {
-    stroke-dashoffset: 20;
-  }
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-
-.patch-cable-flow {
-  animation: racksmith-cable-flow 0.75s linear infinite;
-}
-
-/* Edit-mode live patch highlight pulse on newly patched modules */
 @keyframes racksmith-patch-flash {
   0% {
     box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.15),
-      0 0 0 1.5px rgba(16, 185, 129, 0.95),
-      0 0 28px rgba(16, 185, 129, 0.35);
+      0 0 0 1.5px rgba(16, 185, 129, 0.9),
+      0 0 24px rgba(16, 185, 129, 0.3);
     transform: translateY(-2px);
-  }
-  55% {
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.12),
-      0 0 0 1.5px rgba(16, 185, 129, 0.55),
-      0 0 16px rgba(16, 185, 129, 0.18);
-    transform: translateY(0px);
   }
   100% {
     box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.09),
-      inset 0 -1px 0 rgba(0, 0, 0, 0.55),
-      0 10px 26px -12px rgba(0, 0, 0, 0.8),
-      0 2px 6px rgba(0, 0, 0, 0.45);
-    transform: translateY(0px);
+      inset 0 1px 0 rgba(255, 255, 255, 0.08),
+      0 8px 22px -12px rgba(0, 0, 0, 0.78);
+    transform: translateY(0);
   }
 }
 
 .rack-module-patched {
-  animation: racksmith-patch-flash 2.1s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: racksmith-patch-flash 1.8s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 @keyframes racksmith-pulse-dot {
-  0%, 100% {
+  0%,
+  100% {
     opacity: 1;
     transform: scale(1);
   }
   50% {
-    opacity: 0.42;
+    opacity: 0.4;
     transform: scale(0.84);
   }
 }
 
 .animate-led-pulse {
-  animation: racksmith-pulse-dot 1.35s ease-in-out infinite;
+  animation: racksmith-pulse-dot 1.3s ease-in-out infinite;
 }
 
-/* Electric live-streaming scan bar & glowing active prompt console */
 @keyframes racksmith-scan-sweep {
   0% {
     transform: translateX(-100%);
@@ -173,21 +125,20 @@
 }
 
 .prompt-scan-bar {
-  animation: racksmith-scan-sweep 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  animation: racksmith-scan-sweep 1.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
 @keyframes racksmith-prompt-glow {
-  0%, 100% {
+  0%,
+  100% {
     box-shadow:
-      0 0 0 1px rgba(245, 158, 11, 0.55),
-      0 0 24px -4px rgba(245, 158, 11, 0.32),
-      inset 0 1px 0 rgba(251, 191, 36, 0.16);
+      0 0 0 1px rgba(245, 158, 11, 0.5),
+      0 0 20px -4px rgba(245, 158, 11, 0.28);
   }
   50% {
     box-shadow:
-      0 0 0 1.5px rgba(16, 185, 129, 0.72),
-      0 0 32px -2px rgba(16, 185, 129, 0.36),
-      inset 0 1px 0 rgba(52, 211, 153, 0.22);
+      0 0 0 1.5px rgba(16, 185, 129, 0.68),
+      0 0 26px -2px rgba(16, 185, 129, 0.32);
   }
 }
 
@@ -196,10 +147,12 @@
 }
 
 @keyframes racksmith-cursor-blink {
-  0%, 49% {
+  0%,
+  49% {
     opacity: 1;
   }
-  50%, 100% {
+  50%,
+  100% {
     opacity: 0;
   }
 }
@@ -208,7 +161,6 @@
   animation: racksmith-cursor-blink 0.75s step-end infinite;
 }
 
-/* Custom sleek dark scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -224,7 +176,6 @@
   background: #3d4352;
 }
 
-/* Hide scrollbar on horizontal fade strip */
 .notes-scroll {
   scrollbar-width: none;
 }
@@ -232,7 +183,7 @@
   display: none;
 }
 
-/* Hide auto-mounted OpenUI devtools bubble (Racksmith ships its own integrated OpenUI Compiler Inspector) */
 [data-openui-devtools-auto-mount] {
+  /* biome-ignore lint/complexity/noImportantStyles: overrides OpenUI auto-mounted inline display */
   display: none !important;
 }
