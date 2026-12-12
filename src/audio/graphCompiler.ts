@@ -511,7 +511,7 @@ export function compileRackGraph(
       const title = typeof titleVal === "string" && titleVal.trim() ? titleVal.trim() : "AI Groove";
       const bpm =
         typeof bpmVal === "number" && Number.isFinite(bpmVal)
-          ? clamp(Math.round(bpmVal), 68, 180)
+          ? clamp(Math.round(bpmVal), 54, 190)
           : 124;
       const instrument: GrooveInstrument =
         typeof instVal === "string" && VALID_GROOVE_INSTRUMENT_SET.has(instVal)

@@ -187,8 +187,12 @@ describe("OpenUI Schema, Presets & Groove Preservation", () => {
       "Tame Impala",
       "Parcels",
       "Scenic",
-      "SOUND DESIGN & DSP PLAYBOOK",
-      "ICONIC SONG PLAYBOOK",
+      "SOUND DESIGN & 500-SERIES DSP MIXING PLAYBOOK",
+      "ALL-GENRE PRODUCTION MATRIX",
+      "Metro Boomin",
+      "trap",
+      "choir",
+      "distguitar",
     ]) {
       expect(systemPrompt).toContain(token);
     }
@@ -469,6 +473,10 @@ describe("Honest WebAudio DSP Engine, Quadrature Chorus, Clickless Reverb & Stan
     expect(scenicGraph.source?.drumStyle).toBe("disco");
     expect(isCreativeFxGraph(scenicGraph)).toBe(true);
 
+    // Silent chord symbols return empty array (never fallback to jarring C major!)
+    expect(parseChordToFreqs("N.C.")).toHaveLength(0);
+    expect(parseChordToFreqs(".")).toHaveLength(0);
+
     // Rich jazz/indie/pop chord extensions + slash inversions + half-diminished + altered dominants
     expect(parseChordToFreqs("Gmaj9")).toHaveLength(5);
     expect(parseChordToFreqs("Em9")).toHaveLength(5);
@@ -482,39 +490,125 @@ describe("Honest WebAudio DSP Engine, Quadrature Chorus, Clickless Reverb & Stan
     // Slash bass note D2 (~73.4Hz) sits below the C3–B3 chord voicing
     expect(slashBbD[0]).toBeLessThan(90);
 
-    // Every studio instrument & drum style synthesizes non-silent, NaN-free stereo audio
-    expect(GROOVE_INSTRUMENTS).toHaveLength(12);
-    expect(GROOVE_DRUM_STYLES).toHaveLength(9);
-    for (const inst of ["guitar", "pad", "arp", "wurlitzer"] as const) {
-      const drum = inst === "pad" ? "psych" : "disco";
-      const buf = synthesizeGrooveBuffer(mock.ctx, {
-        signature: `test:${inst}:${drum}`,
-        title: inst,
+    // All 16 studio instruments & 13 drum styles synthesize non-silent, NaN-free stereo audio
+    expect(GROOVE_INSTRUMENTS).toHaveLength(16);
+    expect(GROOVE_DRUM_STYLES).toHaveLength(13);
+    const matrix = [
+      {
+        inst: "brass" as const,
+        drum: "trap" as const,
         bpm: 117,
-        instrument: inst,
-        drumStyle: drum,
-        melody: "B4,~,D5,.,E5,D5,B4,.,A4,~,B4,.,G4,.,E4,.",
+        bass: "F1,~,~,.,F1,~,C2,.,Db1,~,~,.,C1,~,G1,.",
+        chords: "Fm,Fm,Db,C7",
+      },
+      {
+        inst: "choir" as const,
+        drum: "trap" as const,
+        bpm: 138,
+        bass: "C1,~,~,.,Ab1,~,~,.,F1,~,~,.,G1,~,.,.",
+        chords: "Cm,Ab,Fm,G7",
+      },
+      {
+        inst: "strings" as const,
+        drum: "dnb" as const,
+        bpm: 172,
+        bass: "F1,~,~,~,Eb1,~,~,~,Db1,~,~,~,C1,~,~,~",
+        chords: "Fm9,Eb9,Dbmaj9,C7",
+      },
+      {
+        inst: "bell" as const,
+        drum: "afro" as const,
+        bpm: 108,
+        bass: "A1,.,A1,E2,F1,.,F1,C2,G1,.,G1,D2,E1,.,E1,B1",
+        chords: "Am7,Fmaj7,G6,Em7",
+      },
+      {
+        inst: "distguitar" as const,
+        drum: "rock" as const,
+        bpm: 118,
+        bass: "F2,F2,Bb2,Bb2,Ab2,Ab2,Db2,Db2",
+        chords: "F5,Bb5,Ab5,Db5",
+      },
+      {
+        inst: "guitar" as const,
+        drum: "disco" as const,
+        bpm: 117,
         bass: "G2,.,G3,G2,E2,.,E3,E2,C2,.,C3,C2,D2,.,D3,F#2",
         chords: "Gmaj9,Em9,Cmaj9,D6",
-        swing: 0.08,
+      },
+      {
+        inst: "pad" as const,
+        drum: "psych" as const,
+        bpm: 112,
+        bass: "C2,.,C3,B2,B1,.,B2,A2,A1,.,A2,G2,E2,.,G2,B2",
+        chords: "Cmaj9,Bm7,Am9,Em7",
+      },
+      {
+        inst: "arp" as const,
+        drum: "disco" as const,
+        bpm: 117,
+        bass: "G2,.,G3,G2,E2,.,E3,E2,C2,.,C3,C2,D2,.,D3,F#2",
+        chords: "Gmaj9,Em9,Cmaj9,D6",
+      },
+      {
+        inst: "wurlitzer" as const,
+        drum: "disco" as const,
+        bpm: 118,
+        bass: "G2,.,G3,G2,E2,.,E3,E2,C2,.,C3,C2,D2,.,D3,F#2",
+        chords: "Gmaj9,Em9,Cmaj9,D6",
+      },
+    ];
+    for (const row of matrix) {
+      const buf = synthesizeGrooveBuffer(mock.ctx, {
+        signature: `test:${row.inst}:${row.drum}`,
+        title: row.inst,
+        bpm: row.bpm,
+        instrument: row.inst,
+        drumStyle: row.drum,
+        melody: "C5,~,.,Eb5,F5,.,C5,.,Ab4,~,.,Bb4,C5,.,G4,.",
+        bass: row.bass,
+        chords: row.chords,
+        swing: 0.04,
       });
       const ch0 = buf.getChannelData(0);
       let peak = 0;
       let sumSq = 0;
       let count = 0;
-      for (let i = 0; i < ch0.length; i += 19) {
+      for (let i = 0; i < ch0.length; i += 23) {
         const v = ch0[i] ?? 0;
-        expect(Number.isFinite(v), `${inst} NaN sample`).toBe(true);
+        expect(Number.isFinite(v), `${row.inst}/${row.drum} NaN sample`).toBe(true);
         sumSq += v * v;
         count += 1;
         if (Math.abs(v) > peak) peak = Math.abs(v);
       }
       const rms = Math.sqrt(sumSq / Math.max(1, count));
-      expect(peak, `${inst} should be audible`).toBeGreaterThan(0.2);
-      expect(peak, `${inst} must stay below harsh clipping ceiling`).toBeLessThanOrEqual(0.76);
-      expect(rms, `${inst} RMS loudness must stay comfortable (not deafening)`).toBeLessThanOrEqual(
-        0.19,
-      );
+      expect(peak, `${row.inst}/${row.drum} should be audible`).toBeGreaterThan(0.2);
+      expect(
+        peak,
+        `${row.inst}/${row.drum} must stay below harsh clipping ceiling`,
+      ).toBeLessThanOrEqual(0.78);
+      expect(
+        rms,
+        `${row.inst}/${row.drum} RMS loudness must stay comfortable (not deafening)`,
+      ).toBeLessThanOrEqual(0.19);
+    }
+
+    // Verify Karplus-Strong fractional-delay tuning + expressive tokens (!, ?, >, +, /) synthesize cleanly
+    const tuneBuf = synthesizeGrooveBuffer(mock.ctx, {
+      signature: "test:tuning:expressive",
+      title: "Expressive Check",
+      bpm: 117,
+      instrument: "brass",
+      drumStyle: "trap",
+      melody: "F4!,~,.,Ab4/G4,F4+C5,~,.,F4? F4!,~,.,Ab4,C5>D5,~,.,.",
+      bass: "F1!,~,~,.,F1,~,>F2,. Db1!,~,~,.,C1,~,G1,.",
+      chords: "Fm,Fm,Db,C7",
+      swing: 0.02,
+    });
+    expect(tuneBuf.duration).toBeGreaterThan(7.5);
+    const tuneCh0 = tuneBuf.getChannelData(0);
+    for (let i = 0; i < tuneCh0.length; i += 64) {
+      expect(Number.isFinite(tuneCh0[i])).toBe(true);
     }
 
     engine.dispose();

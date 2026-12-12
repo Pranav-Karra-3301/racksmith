@@ -7,6 +7,7 @@ import {
   readNumParam,
 } from "./graphCompiler";
 import { type CompiledGrooveSpec, synthesizeGrooveBuffer } from "./grooveSynth";
+import { preloadDrumSamples, preloadGrooveSamples } from "./sampleBank";
 
 export interface DspTelemetry {
   isPlaying: boolean;
@@ -39,6 +40,7 @@ interface PermanentShell {
   dryGain: GainNode;
   wetGain: GainNode;
   postBus: GainNode;
+  dcBlocker: BiquadFilterNode;
   preAnalyser: AnalyserNode;
   postAnalyser: AnalyserNode;
   ceilingLimiter: DynamicsCompressorNode;
@@ -144,7 +146,13 @@ function createVinylCrackleBuffer(ctx: BaseAudioContext): AudioBuffer {
 
 const reverbIrCache = new WeakMap<BaseAudioContext, Map<string, AudioBuffer>>();
 
-/** Generates and caches a stereo algorithmic Hall/Plate impulse response. */
+/**
+ * Generates and caches a studio-grade stereo Hall/Plate impulse response using:
+ * - Sparse Dark Velvet Noise (zero metallic comb-ringing, instant stereo decorrelation IACC ≈ 0)
+ * - 3-band frequency-dependent RT60 (warm low tail 1.12×, natural mid 1.0×, silky air damping 0.42×)
+ * - 2-stage Schroeder allpass diffusion + polarity-randomized filtered early reflections!
+ * Precomputed once per decay length => ZERO extra real-time CPU overhead.
+ */
 function getStereoReverbIR(ctx: BaseAudioContext, decaySec: number): AudioBuffer {
   const safeDecay = clamp(decaySec, 0.3, 6.0);
   const key = `${ctx.sampleRate}:${Math.round(safeDecay * 4)}`;
@@ -159,15 +167,22 @@ function getStereoReverbIR(ctx: BaseAudioContext, decaySec: number): AudioBuffer
   const sr = ctx.sampleRate;
   const len = Math.floor(sr * clamp(safeDecay * 1.12, 0.4, 6.4));
   const buf = ctx.createBuffer(2, len, sr);
-  const taps = [
-    [8.5, 0.42, 0.14],
-    [14.2, 0.16, 0.38],
-    [21.7, 0.31, 0.12],
-    [29.4, 0.11, 0.29],
-    [37.8, 0.24, 0.17],
-    [46.1, 0.13, 0.22],
-    [55.3, 0.18, 0.15],
+  const erTaps = [
+    [7.4, 0.4, 0.14, 1],
+    [13.1, 0.15, 0.38, -1],
+    [19.8, 0.32, 0.12, 1],
+    [27.3, 0.12, 0.28, -1],
+    [34.9, 0.24, 0.16, 1],
+    [43.6, 0.13, 0.23, -1],
+    [52.4, 0.18, 0.14, 1],
+    [61.2, 0.11, 0.17, -1],
   ] as const;
+
+  const td = Math.max(8, Math.round(sr / 2200)); // ~2200 velvet pulses/sec
+  const lateStart = Math.floor(sr * 0.016);
+  const swellLen = Math.max(1, Math.floor(sr * 0.022));
+  const apLen1 = Math.max(32, Math.floor(sr * 0.0047));
+  const apLen2 = Math.max(32, Math.floor(sr * 0.0113));
 
   for (let ch = 0; ch < 2; ch++) {
     const data = buf.getChannelData(ch);
@@ -176,24 +191,76 @@ function getStereoReverbIR(ctx: BaseAudioContext, decaySec: number): AudioBuffer
       seed = (seed * 1664525 + 1013904223) >>> 0;
       return seed / 4294967296;
     };
-    let lp1 = 0;
-    let lp2 = 0;
-    const attack = Math.max(1, Math.floor(sr * 0.014));
-    for (let i = 0; i < len; i++) {
-      const t = i / sr;
-      const alpha = 0.28 + 0.42 * Math.exp(-t / Math.max(0.35, safeDecay * 0.55));
-      lp1 += alpha * (rand() * 2 - 1 - lp1);
-      lp2 += alpha * 0.85 * (lp1 - lp2);
-      const env = Math.exp((-4.6 * t) / safeDecay) * Math.max(0, 1 - i / len) ** 1.35;
-      data[i] = lp2 * env * (i < attack ? i / attack : 1) * 0.62;
-    }
-    for (const [ms, gL, gR] of taps) {
-      const idx = Math.floor((ms / 1000) * sr);
-      if (idx >= 0 && idx < len - 1) {
-        const g = ch === 0 ? gL : gR;
-        data[idx] = (data[idx] ?? 0) + g * 0.48;
-        data[idx + 1] = (data[idx + 1] ?? 0) + g * 0.22;
+
+    // 1. Sparse Dark Velvet Noise pulse train (independent L/R seeds)
+    const pulses = new Float32Array(len);
+    for (let m = 0; m * td < len; m++) {
+      const idx = m * td + Math.floor(rand() * (td - 1));
+      if (idx >= lateStart && idx < len) {
+        pulses[idx] = rand() < 0.5 ? 1 : -1;
       }
+    }
+
+    // 2. 3-band frequency-dependent RT60 (Low <350Hz, Mid 350–3500Hz, High >3500Hz decays 2.4x faster)
+    const alphaLow = 1 - Math.exp((-2 * Math.PI * 350) / sr);
+    const alphaHigh = 1 - Math.exp((-2 * Math.PI * 3500) / sr);
+    let lpLow = 0;
+    let lpMid = 0;
+    const ap1 = new Float32Array(apLen1);
+    const ap2 = new Float32Array(apLen2);
+    let p1 = 0;
+    let p2 = 0;
+
+    for (let i = 0; i < len; i++) {
+      const x = pulses[i] ?? 0;
+      lpLow += alphaLow * (x - lpLow);
+      lpMid += alphaHigh * (x - lpMid);
+      const low = lpLow;
+      const mid = lpMid - lpLow;
+      const high = x - lpMid;
+
+      const t = i / sr;
+      const tailFade = Math.max(0, 1 - i / len) ** 1.3;
+      const envL = Math.exp((-5.2 * t) / (safeDecay * 1.12));
+      const envM = Math.exp((-5.6 * t) / safeDecay);
+      const envH = Math.exp((-5.8 * t) / Math.max(0.18, safeDecay * 0.42));
+      const onset =
+        i < lateStart
+          ? 0
+          : i < lateStart + swellLen
+            ? 0.5 - 0.5 * Math.cos(((i - lateStart) / swellLen) * Math.PI)
+            : 1;
+      const shaped = (low * envL * 0.85 + mid * envM + high * envH * 0.65) * tailFade * onset;
+
+      // 2-stage Schroeder allpass diffusion (g = 0.6) smooths micro-grain on sharp drum clicks
+      const d1 = ap1[p1] ?? 0;
+      const v1 = shaped + d1 * 0.6;
+      const o1 = d1 - v1 * 0.6;
+      ap1[p1] = v1;
+      p1 = (p1 + 1) % apLen1;
+
+      const d2 = ap2[p2] ?? 0;
+      const v2 = o1 + d2 * 0.6;
+      const o2 = d2 - v2 * 0.6;
+      ap2[p2] = v2;
+      p2 = (p2 + 1) % apLen2;
+
+      data[i] = o2 * 2.1;
+    }
+
+    // 3. Wall-absorbed filtered early reflections
+    const erBuf = new Float32Array(Math.min(len, Math.floor(sr * 0.08)));
+    for (const [ms, gL, gR, sign] of erTaps) {
+      const idx = Math.floor((ms / 1000) * sr);
+      if (idx >= 0 && idx < erBuf.length) {
+        erBuf[idx] = (erBuf[idx] ?? 0) + (ch === 0 ? gL : gR) * sign * 0.44;
+      }
+    }
+    const erAlpha = 1 - Math.exp((-2 * Math.PI * 5200) / sr);
+    let erLp = 0;
+    for (let i = 0; i < erBuf.length; i++) {
+      erLp += erAlpha * ((erBuf[i] ?? 0) - erLp);
+      data[i] = (data[i] ?? 0) + erLp;
     }
   }
 
@@ -441,16 +508,22 @@ function instantiateStage(
       const preGain = ctx.createGain();
       const shaper = ctx.createWaveShaper();
       shaper.curve = curves.tapeCurve;
-      shaper.oversample = "2x";
+      shaper.oversample = "4x";
+      // Post-shaper 18Hz DC blocker removes asymmetric even-harmonic DC offset before downstream compressors!
+      const dcBlock = ctx.createBiquadFilter();
+      dcBlock.type = "highpass";
+      dcBlock.frequency.value = 18;
+      dcBlock.Q.value = Math.SQRT1_2;
       const toneLP = ctx.createBiquadFilter();
       toneLP.type = "lowpass";
       toneLP.Q.value = 0.65;
 
       input.connect(preGain);
       preGain.connect(shaper);
-      shaper.connect(toneLP);
+      shaper.connect(dcBlock);
+      dcBlock.connect(toneLP);
       toneLP.connect(wetPath);
-      nodes.push(preGain, shaper, toneLP);
+      nodes.push(preGain, shaper, dcBlock, toneLP);
 
       return makeRuntime((st, now, imm) => {
         setBypassMix(st.bypassed, now, imm);
@@ -793,6 +866,11 @@ function instantiateStage(
       const preGain = ctx.createGain();
       const shaper = ctx.createWaveShaper();
       shaper.curve = curves.tapeCurve;
+      shaper.oversample = "2x";
+      const dcBlock = ctx.createBiquadFilter();
+      dcBlock.type = "highpass";
+      dcBlock.frequency.value = 18;
+      dcBlock.Q.value = Math.SQRT1_2;
       const lp = ctx.createBiquadFilter();
       lp.type = "lowpass";
       lp.Q.value = 0.75;
@@ -801,7 +879,8 @@ function instantiateStage(
 
       input.connect(preGain);
       preGain.connect(shaper);
-      shaper.connect(lp);
+      shaper.connect(dcBlock);
+      dcBlock.connect(lp);
       lp.connect(wetPath);
       crackleGain.connect(bypassWet);
 
@@ -813,7 +892,7 @@ function instantiateStage(
         cSrc.start(0);
         sources.push(cSrc);
       }
-      nodes.push(preGain, shaper, lp, crackleGain);
+      nodes.push(preGain, shaper, dcBlock, lp, crackleGain);
 
       return makeRuntime((st, now, imm, isPlaying) => {
         setBypassMix(st.bypassed, now, imm);
@@ -833,6 +912,7 @@ function instantiateStage(
       const gainNode = ctx.createGain();
       const safety = ctx.createWaveShaper();
       safety.curve = curves.safetyCurve;
+      safety.oversample = "2x";
       input.connect(gainNode);
       gainNode.connect(safety);
       safety.connect(bypassWet);
@@ -934,16 +1014,23 @@ function buildPermanentShell(
   const postAnalyser = makeAnalyser();
   const postBus = ctx.createGain();
 
-  // Transparent brickwall safety limiter + soft analog cushion so stacked AI FX never clip or blast earbuds
+  // Master DC blocker (15Hz HPF) before limiter so asymmetric FX never bias limiter detection
+  const dcBlocker = ctx.createBiquadFilter();
+  dcBlocker.type = "highpass";
+  dcBlocker.frequency.value = 15;
+  dcBlocker.Q.value = Math.SQRT1_2;
+
+  // Transparent brickwall safety limiter + 2x-oversampled C2 soft cushion so stacked AI FX never clip
   const ceilingLimiter = ctx.createDynamicsCompressor();
   ceilingLimiter.threshold.value = -4.5;
   ceilingLimiter.knee.value = 4.0;
   ceilingLimiter.ratio.value = 16;
-  ceilingLimiter.attack.value = 0.002;
+  ceilingLimiter.attack.value = 0.003;
   ceilingLimiter.release.value = 0.09;
 
   const ceilingShaper = ctx.createWaveShaper();
   ceilingShaper.curve = safetyCurve;
+  ceilingShaper.oversample = "2x";
 
   const masterGain = ctx.createGain();
   masterGain.gain.value = 0.76;
@@ -952,7 +1039,8 @@ function buildPermanentShell(
   input.connect(dryGain);
   dryGain.connect(postBus);
   wetGain.connect(postBus);
-  postBus.connect(ceilingLimiter);
+  postBus.connect(dcBlocker);
+  dcBlocker.connect(ceilingLimiter);
   ceilingLimiter.connect(ceilingShaper);
   ceilingShaper.connect(postAnalyser);
   postAnalyser.connect(masterGain);
@@ -963,6 +1051,7 @@ function buildPermanentShell(
     dryGain,
     wetGain,
     postBus,
+    dcBlocker,
     preAnalyser,
     postAnalyser,
     ceilingLimiter,
@@ -1122,8 +1211,11 @@ export class DspEngine {
   private curves: Curves = {
     tapeCurve: makeCurve(4096, (x) => Math.tanh(x * 2.4 + 0.08 * x * x) / Math.tanh(2.4)),
     radioCurve: makeCurve(2048, (x) => Math.tanh(x * 3.8) * 0.92),
+    // Exact C2-smooth knee at x0=0.85, ceiling=1.0 (h=0.15 => 1/h = 6.6667 => exact f'(0.85)=1.0, f''(0.85)=0!)
     safetyCurve: makeCurve(2048, (x) =>
-      Math.abs(x) < 0.85 ? x : Math.sign(x) * (0.85 + 0.15 * Math.tanh((Math.abs(x) - 0.85) * 4)),
+      Math.abs(x) <= 0.85
+        ? x
+        : Math.sign(x) * (0.85 + 0.15 * Math.tanh((Math.abs(x) - 0.85) / 0.15)),
     ),
   };
 
@@ -1166,6 +1258,8 @@ export class DspEngine {
       }
       this.shell = buildPermanentShell(this.ctx, this.curves.safetyCurve);
       this.crackleBuffer = createVinylCrackleBuffer(this.ctx);
+      // Warm up bundled 80 KB CC0/PD studio drum samples asynchronously on first browser AudioContext
+      void preloadDrumSamples(this.ctx);
       this.setBypass(this.rawBypass);
       if (this.compiledGraph.stages.length > 0) {
         this.mountGraph(this.compiledGraph, true);
@@ -1258,6 +1352,28 @@ export class DspEngine {
       this.clipCache.set(clipId, buffer);
     }
     this.setBuffer(buffer, this.isPlaying);
+
+    // Lazily upgrade Groove-based iconic song samples with real FluidR3_GM + CC0/PD drums on first click!
+    const sampleHints: Partial<Record<DemoClipId, [string, string]>> = {
+      "bohemian-rhapsody": ["piano", "none"],
+      "billie-jean": ["synth", "funk"],
+      "hotel-california": ["piano", "none"],
+      copacabana: ["brass", "disco"],
+      "nu-disco-psych": ["guitar", "disco"],
+    };
+    const hint = sampleHints[clipId];
+    if (hint) {
+      const prevBuf = buffer;
+      void preloadGrooveSamples(ctx, hint[0], hint[1]).then((loadedNew) => {
+        if (!loadedNew || this.ctx !== ctx) return;
+        const upgraded = synthesizeDemoClip(ctx, clipId);
+        this.clipCache.set(clipId, upgraded);
+        if (this.currentBuffer === prevBuf) {
+          this.setBuffer(upgraded, this.isPlaying);
+        }
+      });
+    }
+
     return { duration: buffer.duration, peaks: this.waveformPeaks, buffer };
   }
 
@@ -1302,6 +1418,18 @@ export class DspEngine {
       this.grooveCache.set(spec.signature, buffer);
     }
     this.setBuffer(buffer, this.isPlaying || autoPlay);
+
+    // Lazily upgrade generated Groove tracks with real CC0/PD drums + sparse FluidR3_GM studio samples!
+    const prevBuf = buffer;
+    void preloadGrooveSamples(ctx, spec.instrument, spec.drumStyle).then((loadedNew) => {
+      if (!loadedNew || this.ctx !== ctx) return;
+      const upgraded = synthesizeGrooveBuffer(ctx, spec);
+      this.grooveCache.set(spec.signature, upgraded);
+      if (this.currentBuffer === prevBuf) {
+        this.setBuffer(upgraded, this.isPlaying);
+      }
+    });
+
     return { duration: buffer.duration, peaks: this.waveformPeaks, buffer };
   }
 
@@ -1553,8 +1681,32 @@ export class DspEngine {
     if (this.rawBypass) {
       src.connect(offline.destination);
     } else {
+      // Exact parity with live PermanentShell safety mastering bus (DC blocker + ceiling limiter + C2 shaper)
+      const dcBlocker = offline.createBiquadFilter();
+      dcBlocker.type = "highpass";
+      dcBlocker.frequency.value = 15;
+      dcBlocker.Q.value = Math.SQRT1_2;
+
+      const ceilingLimiter = offline.createDynamicsCompressor();
+      ceilingLimiter.threshold.value = -4.5;
+      ceilingLimiter.knee.value = 4.0;
+      ceilingLimiter.ratio.value = 16;
+      ceilingLimiter.attack.value = 0.003;
+      ceilingLimiter.release.value = 0.09;
+
+      const ceilingShaper = offline.createWaveShaper();
+      ceilingShaper.curve = this.curves.safetyCurve;
+      ceilingShaper.oversample = "2x";
+
+      const masterGain = offline.createGain();
+      masterGain.gain.value = 0.76;
+
       src.connect(chain.input);
-      chain.output.connect(offline.destination);
+      chain.output.connect(dcBlocker);
+      dcBlocker.connect(ceilingLimiter);
+      ceilingLimiter.connect(ceilingShaper);
+      ceilingShaper.connect(masterGain);
+      masterGain.connect(offline.destination);
     }
     src.start(0);
     return encodeWav16(await offline.startRendering());

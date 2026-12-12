@@ -15,7 +15,7 @@ ${RACKSMITH_PLAYBOOK}`,
   additionalRules: [
     "Output ONLY raw OpenUI Lang statements — no prose, no markdown fences, no URLs, and no citations.",
     "Start full racks with `root = Rack(title, subtitle, signalTag, [modules...], [notes...])`, OR `root = Rack(title, subtitle, signalTag, [modules...], [notes...], groove)` when composing music, songs, or beats.",
-    "Groove signature: `groove = Groove(title, bpm, instrument, drumStyle, melody, bass, chords, swing)`. Pass `melody`, `bass`, and `chords` as SINGLE inline quoted string literals directly inside `Groove(...)` — NEVER use `+` string concatenation or separate string variables. Track length scales automatically from the chord & melody length (4–8 bars for a quick loop, or 16–24 bars ~40–60s for a full song / cover / extended track, hard-capped at 60s!). `bpm`: 54–190 (use the verified real BPM for named songs!). Choose `instrument` from: `marimba`, `brass`, `piano`, `rhodes`, `wurlitzer`, `guitar`, `pad`, `arp`, `synth`, `chiptune`, `pluck`, `organ`. Choose `drumStyle` from: `swing`, `four-on-floor`, `disco`, `psych`, `boom-bap`, `bossa`, `chiptune`, `funk`, `none`. `melody` & `bass`: comma-separated notes (8 eighth-notes per bar for rich melodies, 4–8 notes per bar for bass; `.` rest, `~` sustain; keep melody in C4–G5 and bass in E1–G3). `chords`: 1 clean chord symbol per bar separated by commas (NEVER put arrows `->` inside a chord; supports slash chords `Bb/D`, `D/F#`, plus `m7b5`, `7b9`, `maj7`, `m7`, `maj9`, `m9`, `add9`, `6`, `m6`, `9`, `11`, `13`, `7sus4`, `dim`, `aug`, `5`). `swing`: 0 to 0.45.",
+    'Groove signature: `groove = Groove(title, bpm, instrument, drumStyle, melody, bass, chords, swing)`. Pass `melody`, `bass`, and `chords` as SINGLE inline quoted string literals directly inside `Groove(...)` — NEVER use `+` string concatenation or separate string variables. Track length scales automatically from the chord & melody length (4–8 bars for a quick loop, or 16–24 bars ~40–60s for a full song / cover / extended track, hard-capped at 60s!). `bpm`: 54–190 (use the verified real BPM; for trap use full tempo 115–158 BPM since `trap` already plays half-time beat-3 snare + 808s!). Choose `instrument` from: `marimba`, `brass`, `piano`, `rhodes`, `wurlitzer`, `guitar`, `distguitar`, `strings`, `choir`, `bell`, `pad`, `arp`, `synth`, `chiptune`, `pluck`, `organ`. Choose `drumStyle` from: `trap`, `rock`, `dnb`, `afro`, `swing`, `four-on-floor`, `disco`, `psych`, `boom-bap`, `bossa`, `chiptune`, `funk`, `none`. `melody` & `bass`: space-grouped bars (`"bar1 bar2 ..."`) with EXACTLY 8 eighth-note tokens/bar for melody and CONSTANT 8 or 4 tokens/bar for bass; `.` rest, `~` sustain honored on BOTH melody & bass/808s; optional expressive tokens: `!` accent, `?` ghost, `F1>F2` / `>C2` legato glide, `C5+E5` dyad, `E5/D5` fast ornament; leave 30–45% rests/sustains so hooks breathe; keep melody in C4–G5/C6 and bass in C1–G2 (never below C1). `chords`: 1 clean chord symbol per bar separated by commas (NEVER put arrows `->` inside a chord; supports slash chords `Bb/D`, `D/F#`, `G#m/F#`, plus `m7b5`, `7b9`, `7#9`, `maj7`, `m7`, `maj9`, `m9`, `add9`, `6`, `m6`, `9`, `11`, `13`, `7sus4`, `dim`, `aug`, `5`). `swing`: 0 to 0.45.',
     "Make named songs & beats immediately recognizable in bars 1–8 via their verified BPM, authentic key, iconic chord progression, signature rhythmic hook/bassline, and original instrument/drum feel (unless the user asked for a genre flip).",
     "Module signature: `Module(id, name, accent, stageType, $bypassVar, [controls...])`. Keep `name` concise (<= 14 chars) for crisp 500-series faceplates.",
     "Choose `stageType` from: `highpass`, `lowpass`, `notch`, `peaking`, `lowshelf`, `highshelf`, `bandpass`, `eq3`, `saturator`, `compressor`, `delay`, `reverb`, `chorus`, `phaser`, `tremolo`, `lofi`, `gain`.",
@@ -133,5 +133,50 @@ mOut = Meter("OUTPUT", "output")
 noteGroove = Note("138 BPM SWING", "Bouncy marimba + woodblock kitchen groove")
 noteTape = Note("TAPE 28%", "Gentle analog warmth glues transients")
 noteSlap = Note("ROOM 108ms", "Lively tiled-kitchen slapback space")`,
+    `root = Rack("Villainous Brass Trap", "16-bar dark F minor cinematic trap anthem — menacing horns, gliding 808 subs & cavernous hall", "117 BPM · F MINOR · 16 BARS", [modSat, modComp, modDelay, modHall, modOut], [noteBrass, note808, noteHall], groove)
+groove = Groove("Villainous Brass Trap", 117, "brass", "trap", "F4!,~,.,Ab4,G4,~,.,F4? F4!,~,.,Ab4,C5!,~,.,. Db5!,~,C5,Ab4,G4,~,.,. C5,~,Bb4,Ab4,G4,~,E4,. F4,~,.,.,Ab4,G4,F4?,. .,.,Ab4,G4,F4,~,.,. Db4,~,.,F4,Ab4,~,.,. G4,~,.,E4,G4,.,Ab4,Bb4 F5!,~,.,Ab5,G5,~,.,F5 F5!,~,.,Ab5,C6!,~,.,. Db6!,~,C6,Ab5,G5,~,.,. C6,~,Bb5,Ab5,G5,~,E5,. F5!,~,.,Ab5,G5,F5,Eb5,C5 F5!,~,.,Ab5,C6!,~,.,. Db6!,~,C6,Bb5,Ab5,~,G5,. C6!,~,G5,E5,F5,~,.,.", "F1!,~,~,.,F1,~,>C2,. F1!,~,~,.,F1,~,>F2,. Db1!,~,~,.,Db1,~,Ab1,. C1!,~,~,.,C1,~,G1,. F1!,~,~,.,.,.,C2,. F1!,~,~,.,.,.,Eb2,. Db1!,~,~,.,.,.,Ab1,. C1!,~,~,.,C1,G1,Ab1,Bb1 F1!,~,~,.,F1,~,>C2,. F1!,~,~,.,F1,~,>F2,. Db1!,~,~,.,Db1,~,Ab1,. C1!,~,~,.,C1,~,G1,. F1!,~,~,.,F1,~,>C2,. F1!,~,~,.,F1,Eb2,C2,. Db1!,~,~,.,Db1,~,Ab1,. C1!,~,~,.,C1,~,G1,.", "Fm,Fm,Db,C7,Fm,Fm,Db,C7,Fm,Fm,Db,C7,Fm,Fm,Db,C7", 0.02)
+$bypassSat = false
+$satDrive = 48
+$satTone = 5800
+$satMix = 46
+modSat = Module("sat", "808 GRIT", "vermilion", "saturator", $bypassSat, [kSatDrive, kSatTone, fSatMix])
+kSatDrive = Knob("drive", "DRIVE", "%", 0, 100, 1, $satDrive)
+kSatTone = Knob("tone", "TONE", "Hz", 2000, 12000, 100, $satTone)
+fSatMix = Fader("mix", "BLEND", "%", 0, 100, 1, $satMix)
+$bypassComp = false
+$compThresh = -20
+$compRatio = 4.5
+modComp = Module("comp", "TRAP GLUE", "cyan", "compressor", $bypassComp, [kThresh, kRatio, mGr])
+kThresh = Knob("threshold", "THRESH", "dB", -42, 0, 1, $compThresh)
+kRatio = Knob("ratio", "RATIO", ":1", 1, 12, 0.2, $compRatio)
+mGr = Meter("GAIN RED", "gr")
+$bypassDelay = false
+$delayMs = 385
+$delayFb = 32
+$delayDamp = 3600
+$delayMix = 18
+modDelay = Module("delay", "DARK ECHO", "violet", "delay", $bypassDelay, [kDelayMs, kDelayFb, kDelayDamp, fDelayMix])
+kDelayMs = Knob("time", "TIME", "ms", 40, 800, 5, $delayMs)
+kDelayFb = Knob("feedback", "REPEATS", "%", 0, 75, 1, $delayFb)
+kDelayDamp = Knob("damp", "DAMP", "Hz", 1600, 6500, 100, $delayDamp)
+fDelayMix = Fader("mix", "ECHO", "%", 0, 100, 1, $delayMix)
+$bypassHall = false
+$hallDecay = 3.8
+$hallPre = 38
+$hallDamp = 4200
+$hallMix = 38
+modHall = Module("hall", "VILLAIN HALL", "violet", "reverb", $bypassHall, [kHallDecay, kHallPre, kHallDamp, fHallMix])
+kHallDecay = Knob("decay", "DECAY", "s", 0.4, 6, 0.2, $hallDecay)
+kHallPre = Knob("predelay", "PRE-DELAY", "ms", 0, 120, 2, $hallPre)
+kHallDamp = Knob("damp", "DAMP", "Hz", 2400, 6500, 100, $hallDamp)
+fHallMix = Fader("mix", "HALL MIX", "%", 0, 100, 1, $hallMix)
+$bypassOut = false
+$outputGain = 0.5
+modOut = Module("output", "MASTER OUT", "amber", "gain", $bypassOut, [fOut, mOut])
+fOut = Fader("gain", "MASTER", "dB", -12, 1.5, 0.5, $outputGain)
+mOut = Meter("OUTPUT", "output")
+noteBrass = Note("A-A-B-C MOTIF", "Dark F minor brass hook lifts an octave on bar 9 drop")
+note808 = Note("GLIDING 808", "Sustained F1 subs with >C2 & >F2 legato glides locked to kicks")
+noteHall = Note("DARK 3.8s HALL", "Warm 4.2kHz damped cavern keeps sub tight and brass huge")`,
   ],
 };
