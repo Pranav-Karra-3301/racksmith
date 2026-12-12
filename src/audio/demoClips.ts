@@ -2,6 +2,10 @@ import { synthesizeGrooveBuffer } from "./grooveSynth";
 
 export type DemoClipId =
   | "podcast-mic"
+  | "bohemian-rhapsody"
+  | "billie-jean"
+  | "hotel-california"
+  | "copacabana"
   | "nu-disco-psych"
   | "raw-synth-arp"
   | "arcade-platformer"
@@ -34,6 +38,58 @@ export const DEMO_CLIPS: DemoClipMeta[] = [
       { hz: 60, label: "60Hz HUM", severity: "warn" },
       { hz: 180, label: "180Hz MUD", severity: "warn" },
       { hz: 6500, label: "6.5kHz ESS", severity: "info" },
+    ],
+  },
+  {
+    id: "bohemian-rhapsody",
+    name: "Bohemian Rhapsody — Bb Piano Ballad",
+    shortName: "Bohemian Rhapsody",
+    issueTag: "72 BPM · Bb BALLAD · 53s",
+    description:
+      "16-bar concert grand piano ballad in Bb major with rolling intro arpeggios, Bb7/Ab & Bb/D slash bass inversions, and a rising emotional climax.",
+    durationSec: 53.33,
+    highlightFreqs: [
+      { hz: 260, label: "72 BPM · PIANO", severity: "info" },
+      { hz: 3200, label: "HAMMER SHINE", severity: "warn" },
+    ],
+  },
+  {
+    id: "billie-jean",
+    name: "Billie Jean — F#m Bass & Synth Pocket",
+    shortName: "Billie Jean",
+    issueTag: "117 BPM · F#m FUNK · 41s",
+    description:
+      "20-bar 117 BPM F# minor funk pocket anchored by the iconic pumping bassline, tight kick–snare groove, and glassy G#m/F# synth string stabs.",
+    durationSec: 41.03,
+    highlightFreqs: [
+      { hz: 92, label: "117 BPM · FUNK", severity: "info" },
+      { hz: 2800, label: "SYNTH STABS", severity: "warn" },
+    ],
+  },
+  {
+    id: "hotel-california",
+    name: "Hotel California — Bm Piano Arpeggio",
+    shortName: "Hotel California",
+    issueTag: "75 BPM · Bm BALLAD · 51s",
+    description:
+      "16-bar 75 BPM B minor ballad tracing the iconic Bm–F#7–A–E–G–D–Em–F#7 descending arpeggios into a soaring upper-register chorus.",
+    durationSec: 51.2,
+    highlightFreqs: [
+      { hz: 247, label: "75 BPM · BALLAD", severity: "info" },
+      { hz: 3600, label: "ARPEGGIO AIR", severity: "warn" },
+    ],
+  },
+  {
+    id: "copacabana",
+    name: "Copacabana — Gm Latin-Disco Brass",
+    shortName: "Copacabana",
+    issueTag: "116 BPM · Gm DISCO · 41s",
+    description:
+      "20-bar 116 BPM Latin-disco brass showcase opening with the chromatic Gm9–Gbm9–Fm9 shuttle, octave disco bass, and Am7b5–D7b9 jazz turnaround.",
+    durationSec: 41.38,
+    highlightFreqs: [
+      { hz: 196, label: "116 BPM · BRASS", severity: "info" },
+      { hz: 2400, label: "LATIN BRASS", severity: "warn" },
     ],
   },
   {
@@ -910,7 +966,137 @@ function renderRawSynthArp(sampleRate: number, durationSec: number): [Float32Arr
   return [left, right];
 }
 
+function renderBohemianRhapsody(ctx: BaseAudioContext): AudioBuffer {
+  const introMel =
+    "F4,Bb4,D5,Bb4,F4,Bb4,D5,F5,G4,Bb4,D5,Bb4,G4,Bb4,D5,~,G4,C5,Eb5,C5,G4,C5,Eb5,G5,A4,C5,F5,C5,A4,C5,Eb5,C5";
+  const verseMel =
+    "D5,~,F5,D5,Bb4,~,D5,F5,G5,~,F5,D5,Bb4,~,D5,~,G5,~,Eb5,C5,Eb5,G5,F5,Eb5,F5,~,C5,A4,C5,Eb5,D5,C5";
+  const liftMel =
+    "D5,F5,Bb5,~,Ab5,G5,F5,D5,Ab5,~,F5,D5,Bb4,D5,F5,Ab5,G5,~,Eb5,Bb4,Eb5,G5,Bb5,G5,F5,~,D5,Bb4,D5,F5,G5,F5";
+  const resolveMel =
+    "Eb5,~,C5,G4,C5,Eb5,G5,Eb5,F5,~,Db5,Ab4,Db5,F5,Ab5,F5,A5,~,G5,F5,Eb5,D5,C5,A4,Bb4,~,D5,F5,Bb5,~,~,.";
+  const bass = [
+    "Bb2,F2,Bb2,A2,G2,D2,G2,Bb2,C2,G2,C3,G2,F2,C2,F2,A2",
+    "Bb2,F2,Bb2,A2,G2,D2,G2,Bb2,C2,G2,C3,Eb2,F2,C2,F2,A2",
+    "Bb2,F2,Bb2,F2,Ab2,F2,Ab2,F2,Eb2,Bb2,Eb3,Bb2,D2,F2,Bb2,F2",
+    "C2,G2,C3,G2,Db2,Ab2,Db3,Ab2,F2,C3,F2,Eb2,Bb2,F2,Bb1,~",
+  ].join(",");
+
+  return synthesizeGrooveBuffer(ctx, {
+    signature: "demo:bohemian-rhapsody:v1",
+    title: "Bohemian Rhapsody — Bb Piano Ballad",
+    bpm: 72,
+    instrument: "piano",
+    drumStyle: "none",
+    melody: `${introMel},${verseMel},${liftMel},${resolveMel}`,
+    bass,
+    chords: "Bb,Gm,Cm,F,Bb,Gm,Cm,F,Bb7,Bb7/Ab,Eb,Bb/D,Cm,Db,F7,Bb",
+    swing: 0.03,
+  });
+}
+
+function renderBillieJean(ctx: BaseAudioContext): AudioBuffer {
+  const fSharpBass = "F#2,C#3,B2,C#3,E3,C#3,B2,C#3";
+  const bBass = "B2,F#3,E3,F#3,A3,F#3,E3,F#3";
+  const dBass = "D2,.,D2,A2,D3,A2,F#2,A2";
+  const cSharpBass = "C#2,.,C#2,G#2,C#3,G#2,B2,G#2";
+  const bass = [
+    fSharpBass,
+    fSharpBass,
+    fSharpBass,
+    fSharpBass,
+    fSharpBass,
+    fSharpBass,
+    fSharpBass,
+    fSharpBass,
+    bBass,
+    bBass,
+    fSharpBass,
+    fSharpBass,
+    dBass,
+    dBass,
+    fSharpBass,
+    cSharpBass,
+    fSharpBass,
+    fSharpBass,
+    fSharpBass,
+    fSharpBass,
+  ].join(",");
+
+  const melody = [
+    "C#5,~,.,D#5,~,.,.,.,A4,~,.,B4,~,.,.,.,C#5,~,.,D#5,~,.,.,.,A4,~,.,B4,~,.,.,.",
+    "C#5,~,.,D#5,~,.,F#5,.,E5,~,.,D#5,~,.,B4,.,C#5,~,.,D#5,~,.,A5,.,G#5,~,.,F#5,~,.,.,.",
+    "D5,~,.,F#5,~,.,E5,.,D5,~,.,B4,~,.,.,.,C#5,~,.,D#5,~,.,F#5,.,E5,~,.,D#5,~,.,B4,.",
+    "F#5,~,.,A5,~,.,F#5,.,D5,~,.,F#5,E5,D5,.,C#5,~,.,F#5,~,.,E5,.,G#5,~,.,F#5,E5,C#5,.",
+    "C#5,~,.,D#5,~,.,F#5,.,A5,~,.,G#5,~,.,F#5,.,C#5,~,.,D#5,~,.,F#5,.,E5,~,.,C#5,~,.,.,.",
+  ].join(",");
+
+  return synthesizeGrooveBuffer(ctx, {
+    signature: "demo:billie-jean:v1",
+    title: "Billie Jean — F#m Bass & Synth Pocket",
+    bpm: 117,
+    instrument: "synth",
+    drumStyle: "funk",
+    melody,
+    bass,
+    chords:
+      "F#m,G#m/F#,F#m7,G#m/F#,F#m,G#m/F#,F#m7,G#m/F#,Bm7,Bm7,F#m,G#m/F#,D,D,F#m,C#7,F#m,G#m/F#,F#m7,G#m/F#",
+    swing: 0.02,
+  });
+}
+
+function renderHotelCalifornia(ctx: BaseAudioContext): AudioBuffer {
+  const introArp =
+    "F#4,B4,D5,F#5,D5,B4,F#4,B4,F#4,A#4,C#5,F#5,C#5,A#4,F#4,A#4,E4,A4,C#5,E5,C#5,A4,E4,A4,E4,G#4,B4,E5,B4,G#4,E4,G#4,D4,G4,B4,D5,B4,G4,D4,G4,D4,F#4,A4,D5,A4,F#4,D4,F#4,E4,G4,B4,E5,B4,G4,E4,G4,F#4,A#4,C#5,F#5,E5,D5,C#5,A#4";
+  const chorusLine =
+    "F#5,~,D5,B4,D5,F#5,E5,D5,C#5,~,A#4,F#4,A#4,C#5,D5,C#5,E5,~,C#5,A4,C#5,E5,D5,C#5,B4,~,G#4,E4,G#4,B4,C#5,B4,D5,~,B4,G4,B4,D5,C#5,B4,A4,~,F#4,D4,F#4,A4,B4,A4,G4,B4,E5,~,G5,F#5,E5,D5,C#5,~,A#4,C#5,F#5,~,D5,B4";
+  const bassHalf =
+    "B2,.,F#2,B2,F#2,.,C#3,A#2,A2,.,E2,A2,E2,.,B2,G#2,G2,.,D2,G2,D2,.,A2,F#2,E2,.,B2,G2,F#2,.,C#3,A#2";
+
+  return synthesizeGrooveBuffer(ctx, {
+    signature: "demo:hotel-california:v1",
+    title: "Hotel California — Bm Piano Arpeggio",
+    bpm: 75,
+    instrument: "piano",
+    drumStyle: "none",
+    melody: `${introArp},${chorusLine}`,
+    bass: `${bassHalf},${bassHalf}`,
+    chords: "Bm,F#7,A,E,G,D,Em,F#7,Bm,F#7,A,E,G,D,Em,F#7",
+    swing: 0.03,
+  });
+}
+
+function renderCopacabana(ctx: BaseAudioContext): AudioBuffer {
+  const vampBass = "G2,D2,G3,Gb2,Gb2,Db2,Gb3,F2,F2,C2,F3,Gb2,Gb2,Db2,E2,Gb2";
+  const verseBass =
+    "C2,G2,C3,G2,F2,C2,F3,C2,Bb1,F2,Bb2,F2,Eb2,Bb2,Eb3,Bb2,A1,Eb2,A2,Eb2,D2,A2,D3,C2,G2,D2,G3,F2,D2,A2,D3,F#2";
+  const melody = [
+    "D5,.,F5,G5,.,D5,.,Bb4,Db5,.,E5,Gb5,.,Db5,.,A4,C5,.,Eb5,F5,.,C5,.,Ab4,Db5,.,E5,Gb5,.,E5,.,Db5",
+    "D5,.,F5,A5,.,G5,.,F5,Db5,.,E5,Ab5,.,Gb5,.,E5,C5,.,Eb5,G5,.,F5,.,Eb5,Db5,.,Gb5,Ab5,.,Gb5,.,E5",
+    "G5,~,Eb5,C5,Eb5,G5,Bb5,G5,A5,~,G5,F5,D5,C5,A4,.,F5,~,D5,Bb4,D5,F5,A5,F5,G5,~,F5,Eb5,C5,Bb4,G4,.",
+    "G5,~,Eb5,C5,Eb5,G5,A5,G5,F#5,~,Eb5,D5,C5,A4,F#4,.,G4,Bb4,D5,G5,A5,G5,F5,D5,Eb5,~,D5,C5,A4,D5,F#5,A5",
+    "D5,.,F5,G5,.,Bb5,.,G5,Db5,.,E5,Gb5,.,A5,.,Gb5,C5,.,Eb5,F5,.,Ab5,.,F5,Db5,.,E5,Gb5,.,A5,.,G5",
+  ].join(",");
+
+  return synthesizeGrooveBuffer(ctx, {
+    signature: "demo:copacabana:v1",
+    title: "Copacabana — Gm Latin-Disco Brass",
+    bpm: 116,
+    instrument: "brass",
+    drumStyle: "disco",
+    melody,
+    bass: `${vampBass},${vampBass},${verseBass},${vampBass}`,
+    chords:
+      "Gm9,Gbm9,Fm9,Gbm9,Gm9,Gbm9,Fm9,Gbm9,Cm9,F13,Bbmaj7,Ebmaj7,Am7b5,D7b9,Gm9,D7b9,Gm9,Gbm9,Fm9,Gbm9",
+    swing: 0.06,
+  });
+}
+
 export function synthesizeDemoClip(ctx: BaseAudioContext, clipId: DemoClipId): AudioBuffer {
+  if (clipId === "bohemian-rhapsody") return renderBohemianRhapsody(ctx);
+  if (clipId === "billie-jean") return renderBillieJean(ctx);
+  if (clipId === "hotel-california") return renderHotelCalifornia(ctx);
+  if (clipId === "copacabana") return renderCopacabana(ctx);
   if (clipId === "nu-disco-psych") {
     return renderNuDiscoPsych(ctx);
   }
