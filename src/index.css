@@ -1,4 +1,6 @@
-@import "tailwindcss";
+/* Scan only the app and its entry point so local files cannot change the production CSS. */
+@import "tailwindcss" source(".");
+@source "../index.html";
 
 @layer base {
   :root,
@@ -37,6 +39,12 @@
     --fader-cap-mid: #2b303b;
     --fader-cap-bot: #171a22;
     --fader-line: #f59e0b;
+    /* Shared by the transport and Songbook. Separate small text from solid fills. */
+    --rack-accent: var(--fader-line);
+    --rack-accent-text: var(--rack-accent);
+    --rack-on-accent: var(--well-bg);
+    --rack-scheme: dark;
+    --rack-alert: #ffafa4;
     --radius-panel: 10px;
     --radius-control: 6px;
   }
@@ -109,8 +117,56 @@
     --fader-cap-mid: #e6e3da;
     --fader-cap-bot: #c3bfb4;
     --fader-line: #ff5500;
+    --rack-on-accent: var(--ink-primary);
+    --rack-accent-text: #963400;
+    --rack-scheme: light;
+    --rack-alert: #9a271e;
     --radius-panel: 10px;
     --radius-control: 6px;
+  }
+
+  /* Burn The Chat — OpenUI Buildathon crimson ember poster, cream paper cards & hard ink shadows */
+  [data-skin="burn-the-chat"] {
+    --font-display: "Anton", Impact, "Arial Narrow Bold", sans-serif;
+    --font-sans: "Bricolage Grotesque", "Inter", system-ui, sans-serif;
+
+    --chassis-bg: #e2241b;
+    --chassis-glow: rgba(255, 197, 49, 0.24);
+    --header-bg: #e2241b;
+    --panel-top: #fff3e1;
+    --panel-mid: #fff3e1;
+    --panel-bot: #f6e2c3;
+    --panel-border: #140d0a;
+    --panel-bevel-hi: rgba(255, 255, 255, 0.9);
+    --panel-bevel-lo: rgba(20, 13, 10, 0.2);
+    --panel-grain: transparent;
+    --well-bg: #f6e2c3;
+    --well-bg-2: #ecd2ad;
+    --well-border: #140d0a;
+    --btn-top: #fff3e1;
+    --btn-bot: #f6e2c3;
+    --btn-border: #140d0a;
+    --chip-bg: #fff3e1;
+    --chip-border: #140d0a;
+    --ink-primary: #140d0a;
+    --ink-secondary: #2a1a14;
+    --ink-muted: #5b4a42;
+    --screen-bg: #140d0a;
+    --screen-border: #140d0a;
+    --screw-hi: #ffc531;
+    --screw-lo: #140d0a;
+    --fader-slot: #140d0a;
+    --fader-cap-top: #fff06a;
+    --fader-cap-mid: #ffc531;
+    --fader-cap-bot: #f2a90f;
+    --fader-line: #140d0a;
+    --rack-accent: #ffc531;
+    --rack-accent-text: #a2170e;
+    --rack-on-accent: var(--ink-primary);
+    --rack-scheme: light;
+    --rack-alert: #a2170e;
+    --radius-panel: 16px;
+    --radius-control: 10px;
   }
 
   /* Vintage Tape — 1974 Neve / Studer brushed bronze & tungsten amber studio console */
@@ -147,6 +203,12 @@
     --fader-line: #ffbe55;
     --radius-panel: 8px;
     --radius-control: 5px;
+  }
+
+  [data-skin="wsz"] {
+    --rack-accent: var(--wsz-accent);
+    --rack-on-accent: var(--wsz-on-accent);
+    --rack-alert: var(--ink-primary);
   }
 
   * {
@@ -200,11 +262,96 @@
   border-color: var(--panel-border);
 }
 
-/* Top Deck dynamically scales on large/ultrawide monitors so nothing looks cramped or dwarfed */
+/* Keep labels and controls usable even when a short screen needs to scroll. */
+.studio-chassis main {
+  overflow-y: auto;
+}
+
+[data-tour="rack-bay"] {
+  min-height: 380px;
+}
+.rack-container {
+  container-type: inline-size;
+}
+.rack-module-strip {
+  scroll-padding-inline: 10px;
+  overscroll-behavior-x: contain;
+}
+.rack-module-strip [data-rack-module] {
+  min-width: 230px;
+}
+.rack-module-strip[data-wide="true"] [data-rack-module] {
+  min-width: 260px;
+}
+
 @media (min-width: 1024px) {
   .studio-top-deck {
-    height: clamp(224px, 31vh, 352px);
+    height: clamp(204px, 31vh, 352px);
   }
+}
+@media (min-width: 1024px) and (max-height: 800px) {
+  .studio-top-deck {
+    height: 190px;
+  }
+}
+@media (max-width: 1023px) {
+  [data-tour="rack-bay"] {
+    flex: none;
+    height: clamp(423px, 56svh, 544px);
+  }
+  [data-tour="transport"] .rack-well {
+    flex: 0 0 104px;
+  }
+  [data-tour="transport"] .rack-well > button {
+    min-height: 28px;
+  }
+}
+
+@container (max-width: 590px) {
+  .rack-module-strip {
+    scroll-snap-type: x mandatory;
+  }
+  .rack-module-strip [data-rack-module] {
+    flex: 0 0 calc(100% - 12px);
+    scroll-snap-align: start;
+  }
+}
+
+/* On small, short phones reserve space for the first effect header and its
+   enable switch. Leave two complete, scrollable audio rows in reach. */
+@media (max-width: 639px) and (max-height: 775px) {
+  .studio-chassis main {
+    padding: 6px;
+    gap: 5px;
+  }
+  .studio-top-deck,
+  [data-tour="prompt-console"] {
+    padding: 5px;
+  }
+  .studio-top-deck > div {
+    row-gap: 5px;
+  }
+  [data-tour="transport"] {
+    row-gap: 4px;
+  }
+  [data-tour="transport"] .rack-well {
+    flex-basis: 68px;
+    padding-block: 3px;
+  }
+  [data-tour="spectrum"] > .rack-screen {
+    min-height: 124px;
+  }
+  [data-tour="prompt-console"],
+  [data-tour="prompt-console"] > form {
+    row-gap: 4px;
+  }
+  [data-tour="prompt-console"] form button {
+    padding-inline: 6px;
+  }
+}
+[data-skin="wsz"] [data-tour="prompt-console"] input::placeholder {
+  color: var(--ink-muted);
+  opacity: 1;
 }
 
 /* Machined brushed-aluminum hardware faceplate with subtle horizontal grain & physical depth */
@@ -268,6 +415,16 @@
     inset 0 0 0 1px rgba(255, 255, 255, 0.035);
 }
 
+[data-tour="transport"] .rack-well {
+  scrollbar-width: thin;
+  scrollbar-color: var(--panel-border) var(--well-bg);
+}
+[data-tour="transport"] .rack-well::-webkit-scrollbar {
+  display: block;
+}
+[data-tour="transport"] .rack-well > * {
+  flex-shrink: 0;
+}
 [data-skin="te-silver"] .rack-well {
   box-shadow:
     inset 0 1px 3px rgba(0, 0, 0, 0.16),
@@ -327,6 +484,83 @@
   box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.55);
 }
 
+.transport-play svg {
+  color: var(--rack-accent-text);
+}
+
+.hw-button.transport-play[data-highlight="true"] {
+  border-color: var(--rack-accent);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--rack-accent) 24%, var(--panel-top)),
+    color-mix(in srgb, var(--rack-accent) 10%, var(--panel-bot))
+  );
+}
+
+:is([data-skin="te-silver"], [data-skin="burn-the-chat"])
+  .hw-button.transport-play[data-highlight="true"] {
+  color: var(--rack-on-accent);
+  background: var(--rack-accent);
+  border-color: var(--ink-primary);
+}
+
+:is([data-skin="te-silver"], [data-skin="burn-the-chat"])
+  .transport-play[data-highlight="true"]
+  svg {
+  color: currentColor;
+}
+
+.transport-monitor::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--rack-accent);
+  box-shadow:
+    0 0 0 1px var(--panel-bevel-lo),
+    0 0 7px color-mix(in srgb, var(--rack-accent) 45%, transparent);
+}
+
+.hw-button.transport-monitor[aria-pressed="false"] {
+  background: var(--well-bg);
+  border-color: var(--rack-alert);
+  color: var(--rack-alert);
+  box-shadow: inset 0 1px 4px var(--panel-bevel-lo);
+}
+
+.transport-monitor[aria-pressed="false"]::before {
+  background: transparent;
+  border: 1.5px solid currentColor;
+  box-shadow: none;
+}
+
+:is(.transport-play, .transport-monitor):focus-visible {
+  outline: 2px solid var(--rack-accent-text);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .hw-button:is(.transport-play, .transport-monitor):hover {
+    border-color: var(--rack-accent-text);
+  }
+}
+
+[data-skin="burn-the-chat"] .transport-monitor::before,
+[data-skin="te-silver"] .transport-monitor::before {
+  box-shadow: 0 0 0 1px var(--rack-accent-text);
+}
+
+[data-skin="burn-the-chat"] .hw-button.transport-monitor[aria-pressed="false"] {
+  background: var(--rack-alert);
+  color: var(--panel-top);
+  border-color: var(--ink-primary);
+  box-shadow: 2.5px 2.5px 0 var(--ink-primary);
+}
+
+[data-skin="burn-the-chat"] .transport-monitor[aria-pressed="false"]::before {
+  box-shadow: none;
+}
+
 .hw-chip {
   background-color: var(--chip-bg);
   border-color: var(--chip-border);
@@ -357,69 +591,92 @@
   container-type: size;
 }
 
+/* Reserve the labels, readouts and row gaps first. Size the controls from
+   what remains, including the two-row EQ and three knobs beside a fader. */
 .hw-scope-box {
-  height: clamp(32px, 27cqh, 196px);
+  height: clamp(30px, 23cqh, 196px);
 }
 
+.hw-knob-hero,
+.hw-knob-grid,
+.hw-knob-stack {
+  aspect-ratio: 1;
+  flex-shrink: 0;
+}
 .hw-knob-hero {
   width: clamp(50px, min(40cqh, 38cqw), 156px);
-  height: clamp(50px, min(40cqh, 38cqw), 156px);
 }
-
 .hw-knob-grid {
-  width: clamp(34px, min(20cqh, 27cqw), 114px);
-  height: clamp(34px, min(20cqh, 27cqw), 114px);
+  width: clamp(28px, min(38cqh - 54px, 20cqh, 27cqw), 114px);
 }
-
 .hw-knob-stack {
-  width: clamp(24px, min(11cqh, 24cqw), 68px);
-  height: clamp(24px, min(11cqh, 24cqw), 68px);
+  width: clamp(30px, min(19cqh, 18cqw), 68px);
+}
+.hw-control-label,
+.hw-control-readout {
+  font-size: 11px;
+  line-height: 13px;
+}
+.hw-control-readout {
+  white-space: nowrap;
 }
 
-.hw-fader-hero {
-  height: clamp(72px, 46cqh, 285px);
+.hw-knob-stack-list .hw-knob-control {
+  display: grid;
+  width: 100%;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 4px;
+  row-gap: 1px;
+  justify-items: start;
 }
-
-.hw-fader-grid {
-  height: clamp(56px, 32cqh, 200px);
+.hw-knob-stack-list .hw-knob-stack {
+  grid-row: 1 / span 2;
 }
-
+.hw-knob-stack-list .hw-control-label {
+  letter-spacing: 0.025em;
+}
+.hw-knob-stack-list .hw-control-label,
+.hw-knob-stack-list .hw-control-readout {
+  margin-top: 0;
+  max-width: 100%;
+  align-self: end;
+}
+.hw-knob-stack-list .hw-control-readout {
+  align-self: start;
+  padding-inline: 3px;
+}
+.hw-fader-hero,
 .hw-meter-hero {
   height: clamp(72px, 46cqh, 285px);
 }
-
+.hw-fader-grid {
+  height: clamp(48px, min(38cqh - 52px, 32cqh), 200px);
+}
 .hw-meter-grid {
-  height: clamp(48px, 26cqh, 148px);
+  height: clamp(44px, min(38cqh - 50px, 26cqh), 148px);
+  padding-block: 3px;
 }
-
+.hw-meter-grid .hw-led-column {
+  gap: 1px;
+}
+.hw-led-column > div {
+  min-height: 0;
+}
 .hw-vu-dial {
-  width: clamp(124px, 74cqw, 300px);
-  height: clamp(40px, 21cqh, 134px);
+  width: clamp(94px, 56cqw, 300px);
+  height: clamp(30px, min(38cqh - 54px, 21cqh), 134px);
 }
-
-.hw-control-label {
-  font-size: clamp(7.5px, 2.3cqmin, 10.5px);
-}
-
-.hw-control-readout {
-  font-size: clamp(8.5px, 2.6cqmin, 11.5px);
-}
-
-/* Compact 720p laptop viewport guard so 4-knob grids & VU meters never clip at <= 235px height */
-@container (max-height: 235px) {
+@container (max-height: 245px) {
   .hw-scope-box {
-    height: clamp(26px, 21cqh, 44px);
+    height: clamp(28px, 18cqh, 44px);
   }
-  .hw-knob-grid {
-    width: clamp(28px, min(16cqh, 24cqw), 44px);
-    height: clamp(28px, min(16cqh, 24cqw), 44px);
+  .hw-control-deck {
+    margin-top: 3px;
+    padding-block: 3px;
+    row-gap: 3px;
   }
-  .hw-knob-stack {
-    width: clamp(20px, min(9.5cqh, 20cqw), 32px);
-    height: clamp(20px, min(9.5cqh, 20cqw), 32px);
-  }
-  .hw-vu-dial {
-    height: clamp(32px, 18cqh, 44px);
+  .hw-control-label {
+    margin-top: 1px;
   }
 }
 
@@ -609,143 +866,162 @@
 }
 
 /* -------------------------------------------------------------------------- */
-/*  Maximalist Winamp 2.x (.wsz) Bitmap Chrome Runtime                        */
+/*  Winamp artwork and controls                                              */
 /* -------------------------------------------------------------------------- */
 
 .wsz-pixel {
   image-rendering: pixelated;
 }
 
-/* Authentic 3-piece pixelated titlebar.bmp strip across module headers */
-.wsz-titlebar-strip {
+/* One unbroken banner. Pixel art scenes stay at native scale, while shallow
+   wordmarks can use the extra width available on larger racks. */
+.wsz-rack-header {
   display: flex;
-  align-items: stretch;
-  height: 18px;
-  width: 100%;
-  overflow: hidden;
-  image-rendering: pixelated;
-  border-bottom: 1px solid var(--panel-border);
+  min-height: 64px;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(10px, 3.5cqw, 28px);
+  padding: 2px 10px;
 }
-
-.wsz-titlebar-cap-left {
-  width: 32px;
-  flex-shrink: 0;
-  background-image: var(--wsz-titlebar-left, none);
-  background-size: 100% 100%;
-  background-repeat: no-repeat;
-  image-rendering: pixelated;
-}
-
-.wsz-titlebar-mid {
-  flex: 1;
+.wsz-title-art {
+  flex: 0 1 auto;
   min-width: 0;
-  background-image: var(--wsz-titlebar-center, none);
-  background-size: auto 100%;
-  background-repeat: repeat-x;
-  image-rendering: pixelated;
+  width: min(412px, 56cqw);
+  height: auto;
+  object-fit: contain;
+}
+.wsz-title-art[data-illustrated="true"] {
+  width: 275px;
+}
+.wsz-rack-caption {
+  max-width: 40cqw;
+}
+.wsz-rack-caption h2 {
+  font-size: 16px;
+  line-height: 22px;
+}
+.wsz-rack-caption span {
+  font-size: 11px;
+  line-height: 16px;
+}
+.wsz-rack-header .rack-header-actions {
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: end;
+  max-width: 36cqw;
+}
+@container (max-width: 720px) {
+  .wsz-rack-header .rack-header-actions > div > span:last-child {
+    display: none;
+  }
+}
+@container (max-width: 590px) {
+  .wsz-rack-header {
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    padding: 5px 6px;
+  }
+  .wsz-title-art {
+    width: 275px;
+    max-width: 100%;
+    flex: none;
+  }
+  .wsz-rack-caption {
+    width: 100%;
+    max-width: 100%;
+    text-align: center;
+  }
+  .wsz-rack-caption h2 {
+    font-size: 14px;
+    line-height: 18px;
+  }
+  .wsz-rack-caption span {
+    display: none;
+  }
+  .wsz-rack-header .rack-header-actions {
+    max-width: 100%;
+    justify-content: center;
+  }
+  .wsz-rack-header .rack-header-actions:has(button) > div {
+    display: none;
+  }
 }
 
-.wsz-titlebar-cap-right {
-  width: 32px;
-  flex-shrink: 0;
-  background-image: var(--wsz-titlebar-right, none);
-  background-size: 100% 100%;
-  background-repeat: no-repeat;
-  image-rendering: pixelated;
-}
-
-/* Custom decoded Win32 .cur / RIFF ACON cursors when a .wsz skin provides them */
 [data-skin="wsz"] .studio-chassis {
   cursor: var(--wsz-cursor-normal, auto);
-  background-color: var(--chassis-bg);
-  background-image:
-    linear-gradient(
-      180deg,
-      var(--wsz-scrim, rgba(0, 0, 0, 0.72)),
-      var(--wsz-scrim, rgba(0, 0, 0, 0.72))
-    ),
-    var(--wsz-main-bg, none);
-  background-size:
-    auto,
-    275px 116px;
-  background-repeat: repeat;
-  image-rendering: pixelated;
 }
-
 [data-skin="wsz"] button,
 [data-skin="wsz"] a,
 [data-skin="wsz"] [role="button"] {
   cursor: var(--wsz-cursor-pointer, pointer);
 }
-
 [data-skin="wsz"] [role="slider"] {
   cursor: var(--wsz-cursor-slider, ns-resize);
 }
-
-[data-skin="wsz"] .wsz-titlebar-strip,
-[data-skin="wsz"] .studio-header {
+[data-skin="wsz"] .wsz-title-art {
   cursor: var(--wsz-cursor-titlebar, default);
 }
-
-/* Top studio header adopts real titlebar.bmp chrome + readable pill scrim */
-[data-skin="wsz"] .studio-header {
-  background-color: var(--header-bg);
-  background-image:
-    linear-gradient(
-      180deg,
-      var(--wsz-scrim, rgba(0, 0, 0, 0.62)),
-      var(--wsz-scrim, rgba(0, 0, 0, 0.72))
-    ),
-    var(--wsz-titlebar-center, none);
-  background-size:
-    auto,
-    auto 100%;
-  background-repeat: repeat-x;
-  image-rendering: pixelated;
-  box-shadow:
-    inset 0 1px 0 var(--panel-bevel-hi),
-    inset 0 -1px 0 var(--panel-bevel-lo);
-}
-
-/* Maximalist 9-slice pledit.bmp frame borders + eqmain.bmp textured faceplates */
 [data-skin="wsz"] .rack-faceplate {
-  border-radius: 2px;
-  border-width: 5px;
-  border-style: solid;
-  border-color: var(--panel-border);
-  border-image-source: var(--wsz-border-img, none);
-  border-image-slice: 20 14 14 14;
-  border-image-repeat: round;
-  background-color: var(--panel-mid);
-  background-image:
-    linear-gradient(
-      180deg,
-      var(--wsz-scrim, rgba(0, 0, 0, 0.68)) 0%,
-      var(--wsz-scrim, rgba(0, 0, 0, 0.78)) 100%
-    ),
-    var(--wsz-eq-bg, var(--wsz-panel-tile, none));
-  background-size:
-    auto,
-    100% 100%;
-  background-position: center;
+  background-image: linear-gradient(
+    180deg,
+    var(--panel-top),
+    var(--panel-mid) 28%,
+    var(--panel-bot)
+  );
   box-shadow:
-    inset 1.5px 1.5px 0 var(--panel-bevel-hi),
-    inset -1.5px -1.5px 0 var(--panel-bevel-lo),
-    0 8px 18px rgba(0, 0, 0, 0.65);
+    inset 0 1px var(--panel-bevel-hi),
+    inset 0 -1px var(--panel-bevel-lo);
 }
-
-/* Keep top deck & prompt bar crisp with tiled panel texture (no distorted stretching on wide bars) */
-[data-skin="wsz"] .studio-top-deck,
-[data-skin="wsz"] .wsz-tiled-panel {
-  background-image:
-    linear-gradient(
-      180deg,
-      var(--wsz-scrim, rgba(0, 0, 0, 0.72)) 0%,
-      var(--wsz-scrim, rgba(0, 0, 0, 0.8)) 100%
-    ),
-    var(--wsz-panel-tile, var(--wsz-main-bg, none));
-  background-size: auto, auto;
-  background-repeat: repeat;
+[data-skin="wsz"] .hw-control-deck {
+  background: none;
+  border-top-color: transparent;
+}
+.wsz-module-header {
+  height: 42px;
+}
+.wsz-module-name {
+  color: var(--wsz-accent);
+  font-size: 12px;
+  font-weight: 750;
+  letter-spacing: 0.045em;
+}
+.wsz-module-header .hw-text-muted {
+  font-size: 9px;
+}
+.wsz-module-header button {
+  min-height: 26px;
+  font-size: 11px;
+}
+.wsz-switch {
+  background: var(--chip-bg);
+  color: var(--ink-primary);
+  border: 1px solid var(--wsz-accent);
+  border-radius: 3px;
+  min-width: 50px;
+}
+.wsz-switch[aria-checked="true"] {
+  background: var(--wsz-accent);
+  color: var(--wsz-on-accent);
+}
+.wsz-switch-light {
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  width: 8px;
+  height: 8px;
+}
+.wsz-switch[aria-checked="true"] .wsz-switch-light {
+  background-color: currentColor;
+}
+.wsz-switch:hover {
+  box-shadow: 0 0 0 1px var(--wsz-accent);
+}
+[data-skin="wsz"] .studio-chassis :is(button, a, [role="slider"]):focus-visible {
+  outline: 2px solid var(--wsz-accent);
+  outline-offset: 2px;
+}
+[data-skin="wsz"] .hw-control-readout {
+  color: var(--ink-primary);
 }
 
 /* Crisp retro Winamp bevel on buttons & CRT scanlines on screens */
@@ -754,12 +1030,6 @@
   box-shadow:
     inset 1.5px 1.5px 0 var(--panel-bevel-hi),
     inset -1.5px -1.5px 0 var(--panel-bevel-lo);
-}
-
-[data-skin="wsz"] .hw-button:active {
-  box-shadow:
-    inset 1.5px 1.5px 0 var(--panel-bevel-lo),
-    inset -1px -1px 0 var(--panel-bevel-hi);
 }
 
 [data-skin="wsz"] .rack-well {
@@ -788,10 +1058,166 @@
     linear-gradient(158deg, rgba(255, 255, 255, 0.04) 0%, transparent 38%);
 }
 
-/* Always insulate the Skin Browser modal from wild border-image / BMP chrome overrides */
-[data-skin="wsz"] .skin-browser-modal {
-  border-image: none;
-  border-width: 1px;
-  background-image: none;
-  image-rendering: auto;
+/* -------------------------------------------------------------------------- */
+/*  Burn The Chat — Neo-Brutalist Comic Poster & Cartoon Flame Theme          */
+/* -------------------------------------------------------------------------- */
+
+[data-skin="burn-the-chat"] .studio-chassis {
+  background-color: #e2241b;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 360 44' preserveAspectRatio='none'%3E%3Cpath d='M0 44 L0 26 Q14 10 26 24 Q38 4 54 22 Q70 8 86 24 Q102 6 118 22 Q134 10 150 24 Q168 4 184 22 Q200 10 218 24 Q234 6 250 22 Q266 10 284 24 Q300 4 316 22 Q334 10 348 24 Q354 16 360 22 L360 44 Z' fill='%23fff06a' opacity='0.52'/%3E%3Cpath d='M0 44 L0 30 Q18 16 34 28 Q50 12 68 28 Q86 14 104 28 Q122 10 140 28 Q160 16 178 28 Q196 12 214 28 Q232 16 250 28 Q270 10 288 28 Q308 16 326 28 Q344 14 360 28 L360 44 Z' fill='%23ffc531' opacity='0.7'/%3E%3Cpath d='M0 44 L0 35 Q20 22 40 34 Q62 20 84 34 Q108 22 130 34 Q154 20 176 34 Q198 22 222 34 Q246 20 268 34 Q292 22 316 34 Q338 22 360 34 L360 44 Z' fill='%23ff4d1c' opacity='0.82'/%3E%3C/svg%3E"),
+    radial-gradient(circle at 12% 18%, rgba(255, 240, 106, 0.72) 0 1.5px, transparent 2px),
+    radial-gradient(circle at 86% 24%, rgba(255, 197, 49, 0.75) 0 1.5px, transparent 2px),
+    radial-gradient(circle at 68% 72%, rgba(255, 240, 106, 0.65) 0 1.5px, transparent 2px),
+    radial-gradient(circle at 24% 84%, rgba(255, 197, 49, 0.65) 0 1.5px, transparent 2px),
+    linear-gradient(180deg, #e2241b 0%, #cf1e16 58%, #a8150f 100%);
+  background-size:
+    360px 34px,
+    100% 100%,
+    100% 100%,
+    100% 100%,
+    100% 100%,
+    100% 100%;
+  background-position:
+    bottom center,
+    0 0,
+    0 0,
+    0 0,
+    0 0,
+    0 0;
+  background-repeat: repeat-x, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+}
+
+[data-skin="burn-the-chat"] .studio-header {
+  background-color: #e2241b;
+  border-bottom: 2px solid #140d0a;
+  box-shadow: 0 3px 0 #140d0a;
+}
+
+[data-skin="burn-the-chat"] .rack-faceplate {
+  background-image: linear-gradient(180deg, #fff3e1 0%, #fff3e1 72%, #f6e2c3 100%);
+  border-width: 2px;
+  border-color: #140d0a;
+  border-radius: 16px;
+  box-shadow: 4px 4px 0 #140d0a;
+}
+
+[data-skin="burn-the-chat"] .rack-well {
+  background: #f6e2c3;
+  border-width: 1.5px;
+  border-color: #140d0a;
+  border-radius: 10px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+
+[data-skin="burn-the-chat"] .rack-screen {
+  background-color: #140d0a;
+  border-width: 2px;
+  border-color: #140d0a;
+  border-radius: 10px;
+  box-shadow: 2px 2px 0 rgba(20, 13, 10, 0.25);
+}
+
+[data-skin="burn-the-chat"] .hw-button {
+  background: #fff3e1;
+  border-width: 2px;
+  border-color: #140d0a;
+  border-radius: 10px;
+  color: #140d0a;
+  box-shadow: 2.5px 2.5px 0 #140d0a;
+  transition:
+    transform 80ms ease,
+    box-shadow 80ms ease;
+}
+
+[data-skin="burn-the-chat"] .hw-button:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: 3.5px 3.5px 0 #140d0a;
+}
+
+/* Prevent browser faux-bold on Anton (which only ships a crisp 400 display weight) */
+[data-skin="burn-the-chat"] .font-display {
+  font-weight: 400;
+  letter-spacing: 0.04em;
+}
+
+[data-skin="burn-the-chat"] .hw-button:active {
+  filter: none;
+  transform: translate(2px, 2px);
+  box-shadow: 0.5px 0.5px 0 #140d0a;
+}
+
+[data-skin="wsz"] .hw-button:active {
+  box-shadow:
+    inset 1.5px 1.5px 0 var(--panel-bevel-lo),
+    inset -1px -1px 0 var(--panel-bevel-hi);
+}
+
+[data-skin="burn-the-chat"] .btc-cta-gold {
+  background: #ffc531;
+  border: 2px solid #140d0a;
+  border-radius: 10px;
+  color: #140d0a;
+  box-shadow: 3px 3px 0 #140d0a;
+  transition:
+    transform 80ms ease,
+    box-shadow 80ms ease;
+}
+
+[data-skin="burn-the-chat"] .btc-cta-gold:hover {
+  background: #ffcf4d;
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0 #140d0a;
+}
+
+[data-skin="burn-the-chat"] .btc-cta-gold:active {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0 #140d0a;
+}
+
+[data-skin="burn-the-chat"] .hw-chip {
+  background-color: #fff3e1;
+  border-width: 1.5px;
+  border-color: #140d0a;
+  color: #140d0a;
+  box-shadow: 1.5px 1.5px 0 #140d0a;
+}
+
+[data-skin="burn-the-chat"] .hw-control-deck {
+  background: linear-gradient(180deg, rgba(20, 13, 10, 0.04) 0%, transparent 100%);
+  border-top: 1.5px dashed rgba(20, 13, 10, 0.24);
+}
+
+[data-skin="burn-the-chat"] .hw-knob-shadow {
+  filter: drop-shadow(2px 2px 0 #140d0a);
+}
+
+[data-skin="burn-the-chat"] .fader-cap {
+  background: linear-gradient(180deg, #fff06a 0%, #ffc531 55%, #f0a80e 100%);
+  border-width: 2px;
+  border-color: #140d0a;
+  border-radius: 6px;
+  box-shadow: 2px 2px 0 #140d0a;
+}
+
+/* Burn The Chat track-card colored module headers (01 Renderer Gold, 02 App Flame, 03 Wildcard Blue) */
+.btc-track-title {
+  font-family: var(--font-display);
+  font-weight: 400;
+  color: #fff3e1;
+  letter-spacing: 0.04em;
+  text-shadow:
+    1.5px 1.5px 0 #140d0a,
+    -1px -1px 0 #140d0a,
+    1px -1px 0 #140d0a,
+    -1px 1px 0 #140d0a;
+}
+
+/* Keep Skin Browser modal cream-paper readable when Burn The Chat crimson chassis is active */
+[data-skin="burn-the-chat"] .skin-browser-modal {
+  border-width: 2px;
+  border-color: #140d0a;
+  border-radius: 18px;
+  box-shadow: 6px 6px 0 #140d0a;
+  --chassis-bg: #fff3e1;
 }

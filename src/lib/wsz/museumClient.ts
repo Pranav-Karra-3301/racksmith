@@ -203,20 +203,29 @@ function clampCount(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, Math.floor(value)));
 }
 
-export async function fetchPopularMuseumSkins(
-  first = 24,
-  offset = 0,
-  signal?: AbortSignal,
-): Promise<MuseumSkinItem[]> {
-  const data = await postMuseumGraphQL<{ skins?: { nodes?: unknown } }>(
-    POPULAR_MUSEUM_QUERY,
-    {
-      first: clampCount(first, 1, 100),
-      offset: clampCount(offset, 0, 100_000),
-    },
-    signal,
-  );
-  return dedupeMuseumNodes(data.skins?.nodes);
+/** Keep the server count separate from the usable, unique results. A full
+ * page can contain duplicates or invalid entries and still have a next page. */
+export async function fetchMuseumPage(query: string, first = 24, offset = 0, signal?: AbortSignal) {
+  const trimmed = query.trim();
+  const page = {
+    first: clampCount(first, 1, 100),
+    offset: clampCount(offset, 0, 100_000),
+  };
+  const nodes = trimmed
+    ? (
+        await postMuseumGraphQL<{ search_classic_skins?: unknown }>(
+          SEARCH_MUSEUM_QUERY,
+          { ...page, query: trimmed },
+          signal,
+        )
+      ).search_classic_skins
+    : (await postMuseumGraphQL<{ skins?: { nodes?: unknown } }>(POPULAR_MUSEUM_QUERY, page, signal))
+        .skins?.nodes;
+  return { items: dedupeMuseumNodes(nodes), rawCount: Array.isArray(nodes) ? nodes.length : 0 };
+}
+
+export async function fetchPopularMuseumSkins(first = 24, offset = 0, signal?: AbortSignal) {
+  return (await fetchMuseumPage("", first, offset, signal)).items;
 }
 
 export async function searchMuseumSkins(
@@ -224,20 +233,9 @@ export async function searchMuseumSkins(
   first = 24,
   offset = 0,
   signal?: AbortSignal,
-): Promise<MuseumSkinItem[]> {
-  const trimmed = query.trim();
-  if (!trimmed) return [];
-
-  const data = await postMuseumGraphQL<{ search_classic_skins?: unknown }>(
-    SEARCH_MUSEUM_QUERY,
-    {
-      query: trimmed,
-      first: clampCount(first, 1, 100),
-      offset: clampCount(offset, 0, 100_000),
-    },
-    signal,
-  );
-  return dedupeMuseumNodes(data.search_classic_skins);
+) {
+  if (!query.trim()) return [];
+  return (await fetchMuseumPage(query, first, offset, signal)).items;
 }
 
 export async function fetchMuseumSkinMeta(
@@ -255,15 +253,18 @@ export async function fetchMuseumSkinMeta(
   return normalizeMuseumNode(data.fetch_skin_by_md5);
 }
 
-export async function fetchRandomMuseumSkin(signal?: AbortSignal): Promise<MuseumSkinItem | null> {
+export async function fetchRandomMuseumSkin(
+  signal?: AbortSignal,
+  excluded: ReadonlySet<string> = new Set(),
+): Promise<MuseumSkinItem | null> {
   const offset = Math.floor(Math.random() * 1201);
-  let items = await fetchPopularMuseumSkins(12, offset, signal);
-  if (items.length === 0 && offset > 0) {
-    items = await fetchPopularMuseumSkins(12, 0, signal);
+  for (const page of [offset, offset === 0 ? 12 : 0]) {
+    signal?.throwIfAborted();
+    const batch = await fetchPopularMuseumSkins(12, page, signal);
+    const candidates = batch.filter((item) => !excluded.has(item.md5));
+    if (candidates.length) return candidates[Math.floor(Math.random() * candidates.length)] ?? null;
   }
-  if (items.length === 0) return null;
-  const pickIndex = Math.floor(Math.random() * items.length);
-  return items[pickIndex] ?? items[0] ?? null;
+  return null;
 }
 
 export function isZipArchiveBytes(bytes: Uint8Array): boolean {

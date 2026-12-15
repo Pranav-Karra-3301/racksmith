@@ -2,13 +2,9 @@ import { createLibrary, defineComponent, reactive, useStateField } from "@openui
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { z } from "zod/v4";
 import { dspEngine } from "../audio/dspEngine";
-import {
-  type CompiledGraphSpec,
-  type DspStageType,
-  evaluateCompiledTransferCurveDb,
-} from "../audio/graphCompiler";
+import type { DspStageType } from "../audio/graphCompiler";
+import { comparisonLevelLabel } from "../audio/levelMatch";
 import { ModuleScope } from "../components/ModuleScope";
-import { WszBitmapText } from "../components/WszBitmapText";
 import {
   ACCENT_TOKENS,
   type ModuleAccent,
@@ -30,6 +26,22 @@ import {
 import type { SkinCanvasPalette } from "./skins";
 
 type MeterSource = "input" | "output" | "gr" | "hum";
+
+const BTC_TRACK_HEADER_BG: Record<ModuleAccent, string> = {
+  amber: "#ffc531",
+  vermilion: "#ff4d1c",
+  cyan: "#4d8bff",
+  emerald: "#b9f27c",
+  violet: "#f3a6c8",
+};
+
+const BTC_KNOB_ARC: Record<ModuleAccent, string> = {
+  amber: "#ff4d1c",
+  vermilion: "#e2241b",
+  cyan: "#4d8bff",
+  emerald: "#15803d",
+  violet: "#c026d3",
+};
 
 const STAGE_LABEL: Record<DspStageType, string> = {
   highpass: "BIQUAD HPF",
@@ -91,25 +103,42 @@ function extractBindingVarName(rawValue: unknown): string | null {
   return null;
 }
 
-const KNOB_TICKS = Array.from({ length: 13 }, (_, idx) => {
-  const deg = -135 + (idx / 12) * 270;
-  const p1 = polarToCartesian(46, 46, 40.5, deg);
-  const p2 = polarToCartesian(46, 46, idx % 3 === 0 ? 45 : 43.2, deg);
-  return { id: `tick-${idx}`, x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, major: idx % 3 === 0 };
-});
+const KNOB_COLLAR_PATH = describeArc(46, 46, 35.5, -135, 135);
 
-const KNOB_FLUTES = Array.from({ length: 24 }, (_, idx) => {
-  const deg = idx * 15;
-  const p1 = polarToCartesian(46, 46, 25.5, deg);
-  const p2 = polarToCartesian(46, 46, 28.4, deg);
-  return { id: `flute-${idx}`, x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y };
-});
+const { KNOB_MAJOR_TICKS_PATH, KNOB_MINOR_TICKS_PATH } = (() => {
+  const major: string[] = [];
+  const minor: string[] = [];
+  for (let idx = 0; idx < 13; idx++) {
+    const deg = -135 + (idx / 12) * 270;
+    const isMajor = idx % 3 === 0;
+    const p1 = polarToCartesian(46, 46, 40.5, deg);
+    const p2 = polarToCartesian(46, 46, isMajor ? 45 : 43.2, deg);
+    const seg = `M${p1.x.toFixed(2)} ${p1.y.toFixed(2)}L${p2.x.toFixed(2)} ${p2.y.toFixed(2)}`;
+    if (isMajor) major.push(seg);
+    else minor.push(seg);
+  }
+  return {
+    KNOB_MAJOR_TICKS_PATH: major.join(""),
+    KNOB_MINOR_TICKS_PATH: minor.join(""),
+  };
+})();
+
+const KNOB_FLUTES_PATH = (() => {
+  const segs: string[] = [];
+  for (let idx = 0; idx < 24; idx++) {
+    const deg = idx * 15;
+    const p1 = polarToCartesian(46, 46, 25.5, deg);
+    const p2 = polarToCartesian(46, 46, 28.4, deg);
+    segs.push(`M${p1.x.toFixed(2)} ${p1.y.toFixed(2)}L${p2.x.toFixed(2)} ${p2.y.toFixed(2)}`);
+  }
+  return segs.join("");
+})();
 
 /* -------------------------------------------------------------------------- */
 /*  3D Knurled Machined Rotary Hardware Encoder (Container-Queried Knob)      */
 /* -------------------------------------------------------------------------- */
 
-function RotaryKnobView({
+const RotaryKnobView = React.memo(function RotaryKnobView({
   param,
   label,
   unit,
@@ -151,6 +180,7 @@ function RotaryKnobView({
       ? clampVal(field.value, safeMin, safeMax)
       : safeMin;
 
+  const initialValRef = useRef(currentVal);
   const setValueRef = useRef(field.setValue);
   setValueRef.current = field.setValue;
 
@@ -165,13 +195,12 @@ function RotaryKnobView({
     if (varName && typeof declaredDefaults[varName] === "number") {
       return clampVal(declaredDefaults[varName] as number, safeMin, safeMax);
     }
-    return currentVal;
-  }, [varName, declaredDefaults, safeMin, safeMax, currentVal]);
+    return clampVal(initialValRef.current, safeMin, safeMax);
+  }, [varName, declaredDefaults, safeMin, safeMax]);
 
   const dragRef = useRef<{ startY: number; startVal: number } | null>(null);
   const norm = (currentVal - safeMin) / (safeMax - safeMin);
   const startAngle = -135;
-  const endAngle = 135;
   const valueAngle = startAngle + norm * 270;
   const zeroNorm = safeMin < 0 && safeMax > 0 ? -safeMin / (safeMax - safeMin) : 0;
   const zeroAngle = startAngle + zeroNorm * 270;
@@ -186,9 +215,11 @@ function RotaryKnobView({
         : (wszSkin?.accentSwatch ?? pal.scopeWave)
       : pal.winampBars
         ? pal.scopeWave
-        : skin === "te-silver" && accent === "amber"
-          ? "#ff5500"
-          : tokens.hex;
+        : skin === "burn-the-chat"
+          ? (BTC_KNOB_ARC[accent] ?? "#ff4d1c")
+          : skin === "te-silver" && accent === "amber"
+            ? "#ff5500"
+            : tokens.hex;
 
   const isHero = controlCount <= 2;
   const isThreeStack = splitFader && controlCount >= 4;
@@ -246,7 +277,7 @@ function RotaryKnobView({
   const pointerBase = polarToCartesian(46, 46, 9, valueAngle);
 
   return (
-    <div className="group flex flex-col items-center justify-center select-none">
+    <div className="hw-knob-control group flex flex-col items-center justify-center select-none">
       <div
         role="slider"
         tabIndex={0}
@@ -260,7 +291,7 @@ function RotaryKnobView({
         onPointerCancel={endDrag}
         onDoubleClick={() => field.setValue(defaultResetVal)}
         onKeyDown={handleKeyDown}
-        title={`${label} — drag vertically (Shift = fine, double-click = reset)`}
+        title={`${label} · drag vertically (Shift = fine, double-click = reset)`}
         className={`relative flex ${sizeCls} touch-none cursor-ns-resize items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70`}
       >
         <svg aria-hidden="true" viewBox="0 0 92 92" className="h-full w-full overflow-visible">
@@ -276,23 +307,25 @@ function RotaryKnobView({
             </radialGradient>
           </defs>
 
-          {/* Outer calibration tick ring */}
-          {KNOB_TICKS.map((t) => (
-            <line
-              key={t.id}
-              x1={t.x1}
-              y1={t.y1}
-              x2={t.x2}
-              y2={t.y2}
-              stroke={pal.knobTick}
-              strokeWidth={t.major ? 1.6 : 1}
-              strokeLinecap="round"
-            />
-          ))}
+          {/* Outer calibration tick ring (2 compound paths instead of 13 line nodes) */}
+          <path
+            d={KNOB_MINOR_TICKS_PATH}
+            fill="none"
+            stroke={pal.knobTick}
+            strokeWidth="1"
+            strokeLinecap="round"
+          />
+          <path
+            d={KNOB_MAJOR_TICKS_PATH}
+            fill="none"
+            stroke={pal.knobTick}
+            strokeWidth="1.6"
+            strokeLinecap="round"
+          />
 
           {/* Recessed LED collar groove */}
           <path
-            d={describeArc(46, 46, 35.5, startAngle, endAngle)}
+            d={KNOB_COLLAR_PATH}
             fill="none"
             stroke={pal.knobTrack}
             strokeWidth="4.8"
@@ -332,18 +365,13 @@ function RotaryKnobView({
               stroke={dragging ? arcColor : isPatched ? "#34d399" : pal.knobRim}
               strokeWidth={dragging || isPatched ? "2" : "1.2"}
             />
-            {KNOB_FLUTES.map((f) => (
-              <line
-                key={f.id}
-                x1={f.x1}
-                y1={f.y1}
-                x2={f.x2}
-                y2={f.y2}
-                stroke={pal.isLight ? "rgba(0,0,0,0.16)" : "rgba(0,0,0,0.52)"}
-                strokeWidth="1.2"
-                strokeLinecap="round"
-              />
-            ))}
+            <path
+              d={KNOB_FLUTES_PATH}
+              fill="none"
+              stroke={pal.isLight ? "rgba(0,0,0,0.16)" : "rgba(0,0,0,0.52)"}
+              strokeWidth="1.2"
+              strokeLinecap="round"
+            />
             {/* Brushed top aluminum cap */}
             <circle
               cx="46"
@@ -395,7 +423,7 @@ function RotaryKnobView({
       </span>
     </div>
   );
-}
+});
 
 /* -------------------------------------------------------------------------- */
 /*  Full-Throw Console Studio Fader with Printed dB / % Scale                 */
@@ -413,7 +441,7 @@ function getFaderScaleLabels(min: number, max: number, unit: string): readonly s
   return [`${Math.round(max)}`, `${q1}`, `${mid}`, `${q3}`, `${Math.round(min)}`];
 }
 
-function VerticalFaderView({
+const VerticalFaderView = React.memo(function VerticalFaderView({
   param,
   label,
   unit,
@@ -457,6 +485,7 @@ function VerticalFaderView({
       ? clampVal(field.value, safeMin, safeMax)
       : safeMin;
 
+  const initialValRef = useRef(currentVal);
   const setValueRef = useRef(field.setValue);
   setValueRef.current = field.setValue;
 
@@ -471,8 +500,8 @@ function VerticalFaderView({
     if (varName && typeof declaredDefaults[varName] === "number") {
       return clampVal(declaredDefaults[varName] as number, safeMin, safeMax);
     }
-    return currentVal;
-  }, [varName, declaredDefaults, safeMin, safeMax, currentVal]);
+    return clampVal(initialValRef.current, safeMin, safeMax);
+  }, [varName, declaredDefaults, safeMin, safeMax]);
 
   const norm = (currentVal - safeMin) / (safeMax - safeMin);
   const tokens = ACCENT_TOKENS[accent] ?? ACCENT_TOKENS.amber;
@@ -484,9 +513,11 @@ function VerticalFaderView({
         : (wszSkin?.accentSwatch ?? pal.scopeWave)
       : pal.winampBars
         ? pal.scopeWave
-        : skin === "te-silver" && accent === "amber"
-          ? "#ff5500"
-          : tokens.hex;
+        : skin === "burn-the-chat"
+          ? "#ff4d1c"
+          : skin === "te-silver" && accent === "amber"
+            ? "#ff5500"
+            : tokens.hex;
 
   const eqFrames = wszSkin?.sprites.eqSliderFrames ?? [];
   const hasWszFader = Boolean(wszSkin && eqFrames.length > 0);
@@ -562,7 +593,7 @@ function VerticalFaderView({
       <div className="flex items-stretch gap-1">
         {/* Printed dB / % console calibration markings beside tall faders */}
         {isTall && (
-          <div className="font-mono-tech hw-text-muted pointer-events-none hidden flex-col justify-between py-[10px] text-right text-[7.5px] leading-none opacity-75 sm:flex">
+          <div className="font-mono-tech hw-text-muted pointer-events-none hidden flex-col justify-between py-[10px] text-right text-[9px] leading-none sm:flex">
             {scaleLabels.map((lbl, idx) => (
               <span key={`${lbl}-${idx === 2 ? "mid" : idx}`}>{lbl}</span>
             ))}
@@ -584,7 +615,7 @@ function VerticalFaderView({
           onPointerCancel={handlePointerUp}
           onDoubleClick={() => field.setValue(defaultResetVal)}
           onKeyDown={handleKeyDown}
-          title={`${label} fader — drag vertically (double-click to reset)`}
+          title={`${label} fader · drag vertically (double-click to reset)`}
           className={`relative flex ${trackHeightCls} w-[52px] touch-none cursor-ns-resize items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70`}
         >
           {/* Calibration ticks flanking the rail */}
@@ -716,13 +747,13 @@ function VerticalFaderView({
       </span>
     </div>
   );
-}
+});
 
 /* -------------------------------------------------------------------------- */
 /*  Hardware Toggle Switch                                                    */
 /* -------------------------------------------------------------------------- */
 
-function ToggleSwitchView({
+const ToggleSwitchView = React.memo(function ToggleSwitchView({
   param,
   label,
   onLabel,
@@ -737,51 +768,28 @@ function ToggleSwitchView({
 }) {
   const field = useStateField(param, rawValue);
   const { bypassed } = useModuleVisual();
-  const { patchedIds, wszSkin, canvasPalette: pal } = useRackRuntime();
+  const { patchedIds, wszSkin } = useRackRuntime();
   const varName = useMemo(() => extractBindingVarName(rawValue), [rawValue]);
   const isPatched = Boolean(varName && patchedIds.has(varName));
   const isOn = Boolean(field.value);
-  const hasWszToggle = Boolean(
-    wszSkin && (wszSkin.sprites.toggleOnUrl || wszSkin.sprites.toggleOffUrl),
-  );
-  const wszToggleSrc = hasWszToggle
-    ? isOn && !bypassed
-      ? (wszSkin?.sprites.toggleOnUrl ?? wszSkin?.sprites.toggleOffUrl)
-      : (wszSkin?.sprites.toggleOffUrl ?? wszSkin?.sprites.toggleOnUrl)
-    : undefined;
-  const wszActiveBorder =
-    wszSkin && isOn && !bypassed && !isPatched
-      ? pal.isLight
-        ? pal.knobPointer
-        : wszSkin.accentSwatch
-      : undefined;
-
   return (
     <div className="flex flex-col items-center justify-center gap-1 select-none">
       <button
         type="button"
         role="switch"
+        aria-label={label}
         aria-checked={isOn}
         onClick={() => field.setValue(!isOn)}
-        className={`hw-button flex h-[36px] min-w-[82px] cursor-pointer items-center justify-center gap-1.5 border px-2.5 transition-all ${
+        className={`${wszSkin ? "wsz-switch" : "hw-button"} flex h-[36px] min-w-[82px] cursor-pointer items-center justify-center gap-1.5 border px-2.5 transition-all ${
           isPatched
             ? "border-emerald-400/80"
             : isOn && !bypassed && !wszSkin
               ? "border-amber-400/65"
               : "hw-border"
         }`}
-        style={wszActiveBorder ? { borderColor: wszActiveBorder } : undefined}
       >
-        {wszToggleSrc ? (
-          <img
-            src={wszToggleSrc}
-            alt=""
-            aria-hidden="true"
-            draggable={false}
-            className={`wsz-pixel h-[20px] w-auto shrink-0 select-none ${
-              bypassed ? "opacity-55 grayscale" : ""
-            }`}
-          />
+        {wszSkin ? (
+          <span className="wsz-switch-light" aria-hidden="true" />
         ) : (
           <span
             className={`h-2 w-2 rounded-full ${
@@ -791,7 +799,9 @@ function ToggleSwitchView({
             }`}
           />
         )}
-        <span className="font-mono-tech hw-text-primary text-[9.5px] font-semibold tracking-wider uppercase">
+        <span
+          className={`font-mono-tech ${wszSkin ? "" : "hw-text-primary"} text-[11px] font-semibold tracking-wider uppercase`}
+        >
           {isOn ? onLabel : offLabel}
         </span>
       </button>
@@ -800,58 +810,80 @@ function ToggleSwitchView({
       </span>
     </div>
   );
-}
+});
 
 /* -------------------------------------------------------------------------- */
 /*  Backlit Curved Analog VU Needle Meter (LA-2A Style with Glass Sheen)      */
 /* -------------------------------------------------------------------------- */
 
-const VU_MARKS = [
-  { label: "-20", deg: -42, danger: true },
-  { label: "-10", deg: -24, danger: true },
-  { label: "-6", deg: -7, danger: false },
-  { label: "-3", deg: 14, danger: false },
-  { label: "0", deg: 40, danger: false },
-] as const;
+const VU_DANGER_ARC = describeArc(92, 102, 78, -42, -7);
+const VU_SCALE_ARC = describeArc(92, 102, 78, -7, 40);
+const VU_MARKS = (
+  [
+    { label: "-20", deg: -42, danger: true },
+    { label: "-10", deg: -24, danger: true },
+    { label: "-6", deg: -7, danger: false },
+    { label: "-3", deg: 14, danger: false },
+    { label: "0", deg: 40, danger: false },
+  ] as const
+).map((m) => ({
+  ...m,
+  inner: polarToCartesian(92, 102, 70, m.deg),
+  outer: polarToCartesian(92, 102, 80, m.deg),
+  txt: polarToCartesian(92, 102, 58, m.deg),
+}));
 
-function AnalogVuMeter({ label }: { label: string }) {
+const AnalogVuMeter = React.memo(function AnalogVuMeter({ label }: { label: string }) {
   const { bypassed, stageId } = useModuleVisual();
-  const { rawBypass, canvasPalette: pal } = useRackRuntime();
+  const { isPlaying, rawBypass, canvasPalette: pal } = useRackRuntime();
   const needleRef = useRef<SVGGElement | null>(null);
   const readoutRef = useRef<HTMLSpanElement | null>(null);
   const smoothGrRef = useRef(0);
-
-  const ctxRef = useRef({ bypassed, stageId, rawBypass });
-  ctxRef.current = { bypassed, stageId, rawBypass };
+  const lastTransformRef = useRef("");
+  const lastTextRef = useRef("");
 
   useEffect(() => {
     let rafId = 0;
+    let cancelled = false;
     const tick = () => {
-      const { bypassed: byp, stageId: sid, rawBypass: raw } = ctxRef.current;
+      if (cancelled) return;
       const tel = dspEngine.getTelemetry();
-      const rawGr = tel.isPlaying && !byp && !raw ? (tel.stageGrDb[sid] ?? tel.gainReductionDb) : 0;
+      const activePlay = isPlaying || tel.isPlaying;
+      const rawGr =
+        activePlay && !bypassed && !rawBypass ? (tel.stageGrDb[stageId] ?? tel.gainReductionDb) : 0;
 
       const prev = smoothGrRef.current;
       const next = rawGr > prev ? prev + (rawGr - prev) * 0.42 : prev + (rawGr - prev) * 0.14;
-      smoothGrRef.current = next;
+      const settled = !activePlay && next < 0.04;
+      const val = settled ? 0 : next;
+      smoothGrRef.current = val;
 
-      const norm = clampVal(next / 18, 0, 1);
+      const norm = clampVal(val / 18, 0, 1);
       const deg = 40 - norm * 82;
-      if (needleRef.current) {
-        needleRef.current.style.transform = `rotate(${deg.toFixed(2)}deg)`;
+      const nextTransform = `rotate(${deg.toFixed(2)}deg)`;
+      if (needleRef.current && nextTransform !== lastTransformRef.current) {
+        lastTransformRef.current = nextTransform;
+        needleRef.current.style.transform = nextTransform;
       }
-      if (readoutRef.current) {
-        readoutRef.current.textContent = next > 0.15 ? `-${next.toFixed(1)} dB` : "0.0 dB";
+      const nextText = val > 0.15 ? `-${val.toFixed(1)} dB` : "0.0 dB";
+      if (readoutRef.current && nextText !== lastTextRef.current) {
+        lastTextRef.current = nextText;
+        readoutRef.current.textContent = nextText;
       }
-      rafId = requestAnimationFrame(tick);
+      if (activePlay || !settled) {
+        rafId = requestAnimationFrame(tick);
+      }
     };
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, []);
+    tick();
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+    };
+  }, [isPlaying, bypassed, rawBypass, stageId]);
 
   return (
     <div
-      className={`flex flex-col items-center justify-center select-none ${bypassed ? "opacity-50" : ""}`}
+      className={`flex flex-col items-center justify-center select-none ${bypassed && !pal.isWsz ? "opacity-50" : ""}`}
     >
       <div
         className="hw-vu-dial relative overflow-hidden rounded-[6px] border shadow-inner"
@@ -863,14 +895,14 @@ function AnalogVuMeter({ label }: { label: string }) {
       >
         <svg aria-hidden="true" viewBox="0 0 184 78" className="h-full w-full">
           <path
-            d={describeArc(92, 102, 78, -42, -7)}
+            d={VU_DANGER_ARC}
             fill="none"
             stroke={pal.vuDanger}
             strokeWidth="2.8"
             strokeLinecap="round"
           />
           <path
-            d={describeArc(92, 102, 78, -7, 40)}
+            d={VU_SCALE_ARC}
             fill="none"
             stroke={pal.vuScale}
             strokeWidth="1.8"
@@ -878,34 +910,29 @@ function AnalogVuMeter({ label }: { label: string }) {
             opacity="0.82"
           />
 
-          {VU_MARKS.map((m) => {
-            const inner = polarToCartesian(92, 102, 70, m.deg);
-            const outer = polarToCartesian(92, 102, 80, m.deg);
-            const txt = polarToCartesian(92, 102, 58, m.deg);
-            return (
-              <g key={m.label}>
-                <line
-                  x1={inner.x}
-                  y1={inner.y}
-                  x2={outer.x}
-                  y2={outer.y}
-                  stroke={m.danger ? pal.vuDanger : pal.vuScale}
-                  strokeWidth="1.5"
-                />
-                <text
-                  x={txt.x}
-                  y={txt.y + 3}
-                  textAnchor="middle"
-                  fontSize="8.5"
-                  fontFamily="JetBrains Mono, monospace"
-                  fontWeight="700"
-                  fill={m.danger ? pal.vuDanger : pal.vuScale}
-                >
-                  {m.label}
-                </text>
-              </g>
-            );
-          })}
+          {VU_MARKS.map((m) => (
+            <g key={m.label}>
+              <line
+                x1={m.inner.x}
+                y1={m.inner.y}
+                x2={m.outer.x}
+                y2={m.outer.y}
+                stroke={m.danger ? pal.vuDanger : pal.vuScale}
+                strokeWidth="1.5"
+              />
+              <text
+                x={m.txt.x}
+                y={m.txt.y + 3}
+                textAnchor="middle"
+                fontSize="8.5"
+                fontFamily="JetBrains Mono, monospace"
+                fontWeight="700"
+                fill={m.danger ? pal.vuDanger : pal.vuScale}
+              >
+                {m.label}
+              </text>
+            </g>
+          ))}
 
           <text
             x="92"
@@ -956,7 +983,7 @@ function AnalogVuMeter({ label }: { label: string }) {
       </div>
     </div>
   );
-}
+});
 
 /* -------------------------------------------------------------------------- */
 /*  Dynamic Full-Height 20-Segment Peak-Hold LED Bridge                       */
@@ -976,17 +1003,12 @@ interface MeterChannel {
 function readMeterSample(
   source: MeterSource,
   tel: ReturnType<typeof dspEngine.getTelemetry>,
-  graph: CompiledGraphSpec,
   bypassed: boolean,
   rawBypass: boolean,
 ): { level01: number; displayText: string } {
   if (source === "hum") {
-    const db =
-      bypassed || rawBypass
-        ? 0
-        : tel.isPlaying
-          ? Math.max(0, tel.preHumDb - tel.postHumDb)
-          : Math.max(0, -evaluateCompiledTransferCurveDb(60, graph));
+    if (!tel.isPlaying) return { level01: 0, displayText: "—" };
+    const db = bypassed || rawBypass ? 0 : Math.max(0, tel.preHumDb - tel.postHumDb);
     return {
       level01: clampVal(db / 26, 0, 1),
       displayText: db > 0.5 ? `-${Math.round(db)} dB` : "0 dB",
@@ -1067,70 +1089,97 @@ function paintColumn(
   }
 }
 
-function StudioMeter({ channels }: { channels: MeterChannel[] }) {
+const StudioMeter = React.memo(function StudioMeter({ channels }: { channels: MeterChannel[] }) {
   const { bypassed, controlCount } = useModuleVisual();
-  const { rawBypass, compiledGraph, canvasPalette } = useRackRuntime();
+  const { isPlaying, rawBypass, canvasPalette } = useRackRuntime();
 
   const isHero = controlCount <= 2;
   const meterHeightCls = isHero ? "hw-meter-hero" : "hw-meter-grid";
+  const channelsKey = channels.map((c) => `${c.source}:${c.label}`).join("|");
 
-  const stateRef = useRef({ bypassed, rawBypass, compiledGraph, canvasPalette, channels });
-  stateRef.current = { bypassed, rawBypass, compiledGraph, canvasPalette, channels };
+  const channelsRef = useRef(channels);
+  channelsRef.current = channels;
 
   const segCols = useRef<Array<Array<HTMLDivElement | null>>>(channels.map(() => []));
   const readouts = useRef<Array<HTMLSpanElement | null>>([]);
   const smooth = useRef<number[]>(channels.map(() => 0));
   const peaks = useRef<number[]>(channels.map(() => 0));
+  const lastPaintKey = useRef<string[]>([]);
+  const lastReadoutText = useRef<string[]>([]);
 
   useEffect(() => {
     let rafId = 0;
+    let cancelled = false;
+    const palSig = `${canvasPalette.winampBars ? 1 : 0}:${canvasPalette.isWsz ? 1 : 0}:${canvasPalette.isLight ? 1 : 0}:${canvasPalette.postStroke}:${canvasPalette.visPeak ?? ""}:${canvasPalette.visBars?.[0] ?? ""}`;
     const tick = () => {
-      const {
-        bypassed: byp,
-        rawBypass: raw,
-        compiledGraph: gr,
-        canvasPalette: pal,
-        channels: list,
-      } = stateRef.current;
+      if (cancelled) return;
+      const list = channelsRef.current;
       const tel = dspEngine.getTelemetry();
+      const activePlay = isPlaying || tel.isPlaying;
+      let needsAnotherFrame = activePlay;
 
       for (let ci = 0; ci < list.length; ci++) {
         const ch = list[ci];
         if (!ch) continue;
-        const sample = readMeterSample(ch.source, tel, gr, byp, raw);
+        const sample = readMeterSample(ch.source, tel, bypassed, rawBypass);
         const prev = smooth.current[ci] ?? 0;
         const next =
           sample.level01 > prev
             ? prev + (sample.level01 - prev) * 0.55
             : prev + (sample.level01 - prev) * 0.14;
-        smooth.current[ci] = next;
-        peaks.current[ci] = tel.isPlaying
+        if (!activePlay && Math.abs(next - sample.level01) > 0.01) {
+          needsAnotherFrame = true;
+        }
+        smooth.current[ci] =
+          !activePlay && Math.abs(next - sample.level01) <= 0.01 ? sample.level01 : next;
+        peaks.current[ci] = activePlay
           ? Math.max(next, Math.max(0, (peaks.current[ci] ?? 0) - 0.008))
           : 0;
 
-        const suppressed = byp && ch.source !== "input";
+        const suppressed = bypassed && ch.source !== "input";
         const lit = suppressed
           ? 0
-          : Math.round((tel.isPlaying ? next : sample.level01) * LED_SEGMENTS);
+          : Math.round((activePlay ? (smooth.current[ci] ?? 0) : sample.level01) * LED_SEGMENTS);
         const pk =
-          tel.isPlaying && !suppressed
+          activePlay && !suppressed
             ? Math.min(LED_SEGMENTS - 1, Math.round((peaks.current[ci] ?? 0) * LED_SEGMENTS))
             : 0;
-        paintColumn(segCols.current[ci] ?? [], ch.source, lit, pk, tel.isPlaying, byp, pal);
+
+        const paintKey = `${channelsKey}|${ch.source}|${lit}|${pk}|${activePlay ? 1 : 0}|${bypassed ? 1 : 0}|${palSig}`;
+        if (lastPaintKey.current[ci] !== paintKey) {
+          lastPaintKey.current[ci] = paintKey;
+          paintColumn(
+            segCols.current[ci] ?? [],
+            ch.source,
+            lit,
+            pk,
+            activePlay,
+            bypassed,
+            canvasPalette,
+          );
+        }
         const ro = readouts.current[ci];
-        if (ro) ro.textContent = sample.displayText;
+        if (ro && lastReadoutText.current[ci] !== sample.displayText) {
+          lastReadoutText.current[ci] = sample.displayText;
+          ro.textContent = sample.displayText;
+        }
       }
-      rafId = requestAnimationFrame(tick);
+      if (needsAnotherFrame) {
+        rafId = requestAnimationFrame(tick);
+      }
     };
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, []);
+    tick();
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+    };
+  }, [isPlaying, bypassed, rawBypass, canvasPalette, channelsKey]);
 
   const isDual = channels.length > 1;
 
   return (
     <div
-      className={`flex flex-col items-center justify-center select-none ${bypassed && channels[0]?.source !== "input" ? "opacity-45" : ""}`}
+      className={`flex flex-col items-center justify-center select-none ${bypassed && !canvasPalette.isWsz && channels[0]?.source !== "input" ? "opacity-45" : ""}`}
     >
       <div className="flex items-stretch gap-1">
         <div
@@ -1144,7 +1193,7 @@ function StudioMeter({ channels }: { channels: MeterChannel[] }) {
                   style={canvasPalette.isWsz ? { backgroundColor: canvasPalette.grid } : undefined}
                 />
               )}
-              <div className="flex flex-col justify-between gap-[2px]">
+              <div className="hw-led-column flex flex-col justify-between gap-[2px]">
                 {LED_SLOTS.map(({ slotId, slotIdx }) => (
                   <div
                     key={slotId}
@@ -1165,7 +1214,7 @@ function StudioMeter({ channels }: { channels: MeterChannel[] }) {
         </div>
 
         {isHero && (
-          <div className="font-mono-tech hw-text-muted pointer-events-none hidden flex-col justify-between py-2 text-[7px] leading-none opacity-65 sm:flex">
+          <div className="font-mono-tech hw-text-muted pointer-events-none hidden flex-col justify-between py-2 text-[9px] leading-none sm:flex">
             <span>0</span>
             <span>-6</span>
             <span>-18</span>
@@ -1193,14 +1242,14 @@ function StudioMeter({ channels }: { channels: MeterChannel[] }) {
                 readouts.current[ci] = el;
               }}
             >
-              {ch.source === "hum" ? "-14 dB" : ch.source === "gr" ? "0.0" : "-∞"}
+              {ch.source === "hum" ? "—" : ch.source === "gr" ? "0.0" : "-∞"}
             </span>
           </React.Fragment>
         ))}
       </div>
     </div>
   );
-}
+});
 
 /* -------------------------------------------------------------------------- */
 /*  OpenUI Components (single schema source from rack-schema.ts)              */
@@ -1328,7 +1377,7 @@ function buildRenderedControls(
   return out;
 }
 
-function ModuleFaceplate({
+const ModuleFaceplate = React.memo(function ModuleFaceplate({
   id,
   name,
   accent,
@@ -1350,37 +1399,41 @@ function ModuleFaceplate({
     patchedIds,
     patchGeneration,
     rawBypass,
+    comparison,
+    canCompare,
+    onCompare,
+    onStageToggle,
     activeStageId,
     compiledGraph,
     skin,
     wszSkin,
     canvasPalette,
   } = useRackRuntime();
-  const isBypassed = Boolean(bypassField.value);
   const tokens = ACCENT_TOKENS[accent] ?? ACCENT_TOKENS.amber;
   const isJustPatched =
     (statementId !== undefined && patchedIds.has(statementId)) || patchedIds.has(id);
   const isFocused = activeStageId === id;
 
-  const compiledStage = compiledGraph.stages.find((s) => s.id === id);
+  const compiledStageIdx = compiledGraph.stages.findIndex((s) => s.id === id);
+  const compiledStage = compiledStageIdx >= 0 ? compiledGraph.stages[compiledStageIdx] : undefined;
+  const isBypassed = compiledStage?.bypassed ?? Boolean(bypassField.value);
+  const comparing = comparison?.stageId === id;
+  const previewOff = comparing && !comparison.measuring;
+  const toggleEffect = () => {
+    if (!compiledStage) return;
+    if (compiledStage.bypassVarName) bypassField.setValue(!isBypassed);
+    onStageToggle(id, compiledStage.bypassVarName, !isBypassed);
+  };
   const isUnsupported = Boolean(compiledStage?.unsupported) || !VALID_DSP_STAGE_SET.has(stageType);
   const safeType = VALID_DSP_STAGE_SET.has(stageType) ? (stageType as DspStageType) : null;
   const isWsz = Boolean(wszSkin);
   const isWinamp = skin === "winamp" || isWsz;
-  const hasWszTitlebar = Boolean(
-    isWsz && (wszSkin?.sprites.titlebarCenterUrl || wszSkin?.sprites.titlebarLeftUrl),
-  );
-  const hasWszBypassSprite = Boolean(
-    isWsz &&
-      !rawBypass &&
-      !isUnsupported &&
-      wszSkin?.sprites.toggleOnUrl &&
-      wszSkin?.sprites.toggleOffUrl,
-  );
-  const wszAccent = canvasPalette.isLight
-    ? canvasPalette.knobPointer
-    : (wszSkin?.accentSwatch ?? canvasPalette.scopeWave);
-
+  const isBurnChat = skin === "burn-the-chat" && !isWsz;
+  const btcHeaderBg =
+    stageType === "gain" && accent === "amber"
+      ? "#ff4d1c"
+      : (BTC_TRACK_HEADER_BG[accent] ?? "#ffc531");
+  const stageNumBadge = String(Math.max(1, compiledStageIdx + 1)).padStart(2, "0");
   // Split console layout: 2-3 knobs/toggles on the left + 1 full-throw Fader channel strip on the right!
   const lastCtrl = controls[controls.length - 1];
   const isSplitFaderConsole =
@@ -1389,98 +1442,85 @@ function ModuleFaceplate({
     Boolean(lastCtrl?.isFader) &&
     controls.slice(0, -1).every((c) => !c.isFader);
 
+  const visualCtxValue = useMemo(
+    () => ({
+      accent,
+      bypassed: isBypassed,
+      stageId: id,
+      controlCount: controls.length,
+      splitFader: isSplitFaderConsole,
+    }),
+    [accent, isBypassed, id, controls.length, isSplitFaderConsole],
+  );
+
   return (
-    <ModuleVisualContext.Provider
-      value={{
-        accent,
-        bypassed: isBypassed,
-        stageId: id,
-        controlCount: controls.length,
-        splitFader: isSplitFaderConsole,
-      }}
-    >
+    <ModuleVisualContext.Provider value={visualCtxValue}>
       <section
         key={isJustPatched ? `${id}-patch-${patchGeneration}` : id}
         data-rack-module={id}
         data-stage-type={stageType}
+        data-comparing={comparing}
+        data-bypassed={isBypassed}
         data-unsupported={isUnsupported ? "true" : "false"}
         data-patched={isJustPatched ? "true" : "false"}
-        className={`rack-faceplate relative flex min-h-[224px] min-w-[196px] flex-1 basis-0 flex-col overflow-hidden border transition-all duration-200 ${
-          isUnsupported
-            ? "border-amber-400/65"
-            : isJustPatched
-              ? "rack-module-patched border-emerald-400/75"
-              : isFocused
-                ? "border-amber-400/75 shadow-[0_0_20px_rgba(245,158,11,0.22)]"
-                : "hw-border"
-        } ${isBypassed ? "opacity-55" : rawBypass ? "opacity-85" : "opacity-100"}`}
+        className={`rack-faceplate @container/stage relative flex min-h-[224px] min-w-[196px] flex-1 basis-0 flex-col overflow-hidden border transition-colors duration-200 ${
+          comparing
+            ? "border-amber-400 ring-1 ring-amber-400/40"
+            : isUnsupported
+              ? "border-amber-400/65"
+              : isJustPatched
+                ? "rack-module-patched border-emerald-400/75"
+                : isFocused
+                  ? "border-amber-400/75 shadow-[0_0_20px_rgba(245,158,11,0.22)]"
+                  : "hw-border"
+        } ${rawBypass && !isWsz ? "opacity-85" : "opacity-100"}`}
       >
-        {/* Top Accent LED Bar or authentic 3-piece pixelated titlebar.bmp strip */}
-        {hasWszTitlebar ? (
-          <>
-            <div aria-hidden="true" className="wsz-titlebar-strip shrink-0">
-              <span className="wsz-titlebar-cap-left" />
-              <span className="wsz-titlebar-mid" />
-              <span className="wsz-titlebar-cap-right" />
-            </div>
-            {(isFocused || isJustPatched || isUnsupported) && (
-              <div
-                className={`h-[2px] w-full shrink-0 ${
-                  isUnsupported ? "bg-amber-400" : isJustPatched ? "bg-emerald-400" : "bg-amber-400"
-                }`}
-                style={
-                  isFocused && !isJustPatched && !isUnsupported
-                    ? { backgroundColor: wszAccent }
-                    : undefined
-                }
-              />
-            )}
-          </>
-        ) : (
+        {!isBurnChat && !isWsz && (
           <div
             className={`h-[3px] w-full shrink-0 ${
               isBypassed
                 ? "bg-[#565c6a]"
                 : isUnsupported
                   ? "bg-amber-400"
-                  : isWsz
-                    ? ""
-                    : isWinamp
-                      ? "bg-[#00ff41] shadow-[0_0_8px_rgba(0,255,65,0.65)]"
-                      : tokens.stripClass
+                  : isWinamp
+                    ? "bg-[#00ff41] shadow-[0_0_8px_rgba(0,255,65,0.65)]"
+                    : tokens.stripClass
             }`}
-            style={
-              isWsz && !isBypassed && !isUnsupported
-                ? {
-                    backgroundColor: wszAccent,
-                    boxShadow: canvasPalette.isLight ? "none" : `0 0 8px ${wszAccent}`,
-                  }
-                : undefined
-            }
           />
         )}
 
-        {/* Module Header with subtle corner screws or Winamp horizontal embossed ridges */}
-        <div className="hw-border relative flex h-[36px] shrink-0 items-center justify-between gap-1.5 border-b px-2.5">
+        {/* Module Header with subtle corner screws, Winamp ridges, or Burn The Chat colored track banner */}
+        <div
+          className={`hw-border relative flex shrink-0 items-center justify-between gap-1.5 px-2 @min-[240px]/stage:px-2.5 ${
+            isBurnChat
+              ? "h-[40px] border-b-2 border-[#140d0a]"
+              : isWsz
+                ? "wsz-module-header border-b"
+                : "h-[36px] border-b"
+          }`}
+          style={isBurnChat ? { backgroundColor: isBypassed ? "#ecd2ad" : btcHeaderBg } : undefined}
+        >
           <div className="flex min-w-0 flex-1 items-center gap-2">
-            {!isWinamp && <span aria-hidden="true" className="rack-screw shrink-0 opacity-70" />}
-            <div className="min-w-0">
+            {isBurnChat ? (
+              <span className="font-mono-tech hidden @min-[246px]/stage:flex h-[20px] shrink-0 items-center justify-center rounded-[5px] bg-[#140d0a] px-1.5 text-[9.5px] font-bold text-[#fff3e1]">
+                {stageNumBadge}
+              </span>
+            ) : !isWinamp ? (
+              <span
+                aria-hidden="true"
+                className="rack-screw hidden shrink-0 opacity-70 @min-[230px]/stage:block"
+              />
+            ) : null}
+            <div className="min-w-0" title={name}>
               <div className="flex items-center gap-1.5">
-                {isWsz && wszSkin?.sprites.textSheetUrl ? (
-                  <div className="min-w-0 overflow-hidden">
-                    <WszBitmapText
-                      text={name}
-                      textSheetUrl={wszSkin.sprites.textSheetUrl}
-                      textSheetWidth={wszSkin.sprites.textSheetWidth}
-                      textSheetHeight={wszSkin.sprites.textSheetHeight}
-                      scale={2}
-                      maxChars={14}
-                      className="shrink-0"
-                      fallbackClassName="font-display hw-text-primary truncate text-[11px] font-bold tracking-[0.06em] uppercase"
-                    />
-                  </div>
+                {isWsz ? (
+                  <h3 className="wsz-module-name truncate uppercase">{name}</h3>
+                ) : isBurnChat ? (
+                  <h3 className="btc-track-title truncate text-[13px] @min-[255px]/stage:text-[15px] leading-none uppercase">
+                    {name}
+                  </h3>
                 ) : (
-                  <h3 className="font-display hw-text-primary truncate text-[11px] font-bold tracking-[0.06em] uppercase">
+                  <h3 className="font-display hw-text-primary truncate text-[10.5px] font-bold tracking-[0.015em] @min-[230px]/stage:text-[11px] @min-[230px]/stage:tracking-[0.06em] uppercase">
                     {name}
                   </h3>
                 )}
@@ -1494,9 +1534,9 @@ function ModuleFaceplate({
                   >
                     PASS
                   </span>
-                ) : isJustPatched ? (
+                ) : isJustPatched && isBurnChat ? (
                   <span
-                    className={`font-mono-tech shrink-0 rounded border px-1 text-[7.5px] font-semibold uppercase ${
+                    className={`font-mono-tech hidden @min-[285px]/stage:inline-block shrink-0 rounded border px-1 text-[7.5px] font-semibold uppercase ${
                       canvasPalette.isLight
                         ? "border-emerald-600/60 bg-emerald-500/20 text-emerald-900"
                         : "border-emerald-400/50 bg-emerald-500/20 text-emerald-400"
@@ -1506,114 +1546,107 @@ function ModuleFaceplate({
                   </span>
                 ) : null}
               </div>
-              <span className="font-mono-tech hw-text-muted block truncate text-[8px] tracking-[0.1em] uppercase">
-                {isUnsupported
-                  ? `PASSTHROUGH · ${stageType}`
-                  : safeType
-                    ? STAGE_LABEL[safeType]
-                    : stageType}
-              </span>
+              {!isBurnChat && (
+                <span className="font-mono-tech hw-text-muted block truncate text-[8px] tracking-[0.04em] uppercase">
+                  {isJustPatched && !isUnsupported && <span className="font-bold">New · </span>}
+                  {isUnsupported
+                    ? `PASSTHROUGH · ${stageType}`
+                    : safeType
+                      ? STAGE_LABEL[safeType]
+                      : stageType}
+                </span>
+              )}
             </div>
-            {isWinamp && !hasWszTitlebar && (
+            {isBurnChat && (
+              <span className="font-mono-tech hidden shrink-0 rounded-full border-[1.5px] border-[#140d0a] bg-[#fff3e1] px-1.5 py-[1px] text-[7.5px] font-bold tracking-[0.06em] text-[#140d0a] uppercase @min-[345px]/stage:inline-block">
+                {isUnsupported ? "PASS" : safeType ? STAGE_LABEL[safeType] : stageType}
+              </span>
+            )}
+            {isWinamp && !isWsz && (
               <div aria-hidden="true" className="winamp-ridge hidden flex-1 sm:block" />
             )}
           </div>
 
-          {hasWszBypassSprite && wszSkin?.sprites.toggleOnUrl && wszSkin.sprites.toggleOffUrl ? (
-            <button
-              type="button"
-              onClick={() => bypassField.setValue(!isBypassed)}
-              title={isBypassed ? "Engage DSP stage" : "Bypass DSP stage"}
-              aria-label={isBypassed ? "Engage DSP stage" : "Bypass DSP stage"}
-              aria-pressed={!isBypassed}
-              className="flex shrink-0 cursor-pointer items-center justify-center rounded-[2px] p-0.5 transition-transform active:translate-y-px focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70"
+          {!isUnsupported && (
+            <div
+              data-effect-controls
+              className="font-mono-tech flex shrink-0 items-center gap-1 text-[10px] font-bold"
             >
-              <img
-                src={isBypassed ? wszSkin.sprites.toggleOffUrl : wszSkin.sprites.toggleOnUrl}
-                alt=""
-                aria-hidden="true"
-                draggable={false}
-                className="wsz-pixel block h-[20px] w-auto select-none"
-              />
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => bypassField.setValue(!isBypassed)}
-              title={isBypassed ? "Engage DSP stage" : "Bypass DSP stage"}
-              aria-label={isBypassed ? "Engage DSP stage" : "Bypass DSP stage"}
-              className={`font-mono-tech flex shrink-0 cursor-pointer items-center gap-1 rounded border px-1.5 py-0.5 text-[8.5px] font-semibold tracking-wider uppercase ${
-                isBypassed
-                  ? "hw-chip hw-text-muted"
-                  : rawBypass
-                    ? canvasPalette.isLight
-                      ? "border-amber-600/55 bg-amber-500/15 text-amber-900"
-                      : "border-amber-400/55 bg-amber-500/15 text-amber-400"
-                    : isUnsupported
-                      ? canvasPalette.isLight
-                        ? "border-amber-600/55 bg-amber-500/15 text-amber-900"
-                        : "border-amber-400/50 bg-amber-500/15 text-amber-400"
-                      : isWsz
-                        ? "hw-chip"
-                        : isWinamp
-                          ? "border-[#00ff41]/60 bg-[#00ff41]/14 text-[#00ff41]"
-                          : "border-emerald-500/45 bg-emerald-500/14 text-emerald-500"
-              }`}
-              style={
-                isWsz && !isBypassed && !rawBypass && !isUnsupported
-                  ? {
-                      borderColor: canvasPalette.isLight
-                        ? canvasPalette.knobPointer
-                        : canvasPalette.scopeWave,
-                      color: canvasPalette.isLight ? "var(--ink-primary)" : canvasPalette.scopeWave,
-                    }
-                  : undefined
-              }
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
+              <button
+                type="button"
+                aria-label={`Compare without ${name} at matched loudness`}
+                aria-pressed={comparing}
+                title={
                   isBypassed
-                    ? "bg-[#5e6472]"
-                    : rawBypass
-                      ? "bg-amber-400"
-                      : isUnsupported
-                        ? "bg-amber-400"
-                        : isWsz
-                          ? ""
-                          : isWinamp
-                            ? "bg-[#00ff41] shadow-[0_0_6px_rgba(0,255,65,0.95)]"
-                            : "bg-emerald-400 shadow-[0_0_6px_rgba(16,185,129,0.9)]"
-                }`}
-                style={
-                  isWsz && !isBypassed && !rawBypass && !isUnsupported
-                    ? {
-                        backgroundColor: canvasPalette.isLight
-                          ? canvasPalette.knobPointer
-                          : canvasPalette.scopeWave,
-                        boxShadow: canvasPalette.isLight
-                          ? "none"
-                          : `0 0 6px ${canvasPalette.scopeWave}`,
-                      }
-                    : undefined
+                    ? "Turn this effect on to compare"
+                    : comparing
+                      ? "Return to the mix (Esc)"
+                      : `Listen without ${name} at matched loudness`
                 }
-              />
-              {isBypassed ? "BYP" : rawBypass ? "RAW" : isUnsupported ? "PASS" : "ON"}
-            </button>
+                disabled={!canCompare || !compiledStage || isBypassed}
+                onClick={() => onCompare(id)}
+                className={`h-6 min-w-8 cursor-pointer rounded border px-1 transition-colors hover:brightness-125 focus-visible:outline-2 disabled:cursor-default disabled:opacity-35 pointer-coarse:h-8 ${
+                  comparing
+                    ? "border-amber-300 bg-amber-300 text-black"
+                    : "hw-chip hw-text-secondary"
+                }`}
+              >
+                A/B
+              </button>
+              <button
+                type="button"
+                role="switch"
+                aria-label={`${name} effect`}
+                aria-checked={!isBypassed}
+                disabled={!compiledStage}
+                onClick={toggleEffect}
+                title={`Turn ${name} ${isBypassed ? "on" : "off"}`}
+                className={`flex h-6 cursor-pointer items-center justify-center gap-1 rounded border px-1 transition-colors focus-visible:outline-2 active:translate-y-px pointer-coarse:h-8 ${
+                  isWsz
+                    ? "wsz-switch"
+                    : isBypassed
+                      ? "hw-chip hw-text-secondary"
+                      : isBurnChat
+                        ? "border-black bg-[#fff3e1] text-black"
+                        : canvasPalette.isLight
+                          ? "border-emerald-800/60 bg-emerald-100 text-emerald-900"
+                          : "border-emerald-400/45 bg-emerald-400/10 text-emerald-300"
+                }`}
+              >
+                {isWsz ? (
+                  <span className="wsz-switch-light" aria-hidden="true" />
+                ) : (
+                  <span
+                    aria-hidden="true"
+                    className={`flex h-3 w-5 items-center rounded-full p-0.5 ${isBypassed ? "bg-current/25" : "bg-emerald-500"}`}
+                  >
+                    <span
+                      className={`size-2 rounded-full bg-white shadow-sm transition-transform ${isBypassed ? "" : "translate-x-2"}`}
+                    />
+                  </span>
+                )}
+                <span className="w-[3ch]">{isBypassed ? "OFF" : "ON"}</span>
+              </button>
+            </div>
           )}
         </div>
 
         {/* Container-queried body: Scope + Dynamic Hardware Control Deck */}
-        <div className="hw-module-body relative flex min-h-0 flex-1 flex-col">
+        <div
+          className={`hw-module-body relative flex min-h-0 flex-1 flex-col ${isBypassed && !isWsz ? "opacity-55" : ""}`}
+        >
           <ModuleScope
             stage={compiledStage}
             accent={accent}
-            bypassed={isBypassed}
+            bypassed={isBypassed || previewOff}
             unsupported={isUnsupported}
           />
 
           {isSplitFaderConsole && lastCtrl ? (
             <div className="hw-control-deck mt-1.5 grid min-h-0 flex-1 grid-cols-[1.2fr_0.8fr] items-center gap-1.5 px-2 py-1.5">
-              <div className="flex flex-col items-center justify-evenly gap-1 self-stretch">
+              <div
+                className={`flex flex-col items-center justify-evenly gap-1 self-stretch ${controls.length === 4 ? "hw-knob-stack-list" : ""}`}
+              >
                 {controls.slice(0, -1).map((c) => (
                   <React.Fragment key={c.key}>{c.node}</React.Fragment>
                 ))}
@@ -1661,7 +1694,7 @@ function ModuleFaceplate({
       </section>
     </ModuleVisualContext.Provider>
   );
-}
+});
 
 export const Module = defineComponent({
   name: "Module",
@@ -1781,87 +1814,132 @@ export const Rack = defineComponent({
     source: z.optional(Groove.ref),
   }),
   component: ({ props, renderNode }) => {
-    const { rawBypass, isStreaming, demoRevealSecLeft, onEngageNow, wszSkin, canvasPalette } =
-      useRackRuntime();
+    const {
+      rawBypass,
+      comparison,
+      compiledGraph,
+      isStreaming,
+      demoRevealSecLeft,
+      onEngageNow,
+      wszSkin,
+      canvasPalette,
+    } = useRackRuntime();
     const hasNotes = Array.isArray(props.notes) && props.notes.length > 0;
-    const isWsz = Boolean(wszSkin);
     const isLight = canvasPalette.isLight;
-    const wszAccent = isLight
-      ? canvasPalette.knobPointer
-      : (wszSkin?.accentSwatch ?? canvasPalette.scopeWave);
+    const detailHeight = wszSkin?.sprites.titlebarDetail?.height ?? 0;
+    const stageCount = props.modules?.length ?? 0;
 
     return (
-      <div
-        className={`rack-faceplate flex h-full min-h-0 flex-col overflow-hidden border ${
-          isWsz ? "wsz-tiled-panel" : ""
-        }`}
-      >
-        <div className="hw-border flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5">
-          <div className="flex min-w-0 items-center gap-2">
-            <span
-              className={`h-2 w-2 shrink-0 rounded-full ${
-                rawBypass
-                  ? "animate-led-pulse bg-amber-400"
-                  : isStreaming
-                    ? "animate-led-pulse bg-emerald-400"
-                    : isWsz
-                      ? ""
-                      : "bg-amber-400"
-              }`}
-              style={
-                isWsz && !rawBypass && !isStreaming
-                  ? {
-                      backgroundColor: wszAccent,
-                      boxShadow: isLight ? "none" : `0 0 6px ${wszAccent}`,
-                    }
-                  : undefined
-              }
-            />
-            {isWsz && wszSkin?.sprites.textSheetUrl ? (
-              <h2 className="flex min-w-0 shrink-0 items-center overflow-hidden">
-                <WszBitmapText
-                  text={props.title}
-                  textSheetUrl={wszSkin.sprites.textSheetUrl}
-                  textSheetWidth={wszSkin.sprites.textSheetWidth}
-                  textSheetHeight={wszSkin.sprites.textSheetHeight}
-                  scale={2}
-                  maxChars={28}
-                  className="shrink-0"
-                  fallbackClassName="font-display hw-text-primary shrink-0 text-[12.5px] font-bold tracking-tight"
-                />
-              </h2>
-            ) : (
-              <h2 className="font-display hw-text-primary shrink-0 text-[12.5px] font-bold tracking-tight">
-                {props.title}
-              </h2>
-            )}
-            {props.subtitle && (
-              <span className="hw-text-muted hidden truncate text-[11px] md:inline">
-                — {props.subtitle}
+      <div className="rack-faceplate rack-container flex h-full min-h-0 flex-col overflow-hidden border">
+        {comparison ? (
+          <div
+            data-effect-controls
+            className="hw-border flex h-10 shrink-0 items-center gap-2 border-b bg-amber-400/10 px-2 sm:h-[34px]"
+          >
+            <span className="font-mono-tech rounded bg-amber-300 px-1 text-[10px] font-bold text-black">
+              A/B
+            </span>
+            <div
+              role="status"
+              className="hw-text-primary flex min-w-0 flex-1 flex-col gap-x-2 text-[11px] sm:flex-row sm:items-center"
+            >
+              <span className="truncate font-semibold">
+                {comparison.measuring ? "Matching" : "Without"}{" "}
+                {compiledGraph.stages.find((stage) => stage.id === comparison.stageId)?.name}
               </span>
-            )}
+              {!comparison.measuring && (
+                <span className="font-mono-tech hw-text-secondary shrink-0 text-[10px]">
+                  {comparisonLevelLabel(comparison.trimDb)}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={dspEngine.endComparison}
+              className="hw-button shrink-0 cursor-pointer rounded border px-2 py-1 text-[10px] font-semibold"
+            >
+              {comparison.measuring ? "Cancel" : "Restore"}
+            </button>
           </div>
-
-          <div className="flex shrink-0 items-center gap-2">
-            {demoRevealSecLeft !== null && rawBypass && (
-              <button
-                type="button"
-                onClick={onEngageNow}
-                className={`font-mono-tech flex cursor-pointer items-center gap-1.5 rounded border px-2 py-0.5 text-[9px] font-semibold uppercase ${
-                  isLight
-                    ? "border-amber-600/55 bg-amber-500/15 text-amber-900 hover:bg-amber-500/25"
-                    : "border-amber-400/65 bg-amber-500/18 text-amber-400 hover:bg-amber-500/28"
-                }`}
-              >
-                <span>RAW PREVIEW · {demoRevealSecLeft.toFixed(1)}s</span>
-                <span className="underline">ENGAGE NOW</span>
-              </button>
+        ) : (
+          <div
+            className={
+              wszSkin
+                ? "wsz-rack-header hw-border shrink-0 border-b"
+                : "hw-border flex h-10 shrink-0 items-center justify-between gap-2 border-b px-3 sm:h-[34px]"
+            }
+          >
+            {wszSkin ? (
+              <>
+                {wszSkin.sprites.titlebarFullUrl && (
+                  <img
+                    className="wsz-title-art wsz-pixel"
+                    src={wszSkin.sprites.titlebarFullUrl}
+                    alt=""
+                    draggable={false}
+                    width={275}
+                    height={14 + detailHeight}
+                    data-illustrated={detailHeight > 15}
+                  />
+                )}
+                <div className="wsz-rack-caption min-w-0">
+                  <h2 className="hw-text-primary truncate font-bold" title={props.title}>
+                    {props.title}
+                  </h2>
+                  <span
+                    className="hw-text-secondary block truncate font-semibold"
+                    title={wszSkin.name}
+                  >
+                    {wszSkin.name} / {stageCount} {stageCount === 1 ? "stage" : "stages"}
+                  </span>
+                </div>
+              </>
+            ) : (
+              <div className="flex min-w-0 items-center gap-2">
+                <span
+                  className={`h-2 w-2 shrink-0 rounded-full ${
+                    rawBypass
+                      ? "animate-led-pulse bg-amber-400"
+                      : isStreaming
+                        ? "animate-led-pulse bg-emerald-400"
+                        : "bg-amber-400"
+                  }`}
+                />
+                <h2 className="font-display hw-text-primary truncate text-[12.5px] font-bold tracking-tight">
+                  {props.title}
+                </h2>
+                {props.subtitle && (
+                  <span className="hw-text-muted hidden truncate text-[11px] md:inline">
+                    · {props.subtitle}
+                  </span>
+                )}
+              </div>
             )}
-            {props.source && renderNode(props.source)}
-          </div>
-        </div>
 
-        <div className="flex min-h-0 flex-1 items-stretch gap-2.5 overflow-x-auto overflow-y-hidden p-2.5">
+            <div className="rack-header-actions flex shrink-0 items-center gap-2 empty:hidden">
+              {demoRevealSecLeft !== null && rawBypass && (
+                <button
+                  type="button"
+                  onClick={onEngageNow}
+                  className={`font-mono-tech flex cursor-pointer items-center gap-1.5 rounded border px-2 py-0.5 text-[9px] font-semibold uppercase ${
+                    isLight
+                      ? "border-amber-600/55 bg-amber-500/15 text-amber-900 hover:bg-amber-500/25"
+                      : "border-amber-400/65 bg-amber-500/18 text-amber-400 hover:bg-amber-500/28"
+                  }`}
+                >
+                  <span>RAW PREVIEW · {demoRevealSecLeft.toFixed(1)}s</span>
+                  <span className="underline">ENGAGE NOW</span>
+                </button>
+              )}
+              {props.source && renderNode(props.source)}
+            </div>
+          </div>
+        )}
+
+        <div
+          className="rack-module-strip flex min-h-0 flex-1 items-stretch gap-2.5 overflow-x-auto overflow-y-hidden p-2.5"
+          data-wide={stageCount > 4}
+        >
           {renderNode(props.modules)}
         </div>
 
@@ -1875,8 +1953,20 @@ export const Rack = defineComponent({
   },
 });
 
-export const rackLibrary = createLibrary({
+const baseRackLibrary = createLibrary({
   root: "Rack",
   components: [Rack, Module, Knob, Fader, Toggle, Meter, Note, Groove],
   componentGroups: RACK_COMPONENT_GROUPS,
 });
+
+// Cache generated JSON schema so Renderer.Root remounts (on new racks / undo) skip re-traversing Zod schemas.
+let cachedRackJsonSchema: ReturnType<typeof baseRackLibrary.toJSONSchema> | null = null;
+export const rackLibrary: typeof baseRackLibrary = {
+  ...baseRackLibrary,
+  toJSONSchema() {
+    if (!cachedRackJsonSchema) {
+      cachedRackJsonSchema = baseRackLibrary.toJSONSchema();
+    }
+    return cachedRackJsonSchema;
+  },
+};

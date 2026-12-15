@@ -1,4 +1,13 @@
+import { mergeStatements } from "@openuidev/lang-core";
+import { type AudioFaultPin, faultForPrompt } from "../audio/faultCatalog";
+import type { CompiledGrooveSpec, GroovePerformance } from "../audio/grooveConstants";
+import { grooveStatement } from "../audio/grooveScore";
+import { requestedPassage, wantsPassage } from "../audio/passage";
+import { createSketch } from "../audio/sketches";
+import { arrangeSong, findSong } from "../audio/songCatalog";
+import { EFFECTS, isMusicPrompt, namedReference } from "./music-intent";
 import type { DspStageType, ModuleAccent } from "./rack-schema";
+import { arrangementPatch, toggleEffect } from "./score-edit";
 
 export type EditPatchId =
   | "am-radio"
@@ -185,7 +194,7 @@ function renderRootLine(
   source?: string,
 ): string {
   const sourceArg = source ? `, ${source}` : "";
-  return `root = Rack("${title}", "${subtitle}", "${tag}", [${modules.join(", ")}], [${notes.join(", ")}]${sourceArg})`;
+  return `root = Rack(${JSON.stringify(title)}, ${JSON.stringify(subtitle)}, ${JSON.stringify(tag)}, [${modules.join(", ")}], [${notes.join(", ")}]${sourceArg})`;
 }
 
 function buildFullRack(
@@ -265,13 +274,18 @@ export const STARTER_PODCAST_PROGRAM = buildFullRack(
       ],
       ["noteComp", "OPTO 3.2:1", "Locked broadcast voice dynamics smoothly"],
     ),
-    outMod("MASTER OUT", 1.5),
+    outMod("MASTER OUT", 0),
   ],
 );
 
+// Distinct from an explicitly chosen blank bus so switching back to a song can restore its preset.
+export const AUTO_INPUT_PROGRAM = buildFullRack("Studio input", "Current audio", "AUDIO", [
+  outMod("MASTER OUT", 0),
+]);
+
 export const CLEAN_SCRATCH_PROGRAM = buildFullRack(
   "Clean Studio Bus",
-  "Empty 500-series rack — type any sound or beat below",
+  "Empty 500-series rack. Type a sound or beat below.",
   "48kHz · CLEAN",
   [outMod("MASTER OUT", 0)],
   { extraNotes: [["noteStart", "CLEAN BUS", "Type any sound, beat, or click a red fault pin"]] },
@@ -508,7 +522,17 @@ const MOD = {
       "notch",
       `$bypassNotch${hz}`,
       [
-        K(`kNotch${hz}Freq`, `$notch${hz}Freq`, hz, "freq", "NOTCH HZ", "Hz", 40, 240, 0.5),
+        K(
+          `kNotch${hz}Freq`,
+          `$notch${hz}Freq`,
+          hz,
+          "freq",
+          "NOTCH HZ",
+          "Hz",
+          Math.min(40, hz),
+          Math.max(240, hz),
+          0.5,
+        ),
         K(`kNotch${hz}Q`, `$notch${hz}Q`, 9.5, "q", "SHARPNESS", "Q", 2, 18, 0.5),
         M(`mNotch${hz}Hum`, "60Hz ATTEN", "hum"),
       ],
@@ -518,7 +542,8 @@ const MOD = {
 
 export function buildFaultPinPatch(
   currentProgram: string,
-  fault: { hz: number; label: string; faultKind: "hum" | "mud" | "harsh" | "sibilance" | "thin" },
+  fault: Pick<AudioFaultPin, "hz" | "label" | "faultKind"> &
+    Partial<Pick<AudioFaultPin, "fixDeltaDb" | "id">>,
 ): string {
   const hz = Math.max(40, Math.min(12000, Math.round(fault.hz)));
 
@@ -532,40 +557,45 @@ export function buildFaultPinPatch(
     );
   }
   if (fault.faultKind === "thin") {
-    return splicePatch(
-      currentProgram,
-      "Warm Body",
-      "Warm 180Hz low-shelf boost spliced live",
-      "48kHz · SURGICAL",
-      [
-        {
-          mod: mod(
-            "modBodyShelf",
-            "body_shelf",
-            "WARM BODY",
-            "amber",
-            "lowshelf",
-            "$bypassBodyShelf",
-            [
-              K("kBodyFreq", "$bodyFreq", 190, "freq", "SHELF HZ", "Hz", 80, 420, 5),
-              K("kBodyGain", "$bodyGain", 6.5, "gain", "BODY BOOST", "dB", -12, 12, 0.5),
-            ],
-            ["noteBodyShelf", "BODY +6.5dB", "Restored missing 190Hz low-end warmth"],
-          ),
-        },
-      ],
-    );
+    // A low shelf is at half of its dB gain at the corner frequency.
+    const shelf = Math.min(12, 2 * (fault.fixDeltaDb ?? 3) + 0.2);
+    return splicePatch(currentProgram, "Warm Body", `Low shelf at ${hz} Hz`, "48kHz · SURGICAL", [
+      {
+        mod: mod(
+          "modBodyShelf",
+          "body_shelf",
+          "WARM BODY",
+          "amber",
+          "lowshelf",
+          "$bypassBodyShelf",
+          [
+            K("kBodyFreq", "$bodyFreq", hz, "freq", "SHELF HZ", "Hz", 80, 420, 5),
+            K("kBodyGain", "$bodyGain", shelf, "gain", "BODY BOOST", "dB", -12, 12, 0.1),
+          ],
+          ["noteBodyShelf", `BODY +${shelf}dB`, `Low shelf at ${hz} Hz`],
+        ),
+      },
+    ]);
   }
 
   const freqLabel = hz >= 1000 ? `${(hz / 1000).toFixed(1)}k` : `${hz}Hz`;
+  // A pin specifies a minimum change. One control step clears the threshold after
+  // Web Audio's float32 rounding. Preserve exact dB values on manual EQ requests.
+  const target = fault.fixDeltaDb ?? (fault.faultKind === "mud" ? -7.5 : -6.5);
+  const gainDb = Math.max(-15, Math.min(12, target + (fault.id ? Math.sign(target) * 0.1 : 0)));
   const tagWord =
-    fault.faultKind === "mud" ? "DE-MUD" : fault.faultKind === "sibilance" ? "DE-ESS" : "DE-HARSH";
-  const cutDb = fault.faultKind === "mud" ? -7.5 : -6.5;
+    gainDb > 0
+      ? "BOOST"
+      : fault.faultKind === "mud"
+        ? "DE-MUD"
+        : fault.faultKind === "sibilance"
+          ? "DE-ESS"
+          : "DE-HARSH";
   const qVal = fault.faultKind === "sibilance" ? 3.8 : 2.8;
   return splicePatch(
     currentProgram,
     `${tagWord} ${freqLabel}`,
-    `Surgical ${cutDb}dB dip at ${freqLabel} spliced mid-loop`,
+    `${gainDb} dB at ${freqLabel}`,
     "48kHz · SURGICAL",
     [
       {
@@ -584,14 +614,14 @@ export function buildFaultPinPatch(
               "freq",
               "TARGET HZ",
               "Hz",
-              Math.max(60, Math.round(hz * 0.45)),
+              Math.max(40, Math.round(hz * 0.45)),
               Math.min(12000, Math.round(hz * 1.9)),
               hz >= 1000 ? 50 : 5,
             ),
-            K(`kFix${hz}Gain`, `$fix${hz}Gain`, cutDb, "gain", "CUT GAIN", "dB", -15, 6, 0.5),
+            K(`kFix${hz}Gain`, `$fix${hz}Gain`, gainDb, "gain", "GAIN", "dB", -15, 12, 0.1),
             K(`kFix${hz}Q`, `$fix${hz}Q`, qVal, "q", "BAND Q", "Q", 0.8, 10, 0.2),
           ],
-          [`noteFix${hz}`, `${tagWord} ${freqLabel}`, `Surgical ${cutDb}dB cut cleared spike`],
+          [`noteFix${hz}`, `${tagWord} ${freqLabel}`, `${gainDb} dB at ${freqLabel}`],
         ),
       },
     ],
@@ -671,13 +701,84 @@ export function buildEditModePatch(currentProgram: string, patchId: EditPatchId)
   }
 }
 
+export function rackForScore(score: CompiledGrooveSpec, description = "Local reference") {
+  return buildFullRack(
+    score.title,
+    description,
+    `${score.bpm} BPM · ${score.meter ?? "4/4"}`,
+    [outMod("MASTER OUT", 0)],
+    { grooveLine: grooveStatement(score) },
+  );
+}
+
+export function rackForSong(
+  score: CompiledGrooveSpec,
+  song: NonNullable<ReturnType<typeof findSong>>,
+  prompt = "",
+) {
+  const defaults =
+    song.id === "mesmerised" || song.id === "tieduprightnow" || song.id === "one-more-time"
+      ? [MOD.tremolo(score.bpm / 60, 25, 8, "DISCO PULSE"), MOD.chorus()]
+      : score.drumStyle === "none"
+        ? [MOD.reverb(1.8, "RECITAL ROOM")]
+        : score.drumStyle === "trap"
+          ? [MOD.tape(18)]
+          : [MOD.tape(12)];
+  const text = prompt.toLowerCase().replace(song.title.toLowerCase(), "");
+  const effects = new Map(defaults.map((m) => [m.stageType, m]));
+  const commands = [
+    ["reverb|hall|plate", MOD.reverb(/\b(huge|cathedral|canyon)\b/.test(text) ? 4.2 : 2.6)],
+    ["echo|delay", MOD.delay(/\b(canyon|huge)\b/.test(text) ? 310 : 140, 46)],
+    ["phaser|phase|small stone", MOD.phaser()],
+    ["tape|saturation|drive", MOD.tape(42)],
+    [
+      "tremolo|autopan|sidechain",
+      MOD.tremolo(Number((score.bpm / 60).toFixed(2)), 45, /autopan/.test(text) ? 90 : 8),
+    ],
+    [
+      "stereo chorus|chorus effect|chorus pedal|(?:add|with|plus|use) (?:a |the )?chorus",
+      MOD.chorus(),
+    ],
+    ["lo-?fi|vinyl", MOD.lofi()],
+  ] as const;
+  for (const [names, mod] of commands) {
+    const term = `(?:The )?(?:${names})\\b`;
+    const negative = mod.stageType === "chorus" ? "(?:the )?(?:stereo )?chorus\\b" : term;
+    if (
+      new RegExp(`\\b(?:without|no|remove|disable|bypass|drop|turn off) ${negative}`, "i").test(
+        text,
+      )
+    )
+      effects.delete(mod.stageType);
+    else if (new RegExp(`\\b${term}`, "i").test(text)) effects.set(mod.stageType, mod);
+  }
+  if (/\b(?:dry|no effects|without (?:any )?(?:effects|fx)|no fx)\b/.test(text)) effects.clear();
+  return buildFullRack(
+    score.title,
+    song.hook,
+    `${score.bpm} BPM · ${score.meter}`,
+    [...effects.values(), outMod("MASTER OUT", 0)],
+    { grooveLine: grooveStatement(score) },
+  );
+}
+
+function unavailable(message: string, isEdit = false) {
+  return { code: "", isEdit, unavailable: message };
+}
+
 /** Local offline fallback compiler when OpenUI Gateway is unavailable. */
 export function resolveDemoOpenUIResponse(input: {
   prompt: string;
   currentProgram?: string | null;
-  mode?: "build" | "edit";
+  mode?: "build" | "edit" | "arrange";
   editId?: EditPatchId;
-}): { code: string; isEdit: boolean } {
+  performance?: GroovePerformance;
+}): {
+  code: string;
+  isEdit: boolean;
+  kind?: "catalog" | "sketch" | "rack" | "patch" | "arrangement";
+  unavailable?: string;
+} {
   const { prompt, currentProgram, mode, editId } = input;
   const lower = prompt.toLowerCase();
 
@@ -685,6 +786,55 @@ export function resolveDemoOpenUIResponse(input: {
     return { code: buildEditModePatch(currentProgram, editId), isEdit: true };
   }
 
+  if (mode === "arrange") {
+    const code = currentProgram && arrangementPatch(currentProgram, prompt);
+    return code
+      ? { code, isEdit: true, kind: "arrangement" }
+      : unavailable(
+          wantsPassage(prompt)
+            ? "That passage isn’t available in this take. Pick a section in Songs."
+            : "I couldn’t apply that change to this score. Your take is unchanged.",
+          true,
+        );
+  }
+  if (currentProgram && mode === "edit") {
+    const fault = faultForPrompt(prompt);
+    if (fault)
+      return { isEdit: true, kind: "patch", code: buildFaultPinPatch(currentProgram, fault) };
+    const hz = parseExplicitFreqHz(prompt);
+    if (
+      hz &&
+      /\b(boost|cut|trim|attenuate|raise|lift|reduce|dip|increase|decrease)\b/.test(lower)
+    ) {
+      const amount = lower.match(/([+-]?\d+(?:\.\d+)?)\s*db\b/)?.[1];
+      const boost = /\b(boost|raise|lift|increase)\b/.test(lower);
+      const db = (boost ? 1 : -1) * Math.abs(Number(amount ?? 3));
+      return {
+        isEdit: true,
+        kind: "patch",
+        code: buildFaultPinPatch(currentProgram, {
+          hz,
+          label: `${hz}Hz`,
+          faultKind: hz < 350 ? "mud" : "harsh",
+          fixDeltaDb: db,
+        }),
+      };
+    }
+    const code = toggleEffect(currentProgram, prompt);
+    if (code !== null)
+      return code
+        ? { code, isEdit: true, kind: "patch" }
+        : unavailable("That effect isn’t on this rack. Your take is unchanged.", true);
+  }
+  const song = findSong(prompt);
+  if (song && mode !== "edit") {
+    if (requestedPassage(song, lower.replace(song.title.toLowerCase(), "")) === "missing")
+      return unavailable(
+        "That section isn't in the local score. Pick an available passage in Songs.",
+      );
+    const score = arrangeSong(song, prompt, input.performance);
+    return { isEdit: false, kind: "catalog", code: rackForSong(score, song, prompt) };
+  }
   if (/(apollo|capsule|astronaut|spacesuit|helmet|nasa)/.test(lower)) {
     return {
       isEdit: false,
@@ -794,7 +944,7 @@ export function resolveDemoOpenUIResponse(input: {
 
   if (mode === "edit" && currentProgram?.trim()) {
     const blocks: Array<{ mod: ModuleBlock; atFront?: boolean }> = [];
-    if (/(notch|60\s*hz|50\s*hz|hum)/.test(lower))
+    if (/\b(notch|60\s*hz|50\s*hz|hum)\b/.test(lower))
       blocks.push({ mod: MOD.notch(parseExplicitFreqHz(prompt) ?? 60), atFront: true });
     if (/(radio|am |90s|telephone|bandpass)/.test(lower)) blocks.push({ mod: MOD.amRadio() });
     if (/(lofi|lo-fi|vinyl|crackle)/.test(lower)) blocks.push({ mod: MOD.lofi() });
@@ -837,144 +987,49 @@ export function resolveDemoOpenUIResponse(input: {
         code: buildFaultPinPatch(currentProgram, { hz, label: `${hz}Hz`, faultKind: kind }),
       };
     }
-    return { isEdit: true, code: buildEditModePatch(currentProgram, "hall-reverb") };
+    return unavailable("I couldn’t match that edit locally. Your rack is unchanged.", true);
   }
 
-  if (
-    /(hotel california|bohemian rhapsody|tame impala|parcels|scenic|mesmerised|mesmerized|nu-disco|psych|psychedelic|daft punk|khruangbin|mac demarco|men i trust|french touch|overcooked|kitchen|music|beat|song|track|soundtrack|groove|jazz|lo-fi|lofi|8-bit|chiptune|funk|disco|synthwave|synth[- ]?pop|piano|ballad|cover|remix|indie)/.test(
-      lower,
-    )
-  ) {
-    const isHotel = /(hotel california|california.*piano|piano.*california)/.test(lower);
-    const isBohemian = /(bohemian|rhapsody)/.test(lower);
-    const isTame = /(tame impala|psych|psychedelic|lonerism|currents)/.test(lower);
-    const isParcels = /(parcels|daft punk|french touch|nile rodgers)/.test(lower);
-    const isScenic = /(scenic|mesmerised|mesmerized|nu-disco|balearic|chillwave)/.test(lower);
-    const isLofi = /(lo-fi|lofi|chill|rainy|study)/.test(lower);
-    const isChip = /(8-bit|8bit|chiptune|arcade|boss)/.test(lower);
+  const missingSong =
+    "No local score for that title. Choose a song, import a reference or try again online.";
+  if (namedReference(prompt)) return unavailable(missingSong);
 
-    if (isHotel) {
-      // 16-bar (~50.5s at 76 BPM) acoustic grand piano arrangement: descending intro arpeggios + rising chorus
-      const introMelody =
-        "F#4,B4,D5,F#5,D5,B4,F#4,B4,F#4,A#4,C#5,F#5,C#5,A#4,F#4,A#4,E4,A4,C#5,E5,C#5,A4,E4,A4,E4,G#4,B4,E5,B4,G#4,E4,G#4,D4,G4,B4,D5,B4,G4,D4,G4,D4,F#4,A4,D5,A4,F#4,D4,F#4,E4,G4,B4,E5,B4,G4,E4,G4,F#4,A#4,C#5,F#5,E5,D5,C#5,A#4";
-      const verseMelody =
-        "F#5,~,D5,B4,D5,F#5,E5,D5,C#5,~,A#4,F#4,A#4,C#5,D5,C#5,E5,~,C#5,A4,C#5,E5,D5,C#5,B4,~,G#4,E4,G#4,B4,C#5,B4,D5,~,B4,G4,B4,D5,C#5,B4,A4,~,F#4,D4,F#4,A4,B4,A4,G4,B4,E5,~,G5,F#5,E5,D5,C#5,~,A#4,C#5,F#5,~,D5,C#5";
-      return {
-        isEdit: false,
-        code: buildFullRack(
-          "Hotel California Piano",
-          "16-bar concert grand piano ballad — descending arpeggios into soaring chorus (~51s)",
-          "48kHz · PIANO",
-          [MOD.tape(24), MOD.chorus(), MOD.reverb(3.2, "CONCERT HALL"), outMod("MASTER OUT", 1.0)],
-          {
-            grooveLine: `groove = Groove("Desert Highway Piano", 76, "piano", "none", "${introMelody},${verseMelody}", "B2,F#2,A2,E2,G2,D2,E2,F#2,B2,F#2,A2,E2,G2,D2,E2,F#2", "Bm,F#7,A,E,G,D,Em,F#7,Bm,F#7,A,E,G,D,Em,F#7", 0.04)`,
-          },
-        ),
-      };
-    }
-    if (isBohemian) {
-      // 24-bar (~55.4s at 104 BPM) synth-pop anthem: dreamy ballad synth intro -> rising pre-chorus -> driving modulated synth-pop hook
-      const partA =
-        "D5,~,F5,D5,C5,~,D5,.,D5,F5,G5,F5,D5,~,C5,.,C5,~,Eb5,G5,F5,Eb5,D5,C5,D5,~,Bb4,.,G4,A4,Bb4,C5,D5,~,F5,G5,A5,G5,F5,D5,Eb5,~,D5,C5,Bb4,~,A4,.,G4,Bb4,D5,G5,F5,Eb5,D5,C5,C5,~,D5,Eb5,F5,~,.,.";
-      const partB =
-        "Bb5,~,A5,G5,F5,~,D5,.,G5,~,F5,Eb5,D5,~,Bb4,.,Eb5,G5,Bb5,G5,F5,Eb5,D5,C5,D5,F5,Bb5,A5,G5,~,F5,.,Eb5,~,G5,Bb5,C6,Bb5,G5,Eb5,F5,~,A5,C6,Bb5,A5,G5,F5,G5,Bb5,D6,C6,Bb5,A5,G5,F5,F5,~,G5,A5,Bb5,~,.,.";
-      const partC =
-        "Bb5,Bb5,A5,G5,F5,.,D5,F5,G5,G5,F5,Eb5,D5,.,Bb4,D5,Eb5,.,G5,Bb5,C6,Bb5,G5,Eb5,F5,.,A5,C6,Bb5,~,G5,F5,G5,Bb5,D6,~,C6,Bb5,A5,G5,Eb5,G5,Bb5,~,A5,G5,F5,Eb5,D5,F5,Bb5,A5,G5,F5,Eb5,D5,C5,Eb5,F5,A5,Bb5,~,~,.";
-      return {
-        isEdit: false,
-        code: buildFullRack(
-          "Bohemian Synth-Pop",
-          "24-bar multi-section synth-pop anthem — ballad verse to driving 80s Juno chorus (~55s)",
-          "48kHz · SYNTH-POP",
-          [
-            MOD.chorus(),
-            MOD.phaser(0.32, 46, 38, "JUNO PHASE"),
-            MOD.delay(288, 38, "NEON ECHO"),
-            MOD.reverb(3.0, "ARENA PLATE"),
-            outMod("MASTER OUT", 1.0),
-          ],
-          {
-            grooveLine: `groove = Groove("Rhapsody Neon Synth-Pop", 104, "synth", "disco", "${partA},${partB},${partC}", "Bb1,Bb2,G1,G2,C2,C3,F1,F2,Bb1,Bb2,Eb2,Eb3,G1,G2,F1,F2,Bb1,Bb2,G1,G2,Eb2,Eb3,Bb1,Bb2,Eb2,Eb3,F1,F2,G1,G2,F1,F2,Bb1,Bb2,G1,G2,Eb2,Eb3,F1,F2,G1,G2,Eb2,Eb3,Bb1,Bb2,F1,F2", "Bb,Gm7,Cm7,F7,Bb,Eb,Gm7,F7,Bb,Gm7,Eb,Bb,Eb,F7,Gm7,F7,Bb,Gm7,Eb,F7,Gm7,Eb,Bb,F7", 0.06)`,
-          },
-        ),
-      };
-    }
-
-    if (isTame) {
-      return {
-        isEdit: false,
-        code: buildFullRack(
-          "Currents Psych Synth",
-          "Juno-106 stereo pads, fuzzy psych bass, crushed drums & Small Stone phaser",
-          "48kHz · PSYCH",
-          [
+  if (isMusicPrompt(prompt) || /kitchen|chillwave|8bit|arcade/.test(lower)) {
+    const { score, palette } = createSketch(prompt, input.performance);
+    const blocks =
+      palette === "psych"
+        ? [
             MOD.phaser(0.38, 66, 68, "SMALL STONE"),
             MOD.chorus(),
             MOD.tape(54),
-            MOD.reverb(3.0, "PSYCH HALL"),
-            outMod(),
-          ],
-          {
-            grooveLine: `groove = Groove("Currents Drift", 112, "pad", "psych", "E5,~,D5,B4,.,G4,A4,B4,D5,~,B4,A4,.,E4,G4,A4", "C2,.,C3,B2,B1,.,B2,A2,A1,.,A2,G2,E2,.,G2,B2", "Cmaj9,Bm7,Am9,Em7", 0.08)`,
-          },
-        ),
-      };
-    }
-    if (isParcels) {
-      return {
-        isEdit: false,
-        code: buildFullRack(
-          "Parcels Disco-Funk",
-          "Nile Rodgers rhythm guitar chops, disco claps, Moog bass & French-touch glue",
-          "48kHz · DISCO",
-          [
-            MOD.phaser(0.4, 44, 34, "DISCO PHASE"),
-            MOD.tremolo(1.97, 36, 12, "FRENCH PUMP"),
-            MOD.tape(32),
-            MOD.reverb(2.2, "STUDIO PLATE"),
-            outMod(),
-          ],
-          {
-            grooveLine: `groove = Groove("Berlin Night Disco", 118, "guitar", "disco", "D5,.,B4,G4,A4,.,B4,D5,E5,.,D5,B4,A4,G4,F#4,A4", "G2,G3,.,G2,E2,E3,.,E2,C2,C3,.,C2,D2,D3,F#2,A2", "Gmaj9,Em9,Cmaj9,D9", 0.12)`,
-          },
-        ),
-      };
-    }
-    if (isScenic) {
-      return {
-        isEdit: false,
-        code: buildFullRack(
-          "Mesmerised Nu-Disco",
-          "Shimmering 16th stereo arp, Juno sunset pads, sidechain breath & hall wash",
-          "48kHz · NU-DISCO",
-          [
-            MOD.chorus(),
-            MOD.tremolo(1.95, 44, 24, "SUNSET PUMP"),
-            MOD.delay(256, 44, "BALEARIC ECHO"),
-            MOD.reverb(3.4, "SUNSET HALL"),
-            outMod(),
-          ],
-          {
-            grooveLine: `groove = Groove("Sunset Mesmerised", 117, "arp", "disco", "B4,~,D5,.,E5,D5,B4,.,A4,~,B4,.,G4,.,E4,.", "G2,.,G3,G2,E2,.,E3,E2,C2,.,C3,C2,D2,.,D3,F#2", "Gmaj7,Em9,Cmaj7,D6", 0.05)`,
-          },
-        ),
-      };
-    }
-
-    const grooveLine = isLofi
-      ? `groove = Groove("Midnight Study Loop", 84, "rhodes", "boom-bap", "E5,~,D5,C5,B4,.,G4,A4,C5,~,B4,A4,G4,.,E4,G4", "F2,.,.,C3,E2,.,.,B2,D2,.,.,A2,C2,.,G2,.", "Fmaj7,Em7,Dm7,Cmaj7", 0.28)`
-      : isChip
-        ? `groove = Groove("Pixel Boss Theme", 152, "chiptune", "chiptune", "E5,E5,G5,B5,A5,G5,F#5,E5,D5,D5,F#5,A5,G5,F#5,E5,D5", "E2,E3,E2,E3,D2,D3,D2,D3,C2,C3,C2,C3,B1,B2,B1,B2", "Em,D,Cmaj7,B7", 0)`
-        : `groove = Groove("Kitchen Rush Beat", 138, "marimba", "swing", "C5,E5,G5,A5,G5,.,E5,D5,C5,E5,G5,C6,A5,G5,E5,D5,F5,A5,C6,B5,A5,.,G5,E5,D5,F5,A5,G5,F5,E5,D5,B4", "C3,.,G2,.,A2,.,E2,.,F2,.,C3,.,G2,.,D3,.", "Cmaj7,Am7,Dm7,G7", 0.34)`;
-
+            MOD.reverb(3, "PSYCH HALL"),
+          ]
+        : palette === "disco"
+          ? [
+              MOD.phaser(0.4, 44, 34, "DISCO PHASE"),
+              MOD.tremolo(Number((score.bpm / 60).toFixed(2)), 36, 12, "FRENCH PUMP"),
+              MOD.tape(32),
+              MOD.reverb(2.2, "STUDIO PLATE"),
+            ]
+          : palette === "scenic"
+            ? [
+                MOD.chorus(),
+                MOD.tremolo(Number((score.bpm / 60).toFixed(2)), 44, 24, "SUNSET PUMP"),
+                MOD.delay(256, 44, "BALEARIC ECHO"),
+                MOD.reverb(3.4, "SUNSET HALL"),
+              ]
+            : palette === "neon"
+              ? [MOD.chorus(), MOD.delay(210, 25), MOD.reverb(2.4)]
+              : [palette === "lofi" ? MOD.lofi() : MOD.tape(28), MOD.delay(108, 22, "ROOM SLAP")];
     return {
       isEdit: false,
+      kind: "sketch",
       code: buildFullRack(
-        isLofi ? "Rainy Lo-Fi Rhodes" : isChip ? "8-Bit Boss Rush" : "Kitchen Rush Swing",
-        "Procedural 4-bar stereo groove through live 500-series chain",
-        "48kHz · GROOVE",
-        [isLofi ? MOD.lofi() : MOD.tape(32), MOD.delay(108, 22, "ROOM SLAP"), outMod()],
-        { grooveLine },
+        score.title,
+        `Original sketch · ${score.instrument} and ${score.drumStyle}`,
+        `${score.bpm} BPM · ${score.meter}`,
+        [...blocks, outMod("MASTER OUT", 0)],
+        { grooveLine: grooveStatement(score) },
       ),
     };
   }
@@ -1001,7 +1056,22 @@ export function resolveDemoOpenUIResponse(input: {
     };
   }
 
-  return { isEdit: false, code: STARTER_PODCAST_PROGRAM };
+  if (mode !== "edit" && EFFECTS.test(prompt)) {
+    const patch = resolveDemoOpenUIResponse({
+      prompt,
+      mode: "edit",
+      currentProgram: CLEAN_SCRATCH_PROGRAM,
+    });
+    if (patch.code)
+      return {
+        isEdit: false,
+        kind: "rack",
+        code: mergeStatements(CLEAN_SCRATCH_PROGRAM, patch.code),
+      };
+  }
+  if (/podcast|voice|hum|mud|nois|de-ess|rescue|mic/.test(lower))
+    return { isEdit: false, kind: "rack", code: STARTER_PODCAST_PROGRAM };
+  return unavailable(missingSong);
 }
 
 export function extractStatementIds(program: string): string[] {

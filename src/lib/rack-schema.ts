@@ -5,7 +5,12 @@ import {
   markReactive,
 } from "@openuidev/lang-core";
 import { z } from "zod/v4";
-import { GROOVE_DRUM_STYLES, GROOVE_INSTRUMENTS } from "../audio/grooveSynth";
+import {
+  GROOVE_DRUM_STYLES,
+  GROOVE_INSTRUMENTS,
+  GROOVE_METERS,
+  GROOVE_PERFORMANCES,
+} from "../audio/grooveConstants";
 
 export const MODULE_ACCENTS = ["amber", "vermilion", "emerald", "cyan", "violet"] as const;
 export type ModuleAccent = (typeof MODULE_ACCENTS)[number];
@@ -36,39 +41,34 @@ export const VALID_DSP_STAGE_SET = new Set<string>(DSP_STAGE_TYPES);
 export const VALID_ACCENT_SET = new Set<string>(MODULE_ACCENTS);
 
 export const COMPONENT_DESCRIPTIONS = {
-  Knob: "Rotary studio hardware encoder bound two-way to a reactive numeric $variable. param identifies the local DSP stage parameter (freq, gain, q, mix, drive, tone, time, feedback, damp, decay, predelay, rate, depth, stereo, threshold, ratio, makeup, lowGain, midFreq, midGain, highGain) compiled directly into WebAudio AudioParams.",
-  Fader:
-    "Vertical machined studio channel fader bound two-way to a reactive numeric $variable (identical arguments to Knob). Ideal for master gain, wet/dry mix sends, and graphic EQ gain bands.",
-  Toggle:
-    'Illuminated hardware toggle switch bound two-way to a reactive boolean $variable (e.g. param "crackle" for vinyl crackle layer).',
-  Meter:
-    'Live 60fps calibrated LED studio meter reading WebAudio DSP telemetry. source must be "input", "output", "gr" (compressor gain reduction), or "hum" (60Hz attenuation).',
+  Knob: "Rotary control for a numeric stage parameter.",
+  Fader: "Vertical slider for gain, mix or EQ levels.",
+  Toggle: 'Boolean switch for lofi "crackle".',
+  Meter: 'Live input or output level, compressor reduction ("gr") or 60 Hz attenuation ("hum").',
   Module:
-    "Anodized 500-series studio rack module compiled directly into a live WebAudio DSP processing stage in series order. stageType selects the WebAudio node topology: highpass, lowpass, notch, peaking, lowshelf, highshelf, bandpass, eq3, saturator, compressor, delay, reverb, chorus, phaser, tremolo, lofi, or gain.",
-  Note: "Concise one-line audio engineering rationale chip explaining why a DSP stage or live edit patch was wired.",
+    "A stage in the serial signal chain. Give each module a distinct id and a name up to 14 characters.",
+  Note: "One short explanation of an audible decision.",
   Groove:
-    "Procedural stereo musical beat or full multi-section song (4 to 32 bars, up to 60s max) compiled directly into a fresh WebAudio AudioBuffer. Emit as the 6th argument of Rack(..., source) whenever the user asks for original music, a song cover/reimagining, a beat, or a musical vibe. Omit when processing existing audio.",
-  Rack: "Root 500-series outboard studio rack chassis holding ordered signal-chain Modules compiled directly into WebAudio nodes, optional engineering Notes, and an optional procedural Groove music generator source.",
+    "Instrumental score for a beat, song or loop. The longest lane determines the number of bars.",
+  Rack: "A series of effects in signal order with optional notes and a music source.",
 } as const;
 
 export const RACK_COMPONENT_GROUPS = [
   {
-    name: "Dynamic WebAudio Chassis",
+    name: "Audio rack",
     components: ["Rack", "Module", "Note", "Groove"],
     notes: [
-      "Always start with root = Rack(title, subtitle, signalTag, [modules...], [notes...]) — or pass a 6th argument `groove` when composing brand-new original music/beats.",
-      "Every Module compiles directly into real WebAudio nodes in exact series order. stageType: highpass, lowpass, notch, peaking, lowshelf, highshelf, bandpass, eq3, saturator, compressor, delay, reverb, chorus, phaser, tremolo, lofi, gain.",
-      "Groove(title, bpm, instrument, drumStyle, melody, bass, chords, swing) synthesizes a stereo track from 4 bars (~8s) up to 24–32 bars (~45–60s max). Bar length scales automatically from the chord & melody length! bpm: 54..190 (full-time tempo for trap e.g. 115–156 BPM!). instrument: marimba|brass|piano|rhodes|wurlitzer|guitar|distguitar|strings|choir|bell|pad|arp|synth|chiptune|pluck|organ. drumStyle: trap|rock|dnb|afro|swing|four-on-floor|disco|psych|boom-bap|bossa|chiptune|funk|none. melody & bass: space-grouped bars with exact 8 tokens/bar melody & constant 4 or 8 tokens/bar bass ('.' rest, '~' sustain honored on BOTH melody & 808/bass; optional '!' accent, '?' ghost, '>' legato glide, '+' dyad, '/' ornament; never below C1). chords: 1 clean chord per bar (NEVER '->' or 'N.C.'; supports slash chords Bb/D, G#m/F#, plus m7b5, 7b9, maj9, m9, 11, 13, dim, aug, 5). swing: 0..0.45.",
-      'Keep module names crisp (<= 14 chars, e.g. "HPF-95", "VISOR RING", "LEX HALL", "MASTER OUT") so 500-series faceplates never truncate.',
+      "A stage type may repeat with different ids. Give each bypass and control its own $variable. Initialize bypassed to false for active stages.",
     ],
   },
   {
-    name: "Controls & Telemetry",
+    name: "Controls and meters",
     components: ["Knob", "Fader", "Toggle", "Meter"],
     notes: [
-      "Bind every Knob, Fader, and Toggle value to a unique reactive $variable and every Module bypassed prop to a unique reactive boolean like $bypassHpf = false.",
-      "Use Fader(...) for vertical studio sliders like master output gain, wet/dry mix sends, or graphic EQ bands; use Knob(...) for rotary frequencies, Q, threshold, ratio, drive, and time.",
-      "Local stage param names per stageType: highpass/lowpass/notch (freq, q); peaking/lowshelf/highshelf (freq, gain, q); bandpass (freq, q, mix, drive); eq3 (lowGain, midFreq, midGain, highGain); saturator (drive, tone, mix); compressor (threshold, ratio, makeup); delay (time, feedback, damp, mix); reverb (decay in s, predelay in ms, damp in Hz, mix in %); chorus (rate in Hz, depth in %, tone in Hz, mix in %); phaser (rate in Hz, depth in %, feedback in %, mix in %); tremolo (rate in Hz, depth in %, stereo in % where 0=sidechain pump & 100=autopan, mix in %); lofi (crackle, drive, tone, mix); gain (gain).",
+      "Set min below max, step above zero and each initial value within range. Use only local parameter names supported by the stage.",
+      "highpass, lowpass, notch (freq, q), peaking (freq, gain, q), lowshelf and highshelf (freq, gain), bandpass (freq, q, mix, drive), eq3 (lowGain, midFreq, midGain, highGain).",
+      "saturator (drive, tone, mix), compressor (threshold, ratio, makeup), lofi (crackle, drive, tone, mix), gain (gain). Use Hz for frequencies and tone, dB for gain, threshold and makeup.",
+      "delay (time in ms, feedback, damp, mix), reverb (decay in seconds, predelay in ms, damp, mix), chorus (rate, depth, tone, mix), phaser (rate, depth, feedback, mix), tremolo (rate, depth, stereo, mix). Use Hz for rate and damp, percentages for drive, feedback, mix, depth and stereo. Tremolo stereo goes from 0 for pumping to 100 for autopan.",
     ],
   },
 ];
@@ -114,6 +114,22 @@ export const groovePropsSchema = z.object({
   bass: z.string(),
   chords: z.string(),
   swing: z.number(),
+  meter: z.enum(GROOVE_METERS).optional(),
+  harmonyInstrument: z.enum(GROOVE_INSTRUMENTS).optional(),
+  bassStyle: z.enum(GROOVE_DRUM_STYLES).optional(),
+  drumPattern: z.string().optional(),
+  performance: z.enum(GROOVE_PERFORMANCES).optional(),
+  variation: z.number().optional(),
+  leadSteps: z.number().optional(),
+  bassSteps: z.number().optional(),
+  bassInstrument: z.enum(["auto", ...GROOVE_INSTRUMENTS]).optional(),
+  leadDb: z.number().min(-60).max(12).optional(),
+  bassDb: z.number().min(-60).max(12).optional(),
+  harmonyDb: z.number().min(-60).max(12).optional(),
+  drumsDb: z.number().min(-60).max(12).optional(),
+  tuningCents: z.number().min(-100).max(100).optional(),
+  catalogBar: z.number().int().min(-1).max(255).optional(),
+  catalogShift: z.number().int().min(-96).max(96).optional(),
 });
 
 function coreReactive<T extends z.ZodType>(schema: T): T {

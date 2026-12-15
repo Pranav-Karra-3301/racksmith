@@ -9,6 +9,8 @@
  * silence stripped so drums fire on sample 0 and grooveSynth stays 100% deterministic & fast.
  */
 
+import type { CompiledGrooveSpec, GrooveInstrument } from "./grooveConstants";
+
 export type DrumSampleKind =
   | "kick"
   | "trapkick"
@@ -52,6 +54,8 @@ const DRUM_KINDS: readonly DrumSampleKind[] = [
   "crash",
 ] as const;
 
+const FLUID_ORIGIN_BASE =
+  "https://raw.githubusercontent.com/gleitz/midi-js-soundfonts/gh-pages/FluidR3_GM";
 const FLUID_CDN_BASE = "https://cdn.jsdelivr.net/gh/gleitz/midi-js-soundfonts@gh-pages/FluidR3_GM";
 
 /** Maps acoustic/electromechanical Groove instruments to FluidR3_GM MP3 soundfont folders. */
@@ -60,6 +64,7 @@ const INSTRUMENT_FLUID_SLUGS: Readonly<Record<string, string>> = {
   rhodes: "electric_piano_1",
   wurlitzer: "electric_piano_2",
   brass: "brass_section",
+  flute: "flute",
   strings: "string_ensemble_1",
   choir: "choir_aahs",
   organ: "rock_organ",
@@ -85,6 +90,30 @@ const drumCache = new Map<DrumSampleKind, CachedPcmSample>();
 const instrumentCache = new Map<string, CachedPitchSample[]>();
 let drumLoadPromise: Promise<boolean> | null = null;
 const instrumentLoadPromises = new Map<string, Promise<boolean>>();
+
+/** Allows a Web Worker synth thread to hydrate pre-decoded drum PCM samples directly. */
+export function hydrateDrumSamples(
+  entries: ReadonlyArray<[DrumSampleKind, CachedPcmSample]>,
+): void {
+  for (const [kind, sample] of entries) {
+    drumCache.set(kind, sample);
+  }
+}
+
+/** Allows a Web Worker synth thread to hydrate pre-decoded instrument multi-samples directly. */
+export function hydrateInstrumentSamples(instrument: string, samples: CachedPitchSample[]): void {
+  instrumentCache.set(instrument, samples);
+}
+
+/** Exports decoded drum samples for one-time sync into the synth Web Worker. */
+export function getDecodedDrumEntries(): Array<[DrumSampleKind, CachedPcmSample]> {
+  return Array.from(drumCache.entries());
+}
+
+/** Exports decoded instrument samples for one-time sync into the synth Web Worker. */
+export function getDecodedInstrumentEntries(instrument: string): CachedPitchSample[] | null {
+  return instrumentCache.get(instrument) ?? null;
+}
 
 export interface DecodedBufferLike {
   readonly length: number;
@@ -150,11 +179,20 @@ async function fetchAndDecodeSample(
 ): Promise<CachedPcmSample | null> {
   if (typeof fetch !== "function" || typeof ctx.decodeAudioData !== "function") return null;
   try {
-    const res = await fetch(url);
+    const options: RequestInit = {
+      cache: "force-cache",
+      signal: AbortSignal.timeout(9000),
+      referrerPolicy: "no-referrer",
+    };
+    let res = await fetch(url, options);
+    // Some roots are blocked or missing at the CDN. Only retry that file.
+    if ((res.status === 403 || res.status === 404) && url.startsWith(`${FLUID_CDN_BASE}/`)) {
+      res = await fetch(FLUID_ORIGIN_BASE + url.slice(FLUID_CDN_BASE.length), options);
+    }
     if (!res.ok) return null;
     const arr = await res.arrayBuffer();
     if (arr.byteLength < 64) return null;
-    const decoded = await ctx.decodeAudioData(arr.slice(0));
+    const decoded = await ctx.decodeAudioData(arr);
     return trimLeadingSilenceAndNormalize(decoded, targetPeak);
   } catch {
     return null;
@@ -181,7 +219,7 @@ export function preloadDrumSamples(ctx: DecodeAudioContextLike): Promise<boolean
         }
       }),
     );
-    if (!loadedAny) drumLoadPromise = null;
+    drumLoadPromise = null;
     return loadedAny;
   })();
 
@@ -195,7 +233,8 @@ export function preloadInstrumentSamples(
 ): Promise<boolean> {
   const slug = INSTRUMENT_FLUID_SLUGS[instrument];
   if (!slug) return Promise.resolve(false);
-  if ((instrumentCache.get(instrument)?.length ?? 0) >= 4) return Promise.resolve(false);
+  const existing = instrumentCache.get(instrument) ?? [];
+  if (existing.length >= SPARSE_ROOT_NOTES.length) return Promise.resolve(false);
   const inflight = instrumentLoadPromises.get(instrument);
   if (inflight) return inflight;
   if (!isBrowserRuntime()) {
@@ -203,9 +242,10 @@ export function preloadInstrumentSamples(
   }
 
   const p = (async () => {
-    const results: CachedPitchSample[] = [];
+    const results = [...existing];
     await Promise.all(
       SPARSE_ROOT_NOTES.map(async (root) => {
+        if (existing.some((sample) => sample.midi === root.midi)) return;
         const url = `${FLUID_CDN_BASE}/${slug}-mp3/${root.name}.mp3`;
         const pcm = await fetchAndDecodeSample(ctx, url, 0.9);
         if (pcm && pcm.data.length > 256) {
@@ -213,32 +253,62 @@ export function preloadInstrumentSamples(
         }
       }),
     );
-    if (results.length >= 4) {
-      results.sort((a, b) => a.midi - b.midi);
-      instrumentCache.set(instrument, results);
-      return true;
-    }
     instrumentLoadPromises.delete(instrument);
-    return false;
+    if (results.length === existing.length) return false;
+    // Retain successful downloads for a retry, but wait for at least four roots
+    // before switching either renderer away from procedural synthesis.
+    results.sort((a, b) => a.midi - b.midi);
+    instrumentCache.set(instrument, results);
+    return hasInstrumentSamples(instrument);
   })();
 
   instrumentLoadPromises.set(instrument, p);
   return p;
 }
 
-/** Preloads both drums (if used) and melodic acoustic samples (if applicable) in parallel. */
+/** Keep worker hydration and preloading in sync, including the guitar comp's extra keys. */
+export function grooveInstruments(spec: CompiledGrooveSpec): GrooveInstrument[] {
+  const harmony = spec.harmonyInstrument ?? spec.instrument;
+  const voices = new Set<GrooveInstrument>([spec.instrument, harmony]);
+  if (spec.bassInstrument && spec.bassInstrument !== "auto") voices.add(spec.bassInstrument);
+  if (
+    harmony === "guitar" &&
+    spec.performance !== "faithful" &&
+    (spec.meter ?? "4/4") === "4/4" &&
+    spec.chords
+  ) {
+    voices.add("wurlitzer");
+  }
+  // Both courses on a twelve-string use the same steel-string roots.
+  if (voices.delete("twelve")) voices.add("pluck");
+  return [...voices];
+}
+
+function usesDrumSamples(drumStyle: string): boolean {
+  return drumStyle !== "none" && drumStyle !== "chiptune";
+}
+
+/** A render stays valid only while its own instrument and drum banks are unchanged. */
+export function sampleBankVersion(instruments: readonly string[], drumStyle: string): string {
+  const drums = usesDrumSamples(drumStyle) ? drumCache.size : 0;
+  const counts = instruments.map((voice) =>
+    hasInstrumentSamples(voice) ? instrumentCache.get(voice)?.length : 0,
+  );
+  return [drums, ...counts].join("/");
+}
+
+/** Preloads only the drum and instrument banks needed by the selected song. */
 export async function preloadGrooveSamples(
   ctx: DecodeAudioContextLike,
-  instrument: string,
+  instruments: string | readonly string[],
   drumStyle: string,
 ): Promise<boolean> {
-  const [drumsLoaded, instLoaded] = await Promise.all([
-    drumStyle !== "none" && drumStyle !== "chiptune"
-      ? preloadDrumSamples(ctx)
-      : Promise.resolve(false),
-    preloadInstrumentSamples(ctx, instrument),
+  const voices = new Set(typeof instruments === "string" ? [instruments] : instruments);
+  const updates = await Promise.all([
+    usesDrumSamples(drumStyle) && preloadDrumSamples(ctx),
+    ...[...voices].map((voice) => preloadInstrumentSamples(ctx, voice)),
   ]);
-  return drumsLoaded || instLoaded;
+  return updates.some(Boolean);
 }
 
 /** Synchronous cache lookup used inside grooveSynth's render loop (null => seamless procedural fallback). */
@@ -253,7 +323,7 @@ export function getNearestInstrumentSample(
   targetSampleRate: number,
 ): { sample: CachedPitchSample; rate: number } | null {
   const bank = instrumentCache.get(instrument);
-  if (!bank || bank.length === 0) return null;
+  if (!bank || !hasInstrumentSamples(instrument)) return null;
   let best = bank[0];
   let bestDist = Infinity;
   for (const entry of bank) {

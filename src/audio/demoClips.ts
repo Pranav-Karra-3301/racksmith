@@ -1,176 +1,8 @@
-import { synthesizeGrooveBuffer } from "./grooveSynth";
+import { DEMO_CLIPS, type DemoClipId } from "./demoCatalog";
+import { synthesizeGrooveChannels } from "./grooveSynth";
+import { songDemoSpec } from "./songCatalog";
 
-export type DemoClipId =
-  | "podcast-mic"
-  | "bohemian-rhapsody"
-  | "billie-jean"
-  | "hotel-california"
-  | "copacabana"
-  | "nu-disco-psych"
-  | "raw-synth-arp"
-  | "arcade-platformer"
-  | "arcade-maze"
-  | "funk-rhodes"
-  | "bedroom-acoustic";
-
-export interface DemoClipMeta {
-  id: DemoClipId;
-  name: string;
-  shortName: string;
-  issueTag: string;
-  description: string;
-  durationSec: number;
-  audioUrl?: string;
-  highlightFreqs: Array<{ hz: number; label: string; severity: "warn" | "info" }>;
-}
-
-export const DEMO_CLIPS: DemoClipMeta[] = [
-  {
-    id: "podcast-mic",
-    name: "Podcast Mic — Hum + Mud",
-    shortName: "Podcast Mic",
-    issueTag: "60Hz HUM · 180Hz MUD · 6.5kHz ESS",
-    description:
-      "Real spoken podcast host recorded on a noisy desk mic with 60Hz AC mains hum, boxy 180Hz room mud, and harsh 6.5kHz sibilance.",
-    durationSec: 11.15,
-    audioUrl: "/audio/podcast-mic-raw.wav",
-    highlightFreqs: [
-      { hz: 60, label: "60Hz HUM", severity: "warn" },
-      { hz: 180, label: "180Hz MUD", severity: "warn" },
-      { hz: 6500, label: "6.5kHz ESS", severity: "info" },
-    ],
-  },
-  {
-    id: "bohemian-rhapsody",
-    name: "Bohemian Rhapsody — Bb Piano Ballad",
-    shortName: "Bohemian Rhapsody",
-    issueTag: "72 BPM · Bb BALLAD · 53s",
-    description:
-      "16-bar concert grand piano ballad in Bb major with rolling intro arpeggios, Bb7/Ab & Bb/D slash bass inversions, and a rising emotional climax.",
-    durationSec: 53.33,
-    highlightFreqs: [
-      { hz: 260, label: "72 BPM · PIANO", severity: "info" },
-      { hz: 3200, label: "HAMMER SHINE", severity: "warn" },
-    ],
-  },
-  {
-    id: "billie-jean",
-    name: "Billie Jean — F#m Bass & Synth Pocket",
-    shortName: "Billie Jean",
-    issueTag: "117 BPM · F#m FUNK · 41s",
-    description:
-      "20-bar 117 BPM F# minor funk pocket anchored by the iconic pumping bassline, tight kick–snare groove, and glassy G#m/F# synth string stabs.",
-    durationSec: 41.03,
-    highlightFreqs: [
-      { hz: 92, label: "117 BPM · FUNK", severity: "info" },
-      { hz: 2800, label: "SYNTH STABS", severity: "warn" },
-    ],
-  },
-  {
-    id: "hotel-california",
-    name: "Hotel California — Bm Piano Arpeggio",
-    shortName: "Hotel California",
-    issueTag: "75 BPM · Bm BALLAD · 51s",
-    description:
-      "16-bar 75 BPM B minor ballad tracing the iconic Bm–F#7–A–E–G–D–Em–F#7 descending arpeggios into a soaring upper-register chorus.",
-    durationSec: 51.2,
-    highlightFreqs: [
-      { hz: 247, label: "75 BPM · BALLAD", severity: "info" },
-      { hz: 3600, label: "ARPEGGIO AIR", severity: "warn" },
-    ],
-  },
-  {
-    id: "copacabana",
-    name: "Copacabana — Gm Latin-Disco Brass",
-    shortName: "Copacabana",
-    issueTag: "116 BPM · Gm DISCO · 41s",
-    description:
-      "20-bar 116 BPM Latin-disco brass showcase opening with the chromatic Gm9–Gbm9–Fm9 shuttle, octave disco bass, and Am7b5–D7b9 jazz turnaround.",
-    durationSec: 41.38,
-    highlightFreqs: [
-      { hz: 196, label: "116 BPM · BRASS", severity: "info" },
-      { hz: 2400, label: "LATIN BRASS", severity: "warn" },
-    ],
-  },
-  {
-    id: "nu-disco-psych",
-    name: "Sunlit Nu-Disco — Psych Synth & Guitar",
-    shortName: "Sunlit Nu-Disco",
-    issueTag: "117 BPM · NU-DISCO",
-    description:
-      "Dreamy 117 BPM Balearic nu-disco & indie-psych groove with Juno stereo pads, shimmering 16th arps, Nile Rodgers guitar chops, and French-touch disco drums.",
-    durationSec: 8.21,
-    highlightFreqs: [
-      { hz: 220, label: "WARM PAD", severity: "info" },
-      { hz: 3600, label: "GUITAR SHINE", severity: "warn" },
-    ],
-  },
-  {
-    id: "raw-synth-arp",
-    name: "Raw Synth Arp — Harsh & Piercing",
-    shortName: "Raw Synth Arp",
-    issueTag: "4.8kHz BITE · DYNAMIC PEAKS",
-    description:
-      "Punchy D-minor analog arpeggio with spiky transient highs — great for live phaser, chorus, reverb, or AM radio patching.",
-    durationSec: 8.0,
-    highlightFreqs: [
-      { hz: 1350, label: "1.35kHz AM", severity: "info" },
-      { hz: 4800, label: "4.8kHz BITE", severity: "warn" },
-    ],
-  },
-  {
-    id: "arcade-platformer",
-    name: "8-Bit Platformer — NES Overworld",
-    shortName: "8-Bit Platformer",
-    issueTag: "152 BPM · NES 2A03",
-    description:
-      "Bouncy 8-bit NES pulse-wave overworld anthem with 25%/50% duty lead, rapid 30Hz chord arpeggios, staccato triangle bass, and LFSR noise percussion.",
-    durationSec: 6.32,
-    highlightFreqs: [
-      { hz: 1400, label: "PULSE LEAD", severity: "info" },
-      { hz: 5200, label: "8-BIT EDGE", severity: "warn" },
-    ],
-  },
-  {
-    id: "arcade-maze",
-    name: "Retro Maze Chase — Arcade Synth",
-    shortName: "Retro Maze Chase",
-    issueTag: "136 BPM · ARCADE",
-    description:
-      "Quirky 1980s arcade maze chase theme with rapid octave-jump square-wave hooks, chromatic turnaround, waka-blip synth accents, and bouncy bass.",
-    durationSec: 7.06,
-    highlightFreqs: [
-      { hz: 980, label: "ARCADE LEAD", severity: "info" },
-      { hz: 4200, label: "SYNTH CHIRP", severity: "warn" },
-    ],
-  },
-  {
-    id: "funk-rhodes",
-    name: "Funk Clav & Rhodes — E-Dorian Groove",
-    shortName: "Funk Rhodes",
-    issueTag: "116 BPM · FUNK",
-    description:
-      "Warm 1970s Rhodes tines, snappy Clavinet syncopation, slap-funk bass, and crisp drums — built to shine through chorus, reverb, tape, or AM radio.",
-    durationSec: 8.28,
-    highlightFreqs: [
-      { hz: 240, label: "FUNK BODY", severity: "info" },
-      { hz: 3200, label: "CLAV BITE", severity: "warn" },
-    ],
-  },
-  {
-    id: "bedroom-acoustic",
-    name: "Bedroom Acoustic — Thin & Brittle",
-    shortName: "Bedroom Acoustic",
-    issueTag: "THIN BODY · 3.4kHz BRITTLE",
-    description:
-      "Strummed acoustic guitar lacking low-end chest warmth with metallic 3.4kHz string brittleness.",
-    durationSec: 8.0,
-    highlightFreqs: [
-      { hz: 180, label: "THIN BODY", severity: "info" },
-      { hz: 3400, label: "3.4kHz BRITTLE", severity: "warn" },
-    ],
-  },
-];
+export { DEMO_CLIPS, type DemoClipId, type DemoClipMeta } from "./demoCatalog";
 
 function createRng(seed: number): () => number {
   let a = seed >>> 0;
@@ -262,11 +94,10 @@ function midiToHz(midi: number): number {
   return 440 * 2 ** ((midi - 69) / 12);
 }
 
-function mixPan(left: Float32Array, right: Float32Array, idx: number, s: number, pan: number) {
-  if (idx < 0 || idx >= left.length) return;
+function panWeights(pan: number): [number, number] {
   const p = Math.max(-1, Math.min(1, pan));
-  left[idx] = (left[idx] ?? 0) + s * Math.cos((p + 1) * (Math.PI / 4));
-  right[idx] = (right[idx] ?? 0) + s * Math.sin((p + 1) * (Math.PI / 4));
+  const a = (p + 1) * (Math.PI / 4);
+  return [Math.cos(a), Math.sin(a)];
 }
 
 function addPulseNote(
@@ -281,18 +112,36 @@ function addPulseNote(
   pan: number,
 ) {
   const start = Math.floor(startSec * sr);
-  const len = Math.max(64, Math.floor(durSec * sr));
+  if (start >= left.length) return;
+  const rawLen = Math.max(64, Math.floor(durSec * sr));
+  const len = Math.min(rawLen, left.length - Math.max(0, start));
   const hz = midiToHz(midi);
+  const dt = hz / sr;
+  const invSr = 1 / sr;
+  const decayStep = Math.exp(-2.2 * invSr);
+  const [panL, panR] = panWeights(pan);
+  const lScale = amp * panL;
+  const rScale = amp * panR;
+  const dutyAlt = Math.min(0.5, duty * 1.4);
+  const altSamples = 0.03 * sr;
+  const atkSamples = 0.003 * sr;
   let ph = 0;
   let lp = 0;
+  let decay = 1;
   for (let n = 0; n < len; n++) {
-    const t = n / sr;
-    ph = (ph + hz / sr) % 1;
-    const d = t < 0.03 ? Math.min(0.5, duty * 1.4) : duty;
-    const sq = ph < d ? 1 : -1;
+    ph += dt;
+    if (ph >= 1) ph -= 1;
+    const sq = ph < (n < altSamples ? dutyAlt : duty) ? 1 : -1;
     lp += 0.42 * (sq - lp);
-    const env = Math.min(1, t / 0.003) * Math.exp(-t * 2.2) * (n > len - 180 ? (len - n) / 180 : 1);
-    mixPan(left, right, start + n, lp * env * amp, pan);
+    const env =
+      (n < atkSamples ? n / atkSamples : 1) * decay * (n > rawLen - 180 ? (rawLen - n) / 180 : 1);
+    decay *= decayStep;
+    const idx = start + n;
+    if (idx >= 0) {
+      const s = lp * env;
+      left[idx] = (left[idx] ?? 0) + s * lScale;
+      right[idx] = (right[idx] ?? 0) + s * rScale;
+    }
   }
 }
 
@@ -306,14 +155,23 @@ function addTriangleBass(
   amp: number,
 ) {
   const start = Math.floor(startSec * sr);
-  const len = Math.max(64, Math.floor(durSec * sr));
-  const hz = midiToHz(midi);
+  if (start >= left.length) return;
+  const rawLen = Math.max(64, Math.floor(durSec * sr));
+  const len = Math.min(rawLen, left.length - Math.max(0, start));
+  const dt = midiToHz(midi) / sr;
+  const scale = amp * Math.SQRT1_2;
   let ph = 0;
   for (let n = 0; n < len; n++) {
-    ph = (ph + hz / sr) % 1;
+    ph += dt;
+    if (ph >= 1) ph -= 1;
     const tri = Math.abs(((ph * 4) % 4) - 2) - 1;
-    const gate = n < 40 ? n / 40 : n > len - 140 ? (len - n) / 140 : 1;
-    mixPan(left, right, start + n, tri * gate * amp, 0);
+    const gate = n < 40 ? n / 40 : n > rawLen - 140 ? (rawLen - n) / 140 : 1;
+    const idx = start + n;
+    if (idx >= 0) {
+      const s = tri * gate * scale;
+      left[idx] = (left[idx] ?? 0) + s;
+      right[idx] = (right[idx] ?? 0) + s;
+    }
   }
 }
 
@@ -327,20 +185,26 @@ function addNesPerc(
   rng: () => number,
 ) {
   const start = Math.floor(startSec * sr);
-  const len = Math.floor((kind === "kick" ? 0.11 : kind === "snare" ? 0.1 : 0.04) * sr);
+  if (start >= left.length) return;
+  const rawLen = Math.floor((kind === "kick" ? 0.11 : kind === "snare" ? 0.1 : 0.04) * sr);
+  const len = Math.min(rawLen, left.length - Math.max(0, start));
+  const [panL, panR] = panWeights(kind === "hat" ? 0.25 : 0);
+  const lScale = amp * panL;
+  const rScale = amp * panR;
+  const invSr = 1 / sr;
   let ph = 0;
   let hold = 0;
   for (let n = 0; n < len; n++) {
-    const t = n / sr;
+    const t = n * invSr;
     let s = 0;
     if (kind === "kick") {
       const f = 52 + 195 * Math.exp(-t * 48);
-      ph += (2 * Math.PI * f) / sr;
+      ph += 2 * Math.PI * f * invSr;
       s = Math.sin(ph) * Math.exp(-t * 22);
     } else if (kind === "blip") {
       // Iconic retro arcade pitch-chirp accent
-      const f = 420 + 680 * (n / len);
-      ph = (ph + f / sr) % 1;
+      const f = 420 + 680 * (n / rawLen);
+      ph = (ph + f * invSr) % 1;
       s = (ph < 0.35 ? 0.8 : -0.8) * Math.exp(-t * 16);
     } else {
       // Quantized LFSR-style 8-bit metallic noise
@@ -348,7 +212,11 @@ function addNesPerc(
       if (n % step === 0) hold = rng() > 0.5 ? 1 : -1;
       s = hold * Math.exp(-t * (kind === "snare" ? 28 : 85));
     }
-    mixPan(left, right, start + n, s * amp, kind === "hat" ? 0.25 : 0);
+    const idx = start + n;
+    if (idx >= 0) {
+      left[idx] = (left[idx] ?? 0) + s * lScale;
+      right[idx] = (right[idx] ?? 0) + s * rScale;
+    }
   }
 }
 
@@ -514,11 +382,15 @@ function renderArcadePlatformer(
     const barLen = Math.floor(8 * stepSec * sampleRate);
     const arpTick = Math.floor(sampleRate / 30);
     let ph = 0;
-    for (let n = 0; n < barLen; n++) {
+    const [arpL, arpR] = panWeights(-0.35);
+    const barEnd = Math.min(barLen, left.length - startIdx);
+    for (let n = 0; n < barEnd; n++) {
       const midi = chord[Math.floor(n / arpTick) % chord.length] ?? 60;
       ph = (ph + midiToHz(midi) / sampleRate) % 1;
       const sq = ph < 0.125 ? 0.1 : -0.1;
-      mixPan(left, right, startIdx + n, sq, -0.35);
+      const idx = startIdx + n;
+      left[idx] = (left[idx] ?? 0) + sq * arpL;
+      right[idx] = (right[idx] ?? 0) + sq * arpR;
     }
   }
 
@@ -669,14 +541,29 @@ function renderFunkRhodes(sampleRate: number, durationSec: number): [Float32Arra
     for (let ci = 0; ci < chord.length; ci++) {
       const f = midiToHz(chord[ci] ?? 60);
       const pan = -0.35 + (ci / Math.max(1, chord.length - 1)) * 0.7;
-      for (let n = 0; n < len; n++) {
-        const t = n / sampleRate;
-        const bark = Math.sin(
-          2 * Math.PI * f * t + Math.sin(4 * Math.PI * f * t) * 0.8 * Math.exp(-t * 14),
-        );
-        const tine = Math.sin(2 * Math.PI * f * 7 * t) * Math.exp(-t * 22) * 0.16;
-        const env = Math.min(1, t / 0.005) * Math.exp(-t * (s % 8 === 0 ? 2.4 : 5.5));
-        mixPan(left, right, start + n, (bark + tine) * env * 0.16, pan);
+      const [panL, panR] = panWeights(pan);
+      const lScale = 0.16 * panL;
+      const rScale = 0.16 * panR;
+      const clampedLen = Math.min(len, left.length - start);
+      const invSr = 1 / sampleRate;
+      const decayStep = Math.exp(-(s % 8 === 0 ? 2.4 : 5.5) * invSr);
+      const barkDecayStep = Math.exp(-14 * invSr);
+      const tineDecayStep = Math.exp(-22 * invSr);
+      let dEnv = 1;
+      let dBark = 1;
+      let dTine = 1;
+      const w = 2 * Math.PI * f * invSr;
+      for (let n = 0; n < clampedLen; n++) {
+        const bark = Math.sin(w * n + Math.sin(2 * w * n) * 0.8 * dBark);
+        const tine = Math.sin(7 * w * n) * dTine * 0.16;
+        const env = (n < 0.005 * sampleRate ? n / (0.005 * sampleRate) : 1) * dEnv;
+        dEnv *= decayStep;
+        dBark *= barkDecayStep;
+        dTine *= tineDecayStep;
+        const out = (bark + tine) * env;
+        const idx = start + n;
+        left[idx] = (left[idx] ?? 0) + out * lScale;
+        right[idx] = (right[idx] ?? 0) + out * rScale;
       }
     }
   }
@@ -723,12 +610,23 @@ function renderFunkRhodes(sampleRate: number, durationSec: number): [Float32Arra
     const len = Math.floor(stepSec * 0.85 * sampleRate);
     const f = midiToHz(m);
     let ph = 0;
-    for (let n = 0; n < len; n++) {
-      const t = n / sampleRate;
-      ph = (ph + f / sampleRate) % 1;
+    const [cPanL, cPanR] = panWeights(0.28);
+    const cLScale = 0.24 * cPanL;
+    const cRScale = 0.24 * cPanR;
+    const clavLen = Math.min(len, left.length - start);
+    const clavDecayStep = Math.exp(-9.5 / sampleRate);
+    let cDecay = 1;
+    const clavDt = f / sampleRate;
+    for (let n = 0; n < clavLen; n++) {
+      ph += clavDt;
+      if (ph >= 1) ph -= 1;
       const pulse = (ph < 0.2 ? 0.7 : -0.7) + (2 * ph - 1) * 0.35;
-      const env = Math.min(1, t / 0.003) * Math.exp(-t * 9.5);
-      mixPan(left, right, start + n, pulse * env * 0.24, 0.28);
+      const env = (n < 0.003 * sampleRate ? n / (0.003 * sampleRate) : 1) * cDecay;
+      cDecay *= clavDecayStep;
+      const out = pulse * env;
+      const idx = start + n;
+      left[idx] = (left[idx] ?? 0) + out * cLScale;
+      right[idx] = (right[idx] ?? 0) + out * cRScale;
     }
   }
 
@@ -775,12 +673,26 @@ function renderFunkRhodes(sampleRate: number, durationSec: number): [Float32Arra
       const len = Math.floor(stepSec * 1.15 * sampleRate);
       const f = midiToHz(b);
       let ph = 0;
-      for (let n = 0; n < len; n++) {
-        const t = n / sampleRate;
-        ph = (ph + f / sampleRate) % 1;
-        const body = Math.sin(2 * Math.PI * ph) * 0.65 + (2 * ph - 1) * 0.25 * Math.exp(-t * 10);
-        const env = Math.min(1, t / 0.004) * Math.exp(-t * 4.8);
-        mixPan(left, right, start + n, body * env * 0.42, -0.05);
+      const [bPanL, bPanR] = panWeights(-0.05);
+      const bLScale = 0.42 * bPanL;
+      const bRScale = 0.42 * bPanR;
+      const bassLen = Math.min(len, left.length - start);
+      const bassDt = f / sampleRate;
+      const bDecayStep = Math.exp(-4.8 / sampleRate);
+      const bSawStep = Math.exp(-10 / sampleRate);
+      let bDecay = 1;
+      let bSaw = 1;
+      for (let n = 0; n < bassLen; n++) {
+        ph += bassDt;
+        if (ph >= 1) ph -= 1;
+        const body = Math.sin(2 * Math.PI * ph) * 0.65 + (2 * ph - 1) * 0.25 * bSaw;
+        const env = (n < 0.004 * sampleRate ? n / (0.004 * sampleRate) : 1) * bDecay;
+        bDecay *= bDecayStep;
+        bSaw *= bSawStep;
+        const out = body * env;
+        const idx = start + n;
+        left[idx] = (left[idx] ?? 0) + out * bLScale;
+        right[idx] = (right[idx] ?? 0) + out * bRScale;
       }
     }
     if (s % 8 === 0 || s % 8 === 3 || s % 8 === 6)
@@ -830,14 +742,21 @@ function renderBedroomAcoustic(
       let ptr = 0;
       let prev = 0;
       const pan = -0.35 + (sIdx / Math.max(1, chord.length - 1)) * 0.7;
-      for (let n = 0; n < len && start + n < total; n++) {
+      const [gPanL, gPanR] = panWeights(pan);
+      const gLScale = 0.22 * gPanL;
+      const gRScale = 0.22 * gPanR;
+      const endN = Math.min(len, total - start);
+      for (let n = 0; n < endN; n++) {
         const cur = buf[ptr] ?? 0;
         const next = (cur * 0.56 + prev * 0.44) * 0.995;
         prev = cur;
         buf[ptr] = next;
-        ptr = (ptr + 1) % delayLen;
-        const sample = cur * 0.22 * (n < 60 ? n / 60 : 1);
-        mixPan(left, right, start + n, sample, pan);
+        ptr += 1;
+        if (ptr === delayLen) ptr = 0;
+        const sample = cur * (n < 60 ? n / 60 : 1);
+        const idx = start + n;
+        left[idx] = (left[idx] ?? 0) + sample * gLScale;
+        right[idx] = (right[idx] ?? 0) + sample * gRScale;
       }
     }
   }
@@ -862,9 +781,11 @@ function renderBedroomAcoustic(
 }
 
 /** Dreamy 117 BPM G-Major Balearic Nu-Disco / Parcels / Scenic showcase layered cleanly from GrooveSynth! */
-function renderNuDiscoPsych(ctx: BaseAudioContext): AudioBuffer {
+function renderNuDiscoPsych(
+  sampleRate: number,
+): [Float32Array<ArrayBuffer>, Float32Array<ArrayBuffer>] {
   // Layer 1: Shimmering stereo arp + Juno pad + French-touch sidechain disco drums + driving octave bass
-  const arpLayer = synthesizeGrooveBuffer(ctx, {
+  const [aL, aR] = synthesizeGrooveChannels(sampleRate, {
     signature: "demo:sunlit-nu-disco:arp",
     title: "Sunlit Nu-Disco Arp",
     bpm: 117,
@@ -876,7 +797,7 @@ function renderNuDiscoPsych(ctx: BaseAudioContext): AudioBuffer {
     swing: 0.06,
   });
   // Layer 2: Crisp Nile Rodgers / Parcels rhythm electric guitar chops (no duplicate drums/bass)
-  const guitarLayer = synthesizeGrooveBuffer(ctx, {
+  const [gL, gR] = synthesizeGrooveChannels(sampleRate, {
     signature: "demo:sunlit-nu-disco:guitar",
     title: "Sunlit Nu-Disco Guitar",
     bpm: 117,
@@ -888,23 +809,16 @@ function renderNuDiscoPsych(ctx: BaseAudioContext): AudioBuffer {
     swing: 0.06,
   });
 
-  const len = Math.min(arpLayer.length, guitarLayer.length);
-  const left = new Float32Array(len);
-  const right = new Float32Array(len);
-  const aL = arpLayer.getChannelData(0);
-  const aR = arpLayer.getChannelData(1);
-  const gL = guitarLayer.getChannelData(0);
-  const gR = guitarLayer.getChannelData(1);
+  const len = Math.min(aL.length, gL.length);
+  const left = new Float32Array(new ArrayBuffer(len * 4));
+  const right = new Float32Array(new ArrayBuffer(len * 4));
   for (let i = 0; i < len; i++) {
     left[i] = (aL[i] ?? 0) * 0.78 + (gL[i] ?? 0) * 0.34;
     right[i] = (aR[i] ?? 0) * 0.78 + (gR[i] ?? 0) * 0.34;
   }
-  finalizeLoopChannel(left, ctx.sampleRate);
-  finalizeLoopChannel(right, ctx.sampleRate);
-  const out = ctx.createBuffer(2, len, ctx.sampleRate);
-  out.getChannelData(0).set(left);
-  out.getChannelData(1).set(right);
-  return out;
+  finalizeLoopChannel(left, sampleRate);
+  finalizeLoopChannel(right, sampleRate);
+  return [left, right];
 }
 
 /** Original punchy D-minor analog synth arpeggio with spiky 4.8kHz transient highs. */
@@ -966,157 +880,44 @@ function renderRawSynthArp(sampleRate: number, durationSec: number): [Float32Arr
   return [left, right];
 }
 
-function renderBohemianRhapsody(ctx: BaseAudioContext): AudioBuffer {
-  const introMel =
-    "F4,Bb4,D5,Bb4,F4,Bb4,D5,F5,G4,Bb4,D5,Bb4,G4,Bb4,D5,~,G4,C5,Eb5,C5,G4,C5,Eb5,G5,A4,C5,F5,C5,A4,C5,Eb5,C5";
-  const verseMel =
-    "D5,~,F5,D5,Bb4,~,D5,F5,G5,~,F5,D5,Bb4,~,D5,~,G5,~,Eb5,C5,Eb5,G5,F5,Eb5,F5,~,C5,A4,C5,Eb5,D5,C5";
-  const liftMel =
-    "D5,F5,Bb5,~,Ab5,G5,F5,D5,Ab5,~,F5,D5,Bb4,D5,F5,Ab5,G5,~,Eb5,Bb4,Eb5,G5,Bb5,G5,F5,~,D5,Bb4,D5,F5,G5,F5";
-  const resolveMel =
-    "Eb5,~,C5,G4,C5,Eb5,G5,Eb5,F5,~,Db5,Ab4,Db5,F5,Ab5,F5,A5,~,G5,F5,Eb5,D5,C5,A4,Bb4,~,D5,F5,Bb5,~,~,.";
-  const bass = [
-    "Bb2,F2,Bb2,A2,G2,D2,G2,Bb2,C2,G2,C3,G2,F2,C2,F2,A2",
-    "Bb2,F2,Bb2,A2,G2,D2,G2,Bb2,C2,G2,C3,Eb2,F2,C2,F2,A2",
-    "Bb2,F2,Bb2,F2,Ab2,F2,Ab2,F2,Eb2,Bb2,Eb3,Bb2,D2,F2,Bb2,F2",
-    "C2,G2,C3,G2,Db2,Ab2,Db3,Ab2,F2,C3,F2,Eb2,Bb2,F2,Bb1,~",
-  ].join(",");
+export const DEMO_CLIP_SAMPLE_HINTS: Partial<Record<DemoClipId, readonly [string, string]>> = {
+  "bohemian-rhapsody": ["piano", "none"],
+  "billie-jean": ["synth", "funk"],
+  "hotel-california": ["pluck", "none"],
+  copacabana: ["brass", "disco"],
+  "nu-disco-psych": ["guitar", "disco"],
+};
 
-  return synthesizeGrooveBuffer(ctx, {
-    signature: "demo:bohemian-rhapsody:v1",
-    title: "Bohemian Rhapsody — Bb Piano Ballad",
-    bpm: 72,
-    instrument: "piano",
-    drumStyle: "none",
-    melody: `${introMel},${verseMel},${liftMel},${resolveMel}`,
-    bass,
-    chords: "Bb,Gm,Cm,F,Bb,Gm,Cm,F,Bb7,Bb7/Ab,Eb,Bb/D,Cm,Db,F7,Bb",
-    swing: 0.03,
-  });
-}
+/** Synthesizes any built-in demo clip into raw stereo Float32Array channels (Worker-safe, no AudioContext needed). */
+export function synthesizeDemoClipChannels(
+  sampleRate: number,
+  clipId: DemoClipId,
+): [Float32Array<ArrayBuffer>, Float32Array<ArrayBuffer>] {
+  const song = songDemoSpec(clipId);
+  if (song) return synthesizeGrooveChannels(sampleRate, song);
+  if (clipId === "nu-disco-psych") return renderNuDiscoPsych(sampleRate);
 
-function renderBillieJean(ctx: BaseAudioContext): AudioBuffer {
-  const fSharpBass = "F#2,C#3,B2,C#3,E3,C#3,B2,C#3";
-  const bBass = "B2,F#3,E3,F#3,A3,F#3,E3,F#3";
-  const dBass = "D2,.,D2,A2,D3,A2,F#2,A2";
-  const cSharpBass = "C#2,.,C#2,G#2,C#3,G#2,B2,G#2";
-  const bass = [
-    fSharpBass,
-    fSharpBass,
-    fSharpBass,
-    fSharpBass,
-    fSharpBass,
-    fSharpBass,
-    fSharpBass,
-    fSharpBass,
-    bBass,
-    bBass,
-    fSharpBass,
-    fSharpBass,
-    dBass,
-    dBass,
-    fSharpBass,
-    cSharpBass,
-    fSharpBass,
-    fSharpBass,
-    fSharpBass,
-    fSharpBass,
-  ].join(",");
+  const meta = DEMO_CLIPS.find((c) => c.id === clipId) ?? DEMO_CLIPS[0];
+  const duration = meta?.durationSec ?? 8.0;
+  const [left, right] =
+    clipId === "raw-synth-arp"
+      ? renderRawSynthArp(sampleRate, duration)
+      : clipId === "arcade-platformer"
+        ? renderArcadePlatformer(sampleRate, duration)
+        : clipId === "arcade-maze"
+          ? renderArcadeMaze(sampleRate, duration)
+          : clipId === "funk-rhodes"
+            ? renderFunkRhodes(sampleRate, duration)
+            : clipId === "bedroom-acoustic"
+              ? renderBedroomAcoustic(sampleRate, duration)
+              : renderPodcastPlaceholder(sampleRate, duration);
 
-  const melody = [
-    "C#5,~,.,D#5,~,.,.,.,A4,~,.,B4,~,.,.,.,C#5,~,.,D#5,~,.,.,.,A4,~,.,B4,~,.,.,.",
-    "C#5,~,.,D#5,~,.,F#5,.,E5,~,.,D#5,~,.,B4,.,C#5,~,.,D#5,~,.,A5,.,G#5,~,.,F#5,~,.,.,.",
-    "D5,~,.,F#5,~,.,E5,.,D5,~,.,B4,~,.,.,.,C#5,~,.,D#5,~,.,F#5,.,E5,~,.,D#5,~,.,B4,.",
-    "F#5,~,.,A5,~,.,F#5,.,D5,~,.,F#5,E5,D5,.,C#5,~,.,F#5,~,.,E5,.,G#5,~,.,F#5,E5,C#5,.",
-    "C#5,~,.,D#5,~,.,F#5,.,A5,~,.,G#5,~,.,F#5,.,C#5,~,.,D#5,~,.,F#5,.,E5,~,.,C#5,~,.,.,.",
-  ].join(",");
-
-  return synthesizeGrooveBuffer(ctx, {
-    signature: "demo:billie-jean:v1",
-    title: "Billie Jean — F#m Bass & Synth Pocket",
-    bpm: 117,
-    instrument: "synth",
-    drumStyle: "funk",
-    melody,
-    bass,
-    chords:
-      "F#m,G#m/F#,F#m7,G#m/F#,F#m,G#m/F#,F#m7,G#m/F#,Bm7,Bm7,F#m,G#m/F#,D,D,F#m,C#7,F#m,G#m/F#,F#m7,G#m/F#",
-    swing: 0.02,
-  });
-}
-
-function renderHotelCalifornia(ctx: BaseAudioContext): AudioBuffer {
-  const introArp =
-    "F#4,B4,D5,F#5,D5,B4,F#4,B4,F#4,A#4,C#5,F#5,C#5,A#4,F#4,A#4,E4,A4,C#5,E5,C#5,A4,E4,A4,E4,G#4,B4,E5,B4,G#4,E4,G#4,D4,G4,B4,D5,B4,G4,D4,G4,D4,F#4,A4,D5,A4,F#4,D4,F#4,E4,G4,B4,E5,B4,G4,E4,G4,F#4,A#4,C#5,F#5,E5,D5,C#5,A#4";
-  const chorusLine =
-    "F#5,~,D5,B4,D5,F#5,E5,D5,C#5,~,A#4,F#4,A#4,C#5,D5,C#5,E5,~,C#5,A4,C#5,E5,D5,C#5,B4,~,G#4,E4,G#4,B4,C#5,B4,D5,~,B4,G4,B4,D5,C#5,B4,A4,~,F#4,D4,F#4,A4,B4,A4,G4,B4,E5,~,G5,F#5,E5,D5,C#5,~,A#4,C#5,F#5,~,D5,B4";
-  const bassHalf =
-    "B2,.,F#2,B2,F#2,.,C#3,A#2,A2,.,E2,A2,E2,.,B2,G#2,G2,.,D2,G2,D2,.,A2,F#2,E2,.,B2,G2,F#2,.,C#3,A#2";
-
-  return synthesizeGrooveBuffer(ctx, {
-    signature: "demo:hotel-california:v1",
-    title: "Hotel California — Bm Piano Arpeggio",
-    bpm: 75,
-    instrument: "piano",
-    drumStyle: "none",
-    melody: `${introArp},${chorusLine}`,
-    bass: `${bassHalf},${bassHalf}`,
-    chords: "Bm,F#7,A,E,G,D,Em,F#7,Bm,F#7,A,E,G,D,Em,F#7",
-    swing: 0.03,
-  });
-}
-
-function renderCopacabana(ctx: BaseAudioContext): AudioBuffer {
-  const vampBass = "G2,D2,G3,Gb2,Gb2,Db2,Gb3,F2,F2,C2,F3,Gb2,Gb2,Db2,E2,Gb2";
-  const verseBass =
-    "C2,G2,C3,G2,F2,C2,F3,C2,Bb1,F2,Bb2,F2,Eb2,Bb2,Eb3,Bb2,A1,Eb2,A2,Eb2,D2,A2,D3,C2,G2,D2,G3,F2,D2,A2,D3,F#2";
-  const melody = [
-    "D5,.,F5,G5,.,D5,.,Bb4,Db5,.,E5,Gb5,.,Db5,.,A4,C5,.,Eb5,F5,.,C5,.,Ab4,Db5,.,E5,Gb5,.,E5,.,Db5",
-    "D5,.,F5,A5,.,G5,.,F5,Db5,.,E5,Ab5,.,Gb5,.,E5,C5,.,Eb5,G5,.,F5,.,Eb5,Db5,.,Gb5,Ab5,.,Gb5,.,E5",
-    "G5,~,Eb5,C5,Eb5,G5,Bb5,G5,A5,~,G5,F5,D5,C5,A4,.,F5,~,D5,Bb4,D5,F5,A5,F5,G5,~,F5,Eb5,C5,Bb4,G4,.",
-    "G5,~,Eb5,C5,Eb5,G5,A5,G5,F#5,~,Eb5,D5,C5,A4,F#4,.,G4,Bb4,D5,G5,A5,G5,F5,D5,Eb5,~,D5,C5,A4,D5,F#5,A5",
-    "D5,.,F5,G5,.,Bb5,.,G5,Db5,.,E5,Gb5,.,A5,.,Gb5,C5,.,Eb5,F5,.,Ab5,.,F5,Db5,.,E5,Gb5,.,A5,.,G5",
-  ].join(",");
-
-  return synthesizeGrooveBuffer(ctx, {
-    signature: "demo:copacabana:v1",
-    title: "Copacabana — Gm Latin-Disco Brass",
-    bpm: 116,
-    instrument: "brass",
-    drumStyle: "disco",
-    melody,
-    bass: `${vampBass},${vampBass},${verseBass},${vampBass}`,
-    chords:
-      "Gm9,Gbm9,Fm9,Gbm9,Gm9,Gbm9,Fm9,Gbm9,Cm9,F13,Bbmaj7,Ebmaj7,Am7b5,D7b9,Gm9,D7b9,Gm9,Gbm9,Fm9,Gbm9",
-    swing: 0.06,
-  });
+  return [left as Float32Array<ArrayBuffer>, right as Float32Array<ArrayBuffer>];
 }
 
 export function synthesizeDemoClip(ctx: BaseAudioContext, clipId: DemoClipId): AudioBuffer {
-  if (clipId === "bohemian-rhapsody") return renderBohemianRhapsody(ctx);
-  if (clipId === "billie-jean") return renderBillieJean(ctx);
-  if (clipId === "hotel-california") return renderHotelCalifornia(ctx);
-  if (clipId === "copacabana") return renderCopacabana(ctx);
-  if (clipId === "nu-disco-psych") {
-    return renderNuDiscoPsych(ctx);
-  }
-  const meta = DEMO_CLIPS.find((c) => c.id === clipId) ?? DEMO_CLIPS[0];
-  const duration = meta?.durationSec ?? 8.0;
-  const sr = ctx.sampleRate;
-  const [left, right] =
-    clipId === "raw-synth-arp"
-      ? renderRawSynthArp(sr, duration)
-      : clipId === "arcade-platformer"
-        ? renderArcadePlatformer(sr, duration)
-        : clipId === "arcade-maze"
-          ? renderArcadeMaze(sr, duration)
-          : clipId === "funk-rhodes"
-            ? renderFunkRhodes(sr, duration)
-            : clipId === "bedroom-acoustic"
-              ? renderBedroomAcoustic(sr, duration)
-              : renderPodcastPlaceholder(sr, duration);
-
-  const buffer = ctx.createBuffer(2, left.length, sr);
+  const [left, right] = synthesizeDemoClipChannels(ctx.sampleRate, clipId);
+  const buffer = ctx.createBuffer(2, left.length, ctx.sampleRate);
   buffer.getChannelData(0).set(left);
   buffer.getChannelData(1).set(right);
   return buffer;

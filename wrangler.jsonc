@@ -6,11 +6,33 @@
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*"]
+    "run_worker_first": ["/api/*", "/share", "/share/"]
   },
   "observability": {
     "enabled": true
   },
+  "ratelimits": [
+    {
+      "name": "RACK_IP_BURST_LIMITER",
+      "namespace_id": "1001",
+      "simple": { "limit": 3, "period": 10 }
+    },
+    {
+      "name": "RACK_IP_MINUTE_LIMITER",
+      "namespace_id": "1002",
+      "simple": { "limit": 10, "period": 60 }
+    },
+    {
+      "name": "RACK_GLOBAL_MINUTE_LIMITER",
+      "namespace_id": "1003",
+      "simple": { "limit": 120, "period": 60 }
+    },
+    {
+      "name": "COVER_IP_LIMITER",
+      "namespace_id": "1004",
+      "simple": { "limit": 30, "period": 60 }
+    }
+  ],
   "workers_dev": false,
   "routes": [{ "pattern": "racksmith.pranavkarra.me", "custom_domain": true }]
 }

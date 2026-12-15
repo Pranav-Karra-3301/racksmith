@@ -5,3 +5,5 @@ dist
 .env.*.local
 .DS_Store
 *.log
+output/checks/
+scripts/__pycache__/

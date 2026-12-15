@@ -88,19 +88,12 @@ export interface WszCursors {
 export type WszDigitKey = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "-" | " ";
 
 export interface WszSpriteSheet {
-  /** Active titlebar segments sliced from titlebar.bmp or eqmain.bmp */
-  titlebarLeftUrl?: string;
-  titlebarCenterUrl?: string;
-  titlebarRightUrl?: string;
+  /** Intact title artwork at the original aspect ratio. */
   titlebarFullUrl?: string;
-  /** Composite 60x60 9-slice border image built from pledit.bmp (slice: 20 14 14 14) */
-  frameBorderImageUrl?: string;
-  /** Full main.bmp data URL for authentic ambient chassis texture */
+  /** Optional reviewed strip from main.bmp included under the title. */
+  titlebarDetail?: { y: number; height: number };
+  /** The original main player image for the picker only. */
   mainBgUrl?: string;
-  /** Full eqmain.bmp top panel (275x116) data URL for authentic module faceplate texture */
-  eqPanelBgUrl?: string;
-  /** Clean tileable surface texture cropped from safe regions of main.bmp / pledit.bmp */
-  panelTileUrl?: string;
   /** 28 vertical EQ slider track frames (14x63 each) ordered bottom (0) -> top (27) */
   eqSliderFrames: readonly string[];
   /** 11x11 EQ slider thumb (normal & active/pressed) */
@@ -108,9 +101,6 @@ export interface WszSpriteSheet {
   eqThumbActiveUrl?: string;
   /** Transport button sprites sliced from cbuttons.bmp */
   transport: WszTransportSprites;
-  /** Toggle ON / OFF button sprites sliced from eqmain.bmp / shufrep.bmp */
-  toggleOnUrl?: string;
-  toggleOffUrl?: string;
   /** Scrub bar track & thumb sprites from posbar.bmp */
   posbarTrackUrl?: string;
   posbarThumbUrl?: string;
@@ -159,4 +149,6 @@ export interface SavedUploadMeta {
   name: string;
   sizeBytes: number;
   addedAt: number;
+  /** Storage unavailable. This upload lasts only until the page closes. */
+  sessionOnly?: boolean;
 }

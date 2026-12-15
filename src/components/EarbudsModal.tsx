@@ -1,10 +1,11 @@
-import { X } from "lucide-react";
+import { ArrowUpRight, X } from "lucide-react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import type { RackSkinId } from "../lib/skins";
 
 export const EARBUDS_SEEN_KEY = "racksmith-earbuds-sheet-v5";
-const AIRPODS_MODEL_URL = "/models/airpods-pro-3.glb";
+const AIRPODS_MODEL_URL = "/models/airpods-compact.glb";
+const VOTE_URL = "https://www.burnthechat.com/?project=106d6519-8291-41f1-9cb3-dde65cc5aaa8";
 
 interface EarbudsModalProps {
   open: boolean;
@@ -12,28 +13,10 @@ interface EarbudsModalProps {
   skin: RackSkinId;
 }
 
-function AirPodsLoadingFallback() {
-  return (
-    <svg
-      viewBox="0 0 260 190"
-      className="h-full w-full opacity-75"
-      role="img"
-      aria-label="AirPods Pro 3 in charging case"
-    >
-      <ellipse cx="130" cy="168" rx="52" ry="7" fill="rgba(0,0,0,0.28)" />
-      <rect x="70" y="76" width="120" height="80" rx="26" fill="#e8ebf1" />
-      <rect x="78" y="28" width="104" height="50" rx="22" fill="#f4f6fa" />
-      <circle cx="130" cy="112" r="3.5" fill="#22c55e" />
-    </svg>
-  );
-}
-
 export function EarbudsModal({ open, onClose, skin }: EarbudsModalProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [modelReady, setModelReady] = useState(false);
-  const [loadFailed, setLoadFailed] = useState(false);
-
-  // Interactive 1:1 pointer spin with Apple velocity handoff
+  // Carry the release velocity into the automatic spin.
   const spinRef = useRef({
     yaw: -0.32,
     pitch: 0.14,
@@ -56,166 +39,38 @@ export function EarbudsModal({ open, onClose, skin }: EarbudsModalProps) {
   useEffect(() => {
     if (!open) return;
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
-    let disposed = false;
-    let rafId = 0;
-    let cleanupThree: (() => void) | null = null;
-
-    setLoadFailed(false);
-
-    const prefersReduced =
-      typeof window !== "undefined" &&
-      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-
-    void (async () => {
-      try {
-        const [THREE, { GLTFLoader }, { RoomEnvironment }] = await Promise.all([
-          import("three"),
-          import("three/examples/jsm/loaders/GLTFLoader.js"),
-          import("three/examples/jsm/environments/RoomEnvironment.js"),
-        ]);
-        if (disposed) return;
-
-        const renderer = new THREE.WebGLRenderer({
-          canvas,
-          alpha: true,
-          antialias: true,
-          powerPreference: "high-performance",
-        });
-        renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
-        renderer.toneMapping = THREE.ACESFilmicToneMapping;
-        renderer.toneMappingExposure = skin === "te-silver" ? 0.88 : 0.94;
-        renderer.outputColorSpace = THREE.SRGBColorSpace;
-        renderer.setClearColor(0x000000, 0);
-
-        const scene = new THREE.Scene();
-
-        // Apple softbox studio IBL environment so clearcoat ceramic & chrome gleam authentically
-        const pmrem = new THREE.PMREMGenerator(renderer);
-        const roomEnv = new RoomEnvironment();
-        const envRT = pmrem.fromScene(roomEnv, 0.04);
-        scene.environment = envRT.texture;
-        roomEnv.dispose();
-
-        // Balanced 3-point studio lighting so white ceramic contours never clip
-        const keyLight = new THREE.DirectionalLight(0xffffff, 1.05);
-        keyLight.position.set(-2.8, 3.8, 3.8);
-        scene.add(keyLight);
-
-        const fillLight = new THREE.DirectionalLight(0xdcebff, 0.52);
-        fillLight.position.set(3.5, 1.0, 2.6);
-        scene.add(fillLight);
-
-        const rimLight = new THREE.DirectionalLight(0xeef6ff, 1.15);
-        rimLight.position.set(0.0, 2.4, -4.2);
-        scene.add(rimLight);
-
-        const camera = new THREE.PerspectiveCamera(27, 308 / 224, 0.1, 100);
-        camera.position.set(0, 0.08, 4.45);
-        camera.lookAt(0, 0, 0);
-
-        const pivot = new THREE.Group();
-        scene.add(pivot);
-
-        const loader = new GLTFLoader();
-        const gltf = await loader.loadAsync(AIRPODS_MODEL_URL);
-        if (disposed) {
-          envRT.dispose();
-          pmrem.dispose();
-          renderer.dispose();
-          return;
-        }
-
-        const model = gltf.scene;
-        const box = new THREE.Box3().setFromObject(model);
-        const center = box.getCenter(new THREE.Vector3());
-        const size = box.getSize(new THREE.Vector3());
-        const maxDim = Math.max(size.x, size.y, size.z, 0.001);
-        const normScale = 1.92 / maxDim;
-
-        model.position.sub(center);
-        const modelWrap = new THREE.Group();
-        modelWrap.scale.setScalar(normScale);
-        modelWrap.add(model);
-        pivot.add(modelWrap);
-
-        spinRef.current.yaw = -0.32;
-        spinRef.current.pitch = 0.14;
-        spinRef.current.velYaw = 1.25;
-        setModelReady(true);
-
-        const startMs = performance.now();
-        let prevMs = startMs;
-        let lastW = 0;
-        let lastH = 0;
-
-        const renderFrame = (nowMs: number) => {
-          if (disposed) return;
-          const dt = Math.min(0.05, Math.max(0.001, (nowMs - prevMs) / 1000));
-          prevMs = nowMs;
-          const elapsed = (nowMs - startMs) / 1000;
-
-          const sp = spinRef.current;
-          if (!sp.dragging) {
-            if (!prefersReduced) {
-              const baseSpeed = 0.72;
-              sp.velYaw += (baseSpeed - sp.velYaw) * Math.min(1, dt * 2.6);
-              sp.yaw += sp.velYaw * dt;
-            }
-            sp.pitch += (0.14 - sp.pitch) * Math.min(1, dt * 4.0);
-          }
-
-          pivot.rotation.y = sp.yaw;
-          pivot.rotation.x = sp.pitch;
-          pivot.position.y = prefersReduced ? 0 : Math.sin(elapsed * 1.85) * 0.035;
-
-          const cw = canvas.clientWidth;
-          const ch = canvas.clientHeight;
-          if (cw > 10 && ch > 10) {
-            if (cw !== lastW || ch !== lastH) {
-              lastW = cw;
-              lastH = ch;
-              renderer.setSize(cw, ch, false);
-              camera.aspect = cw / ch;
-              camera.updateProjectionMatrix();
-            }
-            renderer.render(scene, camera);
-          }
-
-          rafId = requestAnimationFrame(renderFrame);
-        };
-
-        rafId = requestAnimationFrame(renderFrame);
-
-        cleanupThree = () => {
-          cancelAnimationFrame(rafId);
-          model.traverse((obj) => {
-            if (obj instanceof THREE.Mesh) {
-              obj.geometry?.dispose();
-              const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-              for (const m of mats) m?.dispose();
-            }
-          });
-          envRT.dispose();
-          pmrem.dispose();
-          renderer.dispose();
-        };
-      } catch {
-        if (!disposed) setLoadFailed(true);
-      }
-    })();
-
-    return () => {
-      disposed = true;
-      cancelAnimationFrame(rafId);
-      cleanupThree?.();
+    // Load geometry and the renderer together, only when the intro is visible.
+    const controller = new AbortController();
+    const { signal } = controller;
+    setModelReady(false);
+    const stop = () => {
+      controller.abort();
+      setModelReady(false);
     };
-  }, [open, skin]);
+    canvas.addEventListener("webglcontextlost", stop, { signal });
+    Promise.all([
+      import("./earbudsScene"),
+      fetch(AIRPODS_MODEL_URL, { signal }).then((response) => {
+        if (!response.ok) throw new Error("AirPods model unavailable");
+        return response.arrayBuffer();
+      }),
+    ])
+      .then(async ([{ startSpin }, bytes]) => {
+        if (signal.aborted) return;
+        await startSpin(canvas, bytes, spinRef.current, signal, () => setModelReady(true));
+      })
+      .catch(() => {
+        // The poster stays visible on unsupported devices and slow or failed requests.
+        if (!signal.aborted) stop();
+      });
+    return () => controller.abort();
+  }, [open]);
 
   if (!open) return null;
 
-  const isLight = skin === "te-silver";
+  const isLight = skin === "te-silver" || skin === "burn-the-chat";
 
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -258,7 +113,7 @@ export function EarbudsModal({ open, onClose, skin }: EarbudsModalProps) {
       aria-labelledby="earbuds-sheet-title"
       className="fixed inset-0 z-[70] flex items-end justify-center p-4 sm:items-center"
     >
-      {/* Translucent scrim — click anywhere outside to dismiss */}
+      {/* Translucent scrim, click anywhere outside to dismiss */}
       <button
         type="button"
         aria-label="Close earbuds suggestion"
@@ -268,7 +123,7 @@ export function EarbudsModal({ open, onClose, skin }: EarbudsModalProps) {
 
       {/* Classic iPhone AirPods Pairing Sheet Card */}
       <div
-        className={`ios-airpods-sheet relative z-10 w-full max-w-[356px] overflow-hidden rounded-[34px] border px-6 pt-5 pb-6 text-center shadow-[0_30px_80px_rgba(0,0,0,0.62)] ${
+        className={`ios-airpods-sheet relative z-10 max-h-[calc(100dvh-2rem)] w-full max-w-[356px] overflow-y-auto rounded-[34px] border px-6 pt-5 pb-2 text-center shadow-[0_30px_80px_rgba(0,0,0,0.62)] ${
           isLight
             ? "border-black/10 bg-white/90 text-[#14161a]"
             : "border-white/14 bg-[#1c1e24]/90 text-[#f5f5f7]"
@@ -296,31 +151,27 @@ export function EarbudsModal({ open, onClose, skin }: EarbudsModalProps) {
           </h2>
         </div>
 
-        {/* Full-Size Real 3D AirPods Pro 3 GLB Showcase */}
-        <div className="relative mx-auto my-3 h-[232px] w-full select-none">
-          {loadFailed ? (
-            <AirPodsLoadingFallback />
-          ) : (
-            <>
-              {!modelReady && (
-                <div className="pointer-events-none absolute inset-0">
-                  <AirPodsLoadingFallback />
-                </div>
-              )}
-              <canvas
-                ref={canvasRef}
-                onPointerDown={onPointerDown}
-                onPointerMove={onPointerMove}
-                onPointerUp={onPointerUp}
-                onPointerCancel={onPointerUp}
-                title="Drag to spin 3D AirPods Pro 3"
-                aria-label="Interactive 3D spinning AirPods Pro 3"
-                className={`h-full w-full cursor-grab touch-none transition-opacity duration-300 active:cursor-grabbing ${
-                  modelReady ? "opacity-100" : "opacity-0"
-                }`}
-              />
-            </>
-          )}
+        <div className="relative mx-auto my-3 aspect-[306/232] w-full max-w-[max(6rem,100dvh-14rem)] select-none [@media(max-height:360px)]:my-1">
+          <img
+            src="/art/airpods.webp"
+            alt="AirPods in their charging case"
+            width="612"
+            height="464"
+            fetchPriority="high"
+            draggable={false}
+            className={`pointer-events-none absolute inset-0 h-full w-full ${modelReady ? "invisible" : ""}`}
+          />
+          <canvas
+            ref={canvasRef}
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={onPointerUp}
+            onPointerCancel={onPointerUp}
+            title="Drag to spin"
+            aria-label="Drag to spin the AirPods"
+            aria-hidden={!modelReady}
+            className={`absolute inset-0 h-full w-full ${modelReady ? "cursor-grab touch-none active:cursor-grabbing" : "invisible"}`}
+          />
           {/* Subtle grounded soft shadow below floating model */}
           <div
             aria-hidden="true"
@@ -352,6 +203,26 @@ export function EarbudsModal({ open, onClose, skin }: EarbudsModalProps) {
         >
           Continue
         </button>
+
+        <a
+          href={VOTE_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={`group block rounded-xl py-3 text-[12.5px] leading-5 tracking-[-0.01em] text-balance focus-visible:outline-2 ${
+            isLight ? "text-black/70" : "text-white/75"
+          }`}
+        >
+          If you haven’t already, please{" "}
+          <span
+            className={`font-semibold whitespace-nowrap underline underline-offset-2 group-hover:decoration-2 ${
+              isLight ? "text-[#064fae]" : "text-[#85c5ff]"
+            }`}
+          >
+            vote for this project
+            <ArrowUpRight aria-hidden="true" className="ml-0.5 inline size-3.5" />
+          </span>
+          <span className="sr-only"> on Burn the Chat (opens in a new tab)</span>
+        </a>
       </div>
     </div>
   );

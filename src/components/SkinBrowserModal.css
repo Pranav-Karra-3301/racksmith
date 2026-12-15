@@ -1,0 +1,314 @@
+/* Use one neutral surround so that every rack can be compared in the same light. */
+.skin-window.skin-browser-modal {
+  --ink-primary: #edf0f7;
+  --ink-muted: #a3acbd;
+  --ink-secondary: #c6cdda;
+  --well-bg: #11131a;
+  --panel-border: #788397;
+  --panel-mid: #232733;
+  --selection: #caff42;
+  --wsz-accent: var(--selection);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  color: var(--ink-primary);
+  width: min(100%, 976px, max(730px, 138dvh));
+  height: 625px;
+  max-height: calc(100dvh - 40px);
+  border: 1px solid #4a5060;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #161920;
+  box-shadow:
+    inset 0 1px #ffffff0f,
+    0 24px 110px #000c;
+  font-family: Inter, system-ui, sans-serif;
+  letter-spacing: normal;
+  text-shadow: none;
+  text-transform: none;
+}
+.skin-toolbar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  padding: 14px 20px;
+  gap: 10px;
+  background: linear-gradient(#262b36, #1c2029);
+  border-bottom: 1px solid var(--panel-border);
+}
+.skin-tools,
+.skin-toolbar h2,
+.skin-tabs,
+.skin-toolbar button,
+.skin-caption {
+  display: flex;
+  align-items: center;
+}
+.skin-toolbar h2 {
+  gap: 10px;
+  font-size: 19px;
+  font-weight: 680;
+  letter-spacing: -0.025em;
+}
+.skin-caption svg {
+  flex: none;
+}
+.skin-toolbar h2 svg,
+.skin-tabs [aria-selected="true"] svg {
+  color: var(--selection);
+}
+.skin-tabs {
+  background: #11131a;
+  padding: 3px;
+  border-radius: 10px;
+  box-shadow:
+    inset 0 1px 3px #0009,
+    0 1px #ffffff10;
+}
+.skin-toolbar button {
+  justify-content: center;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 560;
+  color: #a8b0c2;
+  padding: 0 15px;
+  min-height: 34px;
+  border-radius: 7px;
+  gap: 7px;
+  transition:
+    color 120ms ease,
+    background-color 120ms ease;
+}
+.skin-tools button {
+  padding: 0;
+  width: 34px;
+}
+.skin-toolbar button:hover,
+.skin-tools [aria-expanded="true"] {
+  color: #fff;
+  background: #ffffff0c;
+}
+.skin-tabs [aria-selected="true"] {
+  color: white;
+  background: #343b49;
+  box-shadow:
+    0 1px 3px #0008,
+    inset 0 1px #ffffff1f;
+}
+.skin-tools {
+  justify-content: end;
+  gap: 4px;
+}
+.skin-content {
+  padding: 18px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+}
+.skin-library {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+.skin-choice {
+  min-width: 0;
+  cursor: pointer;
+  background: #222631;
+  border: 1px solid var(--panel-border);
+  border-radius: 9px;
+  overflow: hidden;
+  text-align: left;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease,
+    transform 130ms ease-out;
+}
+.skin-choice:disabled {
+  cursor: wait;
+}
+.skin-sample {
+  display: block;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: var(--well-bg);
+}
+.skin-sample img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.skin-caption {
+  font-size: 13px;
+  color: #e1e5ed;
+  gap: 6px;
+  padding: 0 11px;
+  height: 36px;
+  font-weight: 570;
+  justify-content: space-between;
+}
+.skin-caption span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.skin-choice[aria-pressed="true"] {
+  border-color: var(--selection);
+  box-shadow: 0 0 0 1px var(--selection);
+  background: #292f23;
+}
+.skin-choice[aria-pressed="true"] .skin-caption {
+  color: var(--selection);
+}
+.skin-save {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 18px;
+  font-size: 12px;
+  background-color: var(--well-bg);
+}
+.skin-save span {
+  overflow-wrap: anywhere;
+}
+.skin-file-icon {
+  background-color: var(--well-bg);
+}
+.skin-action {
+  color: var(--ink-primary);
+  background: linear-gradient(#394354, #29303e);
+  border: 1px solid #98a5b9;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.skin-save .skin-action {
+  flex: none;
+  padding: 6px 10px;
+}
+.skin-action:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.skin-action:enabled:hover {
+  border-color: var(--selection);
+}
+.skin-window input::placeholder {
+  color: var(--ink-muted);
+  opacity: 1;
+}
+.skin-window :is(button, a, input):focus-visible {
+  outline: 2px solid var(--selection);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .skin-choice:enabled[aria-pressed="false"]:hover {
+    background: #333a4b;
+    border-color: #a4afc4;
+    transform: translateY(-2px);
+  }
+}
+.skin-choice:enabled:active {
+  transform: scale(0.986);
+}
+.skin-details {
+  display: grid;
+  gap: 4px;
+  background: #11131a;
+  font-size: 12px;
+  padding: 12px 18px;
+  max-height: 26dvh;
+  overflow: auto;
+  flex-shrink: 0;
+}
+.skin-details img {
+  max-width: 100%;
+  height: auto;
+}
+.skin-details a {
+  color: var(--selection);
+}
+.skin-details span {
+  color: var(--ink-muted);
+}
+.skin-details pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 780px) {
+  .skin-window.skin-browser-modal {
+    height: 768px;
+  }
+  .skin-library {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .skin-toolbar {
+    padding: 11px 14px;
+  }
+  .skin-tabs button {
+    padding: 0 9px;
+  }
+  .skin-content {
+    padding: 13px;
+  }
+}
+@media (max-width: 640px) {
+  .skin-caption span {
+    white-space: normal;
+    line-height: 1.15;
+  }
+  .skin-toolbar {
+    grid-template-columns: auto 1fr;
+    gap: 8px;
+  }
+  .skin-tabs {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+  .skin-tabs button {
+    flex: auto;
+    padding: 0 4px;
+    font-size: 12px;
+  }
+  .skin-tabs svg {
+    display: none;
+  }
+  .skin-library {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .skin-caption {
+    font-size: 12px;
+    padding: 0 8px;
+    gap: 3px;
+  }
+  .skin-window.skin-browser-modal {
+    max-height: calc(100dvh - 24px);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .skin-window {
+    animation: skin-enter 185ms cubic-bezier(0.2, 0.8, 0.25, 1);
+  }
+  @keyframes skin-enter {
+    from {
+      opacity: 0;
+      transform: translateY(5px) scale(0.985);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skin-choice:enabled[aria-pressed="false"]:hover,
+  .skin-choice:enabled:active {
+    transform: none;
+  }
+  .skin-window,
+  .skin-window button {
+    animation: none;
+    transition: none;
+    transform: none;
+  }
+}

@@ -10,10 +10,6 @@ export interface SampledWszPixels {
   bevelLo?: string;
   /** Button face average sampled from cbuttons.bmp / main.bmp */
   buttonFace?: string;
-  /** Active titlebar fill sampled from titlebar.bmp */
-  titlebarBg?: string;
-  /** Contrasting ink/accent sampled from titlebar.bmp */
-  titlebarFg?: string;
   /** EQ faceplate body average sampled from eqmain.bmp */
   eqPanelBg?: string;
 }
@@ -281,7 +277,7 @@ function pickSecondaryCurveColor(
   let bestScore = -1;
   for (const raw of candidates) {
     const c = normalizeHex(raw);
-    if (!c) continue;
+    if (!c || c === primary) continue;
     const [r, g, b] = parseHex(c);
     const dist = (Math.abs(r - pr) + Math.abs(g - pg) + Math.abs(b - pb)) / 765;
     const sat = colorSaturation(c);
@@ -292,7 +288,8 @@ function pickSecondaryCurveColor(
       best = c;
     }
   }
-  return ensureContrast(best, screenBg, 3.8);
+  const secondary = ensureContrast(best, screenBg, 4.5);
+  return secondary !== primary ? secondary : ensureContrast("#ffde00", screenBg, 4.5);
 }
 
 /**
@@ -348,7 +345,7 @@ export function deriveWszPalette(input: DeriveWszPaletteInput): DerivedWszPalett
     ? clampSurfaceLuminance(rawPanelBase, 0.34, 0.84)
     : clampSurfaceLuminance(rawPanelBase, 0.022, 0.115);
 
-  const panelTop = isLight ? shiftLuminance(panelMid, 0.18) : shiftLuminance(panelMid, 0.1);
+  const panelTop = isLight ? shiftLuminance(panelMid, 0.18) : shiftLuminance(panelMid, 0.055);
   const panelBot = isLight ? shiftLuminance(panelMid, -0.1) : shiftLuminance(panelMid, -0.26);
 
   const chassisBg = isLight
@@ -373,17 +370,6 @@ export function deriveWszPalette(input: DeriveWszPaletteInput): DerivedWszPalett
   const isScreenLight = relativeLuminance(screenBg) > 0.28;
 
   const accent = pickVividAccent(visColors, pledit, panelMid, screenBg);
-  const accentSafeOnPanel = ensureContrast(accent, panelMid, 3.0, !isLight);
-
-  const rawHeader = normalizeHex(sampledPixels?.titlebarBg);
-  const headerBg = rawHeader
-    ? rawHeader
-    : isLight
-      ? shiftLuminance(panelMid, -0.06)
-      : shiftLuminance(panelTop, -0.04);
-
-  const panelBorder = isLight ? shiftLuminance(panelBot, -0.24) : shiftLuminance(panelTop, 0.18);
-  const wellBorder = isLight ? shiftLuminance(wellBg, -0.22) : shiftLuminance(panelTop, 0.12);
 
   const rawButton = normalizeHex(sampledPixels?.buttonFace);
   const btnMid = rawButton
@@ -393,34 +379,22 @@ export function deriveWszPalette(input: DeriveWszPaletteInput): DerivedWszPalett
     : isLight
       ? shiftLuminance(panelMid, 0.08)
       : shiftLuminance(panelTop, 0.06);
-  const btnTop = isLight ? shiftLuminance(btnMid, 0.18) : shiftLuminance(btnMid, 0.12);
+  const btnTop = isLight
+    ? shiftLuminance(btnMid, 0.18)
+    : clampSurfaceLuminance(shiftLuminance(btnMid, 0.07), 0.03, 0.16);
   const btnBot = isLight ? shiftLuminance(btnMid, -0.1) : shiftLuminance(btnMid, -0.2);
-  const btnBorder = isLight ? shiftLuminance(btnBot, -0.24) : shiftLuminance(btnTop, 0.18);
-
   const chipBg = isLight ? shiftLuminance(wellBg, -0.04) : shiftLuminance(panelBot, -0.2);
-  const chipBorder = panelBorder;
 
-  // Guaranteed WCAG-readable typography across BOTH panelMid and wellBg
-  const inkSeed = isLight ? pleditCurrent : pleditCurrent;
-  const inkPrimary = ensureContrast(inkSeed, [panelMid, wellBg], 5.8, !isLight);
-  const inkSecondary = ensureContrast(
-    isLight ? pleditNormal : mixHex(pleditNormal, inkPrimary, 0.45),
-    [panelMid, wellBg],
-    4.5,
-    !isLight,
-  );
-  const inkMuted = ensureContrast(
-    mixHex(inkPrimary, panelMid, 0.36),
-    [panelMid, wellBg],
-    3.4,
-    !isLight,
-  );
-
-  const headerInk = ensureContrast(
-    normalizeHex(sampledPixels?.titlebarFg) ?? inkPrimary,
-    headerBg,
-    5.5,
-  );
+  // The same labels span the panel gradients, wells and buttons. Check the stops
+  // themselves so the lighter edge of a dark theme never washes out the text.
+  const surfaces = [panelTop, panelMid, panelBot, wellBg, wellBg2, chipBg, btnTop, btnBot];
+  const ink = (color: string) => ensureContrast(color, surfaces, 4.5, !isLight);
+  const inkPrimary = ink(ensureContrast(pleditCurrent, [panelMid, wellBg], 5.8, !isLight));
+  const inkSecondary = ink(isLight ? pleditNormal : mixHex(pleditNormal, inkPrimary, 0.45));
+  const inkMuted = ink(mixHex(inkPrimary, panelMid, 0.36));
+  const accentSafeOnPanel = ink(accent);
+  const panelBorder = ensureContrast(mixHex(panelMid, inkPrimary, 0.4), surfaces, 3, !isLight);
+  const onAccent = contrastRatio("#000000", accentSafeOnPanel) >= 4.5 ? "#000000" : "#ffffff";
 
   const bevelHi = isLight
     ? hexToRgba(normalizeHex(sampledPixels?.bevelHi) ?? "#ffffff", 0.85)
@@ -438,12 +412,10 @@ export function deriveWszPalette(input: DeriveWszPaletteInput): DerivedWszPalett
   const screwHi = isLight ? "#ffffff" : shiftLuminance(panelTop, 0.28);
   const screwLo = isLight ? shiftLuminance(panelBot, -0.32) : shiftLuminance(panelBot, -0.45);
 
-  const scrim = hexToRgba(panelMid, isLight ? 0.72 : 0.76);
-
   const cssVars: Record<string, string> = {
     "--chassis-bg": chassisBg,
     "--chassis-glow": hexToRgba(accentSafeOnPanel, isLight ? 0.08 : 0.11),
-    "--header-bg": headerBg,
+    "--header-bg": panelMid,
     "--panel-top": panelTop,
     "--panel-mid": panelMid,
     "--panel-bot": panelBot,
@@ -453,17 +425,17 @@ export function deriveWszPalette(input: DeriveWszPaletteInput): DerivedWszPalett
     "--panel-grain": isLight ? "rgba(0, 0, 0, 0.022)" : "rgba(255, 255, 255, 0.028)",
     "--well-bg": wellBg,
     "--well-bg-2": wellBg2,
-    "--well-border": wellBorder,
+    "--well-border": panelBorder,
     "--btn-top": btnTop,
     "--btn-bot": btnBot,
-    "--btn-border": btnBorder,
+    "--btn-border": panelBorder,
     "--chip-bg": chipBg,
-    "--chip-border": chipBorder,
+    "--chip-border": panelBorder,
     "--ink-primary": inkPrimary,
     "--ink-secondary": inkSecondary,
     "--ink-muted": inkMuted,
     "--screen-bg": screenBg,
-    "--screen-border": wellBorder,
+    "--screen-border": panelBorder,
     "--screw-hi": screwHi,
     "--screw-lo": screwLo,
     "--fader-slot": faderSlot,
@@ -473,8 +445,9 @@ export function deriveWszPalette(input: DeriveWszPaletteInput): DerivedWszPalett
     "--fader-line": faderLine,
     "--radius-panel": "3px",
     "--radius-control": "2px",
-    "--wsz-scrim": scrim,
-    "--wsz-header-ink": headerInk,
+    "--rack-scheme": isLight ? "light" : "dark",
+    "--wsz-accent": accentSafeOnPanel,
+    "--wsz-on-accent": onAccent,
   };
 
   // Canvas / hardware scope & meter palette
@@ -490,7 +463,7 @@ export function deriveWszPalette(input: DeriveWszPaletteInput): DerivedWszPalett
       ? hexToRgba(visColors.dots, isScreenLight ? 0.22 : 0.42)
       : hexToRgba(screenInk, isScreenLight ? 0.14 : 0.12);
 
-  const postStroke = ensureContrast(accent, screenBg, 3.4, !isScreenLight);
+  const postStroke = ensureContrast(accent, screenBg, 4.5, !isScreenLight);
   const curveStroke = pickSecondaryCurveColor(visColors, pledit, postStroke, screenBg);
   const scopeWave = ensureContrast(visColors.osc[0] ?? postStroke, screenBg, 3.6, !isScreenLight);
   const vuFaceHi = isLight ? shiftLuminance(screenBg, 0.08) : shiftLuminance(screenBg, 0.06);
@@ -505,30 +478,31 @@ export function deriveWszPalette(input: DeriveWszPaletteInput): DerivedWszPalett
       ? shiftLuminance(screenBg, -0.05)
       : shiftLuminance(screenBg, 0.03),
     grid,
-    gridText: hexToRgba(ensureContrast(screenInk, screenBg, 4.5, !isScreenLight), 0.78),
-    rawStroke: hexToRgba(ensureContrast(screenInk, screenBg, 3.0, !isScreenLight), 0.46),
+    gridText: ensureContrast(mixHex(screenInk, screenBg, 0.2), screenBg, 4.5, !isScreenLight),
+    rawStroke: ensureContrast(mixHex(screenInk, screenBg, 0.48), screenBg, 3.2, !isScreenLight),
     postStroke,
     postFillTop: hexToRgba(postStroke, isScreenLight ? 0.28 : 0.32),
     postFillBottom: hexToRgba(postStroke, 0.02),
     curveStroke,
     curveGlow: hexToRgba(curveStroke, 0.42),
-    bypassCurveStroke: hexToRgba(ensureContrast("#ef4444", screenBg, 3.0), 0.75),
+    bypassCurveStroke: ensureContrast("#ef4444", screenBg, 4.5, !isScreenLight),
     scopeAccentFallback: scopeWave,
     scopeWave,
     scopeGrid: grid,
     winampBars: true,
     isLight,
     isWsz: true,
-    visBars: visColors.bars,
-    visPeak: visColors.peak,
+    // Keep the imported palette unchanged for inspection. Only adapt live telemetry.
+    visBars: visColors.bars.map((color) => ensureContrast(color, screenBg, 3.2, !isScreenLight)),
+    visPeak: ensureContrast(visColors.peak, screenBg, 3.5, !isScreenLight),
     visDots: visColors.dots,
-    visOsc: visColors.osc[0] ?? scopeWave,
+    visOsc: scopeWave,
     knobCapHi: isLight ? shiftLuminance(panelTop, 0.25) : shiftLuminance(panelTop, 0.16),
     knobCapLo: isLight ? shiftLuminance(panelBot, -0.08) : shiftLuminance(panelBot, -0.22),
     knobRim: panelBorder,
     knobTick: hexToRgba(inkPrimary, isLight ? 0.42 : 0.32),
     knobTrack: isLight ? shiftLuminance(panelBot, -0.14) : shiftLuminance(wellBg, 0.04),
-    knobPointer: ensureContrast(accent, isLight ? panelTop : panelMid, 3.5, !isLight),
+    knobPointer: accentSafeOnPanel,
     vuFaceHi,
     vuFaceLo,
     vuScale,

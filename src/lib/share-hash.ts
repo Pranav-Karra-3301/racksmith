@@ -1,12 +1,23 @@
-export interface SharedRackPayload {
+import { deflateSync, inflateSync } from "fflate";
+import { DEMO_CLIPS, type DemoClipId } from "../audio/demoCatalog";
+
+export interface SharedTransport {
+  clip?: DemoClipId | "custom" | "generated";
+  loop?: boolean;
+  raw?: boolean;
+  tail?: boolean;
+  omittedSkin?: boolean;
+}
+export interface SharedRackPayload extends SharedTransport {
   program: string;
   state: Record<string, number | boolean>;
   skin?: string;
 }
 
 const HASH_PREFIX = "#rack=";
-const MAX_HASH_CHARS = 12_000;
-const BUILTIN_SKIN_IDS = new Set(["studio", "winamp", "te-silver", "vintage"]);
+const MAX_HASH_CHARS = 32_768;
+const MAX_DECODED = 65_536;
+const BUILTIN_SKIN_IDS = new Set(["studio", "burn-the-chat", "winamp", "te-silver", "vintage"]);
 const WSZ_MD5_SKIN_RE = /^wsz:[a-f0-9]{32}$/i;
 
 function parseSharedSkin(value: unknown): string | undefined {
@@ -35,55 +46,95 @@ function base64UrlToBytes(input: string): Uint8Array {
   return out;
 }
 
-/** Encodes a live OpenUI Lang rack program + reactive $state (+ optional skin) into a compact stateless `#rack=...` URL hash. */
+function cleanState(input: unknown) {
+  const state: Record<string, number | boolean> = {};
+  if (input && typeof input === "object" && !Array.isArray(input)) {
+    for (const [k, v] of Object.entries(input)) {
+      if (!/^\$[\w-]{1,128}$/.test(k)) continue;
+      if (typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v))) state[k] = v;
+    }
+  }
+  return state;
+}
+function transport(input: unknown): SharedTransport {
+  if (!input || typeof input !== "object") return {};
+  const value = input as SharedTransport;
+  const result: SharedTransport = {};
+  if (
+    value.clip === "custom" ||
+    value.clip === "generated" ||
+    DEMO_CLIPS.some((c) => c.id === value.clip)
+  )
+    result.clip = value.clip;
+  for (const key of ["loop", "raw", "tail", "omittedSkin"] as const) {
+    if (typeof value[key] === "boolean") result[key] = value[key];
+  }
+  return result;
+}
+
+// Detect incomplete clipboard copies, including a truncated final DEFLATE block.
+function checksum(bytes: Uint8Array) {
+  let hash = 0x811c9dc5;
+  for (const n of bytes) hash = Math.imul(hash ^ n, 0x01000193);
+  return (hash >>> 0).toString(36);
+}
+
+/** All rack data stays in the URL fragment. Never serialize a filename, audio bytes or a private skin URL. */
 export function encodeRackToHash(
   program: string,
   state: Record<string, unknown>,
   skin?: string,
+  selection?: SharedTransport,
 ): string {
-  const cleanState: Record<string, number | boolean> = {};
-  for (const [k, v] of Object.entries(state)) {
-    if (!k.startsWith("$")) continue;
-    if (typeof v === "number" && Number.isFinite(v)) cleanState[k] = v;
-    else if (typeof v === "boolean") cleanState[k] = v;
-  }
-  const trimmedSkin = typeof skin === "string" ? skin.trim() : "";
-  const payload: { p: string; s: Record<string, number | boolean>; k?: string } = {
-    p: program,
-    s: cleanState,
-  };
-  if (trimmedSkin) {
-    payload.k = trimmedSkin;
-  }
-  const json = JSON.stringify(payload);
-  return `${HASH_PREFIX}${bytesToBase64Url(new TextEncoder().encode(json))}`;
+  const s = cleanState(state);
+  const k = parseSharedSkin(skin?.trim());
+  const t = transport(selection);
+  const bytes = new TextEncoder().encode(JSON.stringify({ p: program, s, k, t }));
+  const tooLarge =
+    "This rack is too large for a share link. Shorten the arrangement or remove unused effects.";
+  if (bytes.length > MAX_DECODED) throw new Error(tooLarge);
+  const packed = deflateSync(bytes, { level: 6 });
+  const hash = `${HASH_PREFIX}v2.${bytes.length}.${checksum(packed)}.${bytesToBase64Url(packed)}`;
+  if (hash.length > MAX_HASH_CHARS) throw new Error(tooLarge);
+  const roundTrip = decodeRackFromHash(hash);
+  if (
+    !roundTrip ||
+    roundTrip.program !== program ||
+    roundTrip.skin !== k ||
+    JSON.stringify(roundTrip.state) !== JSON.stringify(s) ||
+    JSON.stringify(transport(roundTrip)) !== JSON.stringify(t)
+  )
+    throw new Error("Could not verify this share link.");
+  return hash;
 }
 
-/** Decodes a `#rack=...` hash safely, returning null for empty, unrelated, oversized, or corrupted hashes. */
+/** Legacy links contain plain base64url-encoded JSON. v2 carries a bounded byte count. */
 export function decodeRackFromHash(hash: string): SharedRackPayload | null {
   if (!hash.startsWith(HASH_PREFIX) || hash.length > MAX_HASH_CHARS) return null;
-  const encoded = hash.slice(HASH_PREFIX.length).trim();
-  if (!encoded || !/^[A-Za-z0-9_-]+$/.test(encoded)) return null;
-
   try {
-    const raw = new TextDecoder().decode(base64UrlToBytes(encoded));
-    const parsed = JSON.parse(raw) as { p?: unknown; s?: unknown; k?: unknown };
-    if (typeof parsed.p !== "string" || !parsed.p.includes("Rack(")) return null;
-
-    const state: Record<string, number | boolean> = {};
-    if (parsed.s && typeof parsed.s === "object" && !Array.isArray(parsed.s)) {
-      for (const [k, v] of Object.entries(parsed.s as Record<string, unknown>)) {
-        if (!k.startsWith("$")) continue;
-        if (typeof v === "number" && Number.isFinite(v)) state[k] = v;
-        else if (typeof v === "boolean") state[k] = v;
-      }
+    const encoded = hash.slice(HASH_PREFIX.length);
+    let bytes: Uint8Array;
+    if (encoded.startsWith("v2.")) {
+      const fields = encoded.match(/^v2\.(\d{1,5})\.([a-z0-9]{1,7})\.([A-Za-z0-9_-]+)$/);
+      const size = Number(fields?.[1]);
+      if (!fields?.[3] || !(size > 0 && size <= MAX_DECODED)) return null;
+      const data = base64UrlToBytes(fields[3]);
+      if (checksum(data) !== fields[2]) return null;
+      bytes = inflateSync(data, { out: new Uint8Array(size + 1) });
+      if (bytes.length !== size) return null;
+    } else {
+      if (!/^[A-Za-z0-9_-]+$/.test(encoded)) return null;
+      bytes = base64UrlToBytes(encoded);
     }
-
+    const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    if (typeof parsed?.p !== "string" || !/\bRack\s*\(/.test(parsed.p)) return null;
     const skin = parseSharedSkin(parsed.k);
-    if (skin !== undefined) {
-      return { program: parsed.p, state, skin };
-    }
-    return { program: parsed.p, state };
+    return {
+      program: parsed.p,
+      state: cleanState(parsed.s),
+      ...(skin ? { skin } : {}),
+      ...transport(parsed.t),
+    };
   } catch {
     return null;
   }

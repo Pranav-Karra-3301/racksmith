@@ -111,7 +111,16 @@ function parseRgbLine(line: string): string | undefined {
   const r = Number.parseInt(match[1] ?? "0", 10);
   const g = Number.parseInt(match[2] ?? "0", 10);
   const b = Number.parseInt(match[3] ?? "0", 10);
+  if (r > 255 || g > 255 || b > 255) return undefined;
   return rgbToHex(r, g, b);
+}
+
+export function hasViscolorPalette(raw: string) {
+  let count = 0;
+  for (const line of raw.split(/\r?\n/)) {
+    if (parseRgbLine(line) && ++count === 2) return true;
+  }
+  return false;
 }
 
 function rgbManhattanDistance(hexA: string, hexB: string): number {
@@ -182,15 +191,19 @@ export function parseViscolorTxt(raw: string | undefined): WszVisColors {
       // Some skins (e.g. bvamp-se.wsz) omit line 23 (peak) and keep an alternate
       // commented/scratch palette block after a blank line. Don't ingest that block.
       if (entries.length >= 23) {
-        let trailingRgbCount = 0;
-        for (let j = i + 1; j < lines.length && trailingRgbCount < 2; j++) {
-          if (parseRgbLine(lines[j] ?? "")) {
-            trailingRgbCount++;
+        // Scan the tail only once, even with a very long block of blank lines.
+        let peak: string | undefined;
+        for (let j = i + 1; j < lines.length; j++) {
+          const color = parseRgbLine(lines[j] ?? "");
+          if (!color) continue;
+          if (peak) {
+            peak = undefined;
+            break;
           }
+          peak = color;
         }
-        if (trailingRgbCount >= 2) {
-          break;
-        }
+        if (peak) entries.push(peak);
+        break;
       }
       continue;
     }

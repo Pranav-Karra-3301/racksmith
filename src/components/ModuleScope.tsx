@@ -1,9 +1,12 @@
-import { useEffect, useRef } from "react";
-import { dspEngine } from "../audio/dspEngine";
+import React, { useEffect, useRef } from "react";
+import { dspEngine, readBool, readDelay, readPredelay } from "../audio/dspEngine";
 import {
   type CompiledStageSpec,
   evaluateStageTransferCurveDb,
+  readEq3Settings,
+  readFilterSettings,
   readNumParam,
+  readReverbDecaySec,
 } from "../audio/graphCompiler";
 import { ACCENT_TOKENS, type ModuleAccent, useRackRuntime } from "../lib/rack-context";
 
@@ -39,6 +42,28 @@ function sampleStandby(bands: Float32Array, freqHz: number): number {
   const i1 = Math.min(bands.length - 1, i0 + 1);
   const f = idx - i0;
   return (bands[i0] ?? -68) * (1 - f) + (bands[i1] ?? -68) * f;
+}
+
+export function scopeMarkerHz(
+  type: CompiledStageSpec["stageType"],
+  params: CompiledStageSpec["params"],
+  sampleRate: number,
+) {
+  switch (type) {
+    case "eq3":
+      return readEq3Settings(params).midFreq;
+    case "bandpass":
+      return readNumParam(params, ["freq"], 1350, 220, 6000);
+    case "highpass":
+    case "lowpass":
+    case "notch":
+    case "peaking":
+    case "lowshelf":
+    case "highshelf":
+      return readFilterSettings(type, params, sampleRate).freq;
+    default:
+      return 0;
+  }
 }
 
 function drawFilterCurve(
@@ -122,7 +147,7 @@ function drawFilterCurve(
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
     const hz = 10 ** (LOG_MIN + t * (LOG_MAX - LOG_MIN));
-    const db = stageBypassed ? 0 : evaluateStageTransferCurveDb(hz, stage);
+    const db = stageBypassed ? 0 : evaluateStageTransferCurveDb(hz, stage, tel.sampleRate);
     const y = Math.max(4, Math.min(h - bottomPad - 2, midY - (db / 18) * (usableH * 0.46)));
     pts.push([t * w, y]);
   }
@@ -157,14 +182,10 @@ function drawFilterCurve(
 
   // Active cutoff / center node dot
   if (!stageBypassed) {
-    const p = stage.params;
-    const markerHz =
-      stage.stageType === "eq3"
-        ? readNumParam(p, ["midFreq"], 2000, 200, 7500)
-        : readNumParam(p, ["freq", "hpfFreq", "cutoff", "midFreq"], 0, 0, 16000);
+    const markerHz = scopeMarkerHz(stage.stageType, stage.params, tel.sampleRate);
     if (markerHz >= MIN_HZ) {
       const mx = hzToX(markerHz, w);
-      const db = evaluateStageTransferCurveDb(markerHz, stage);
+      const db = evaluateStageTransferCurveDb(markerHz, stage, tel.sampleRate);
       const my = Math.max(5, Math.min(h - bottomPad - 3, midY - (db / 18) * (usableH * 0.46)));
       ctx.fillStyle = strokeColor;
       ctx.shadowColor = strokeColor;
@@ -178,7 +199,7 @@ function drawFilterCurve(
 
   // Crisp bottom frequency ticks when scope is tall (>= 88px on desktop / big monitor)
   if (h >= 88) {
-    ctx.font = '600 8px "JetBrains Mono", monospace';
+    ctx.font = '600 9px "JetBrains Mono", monospace';
     ctx.fillStyle = "rgba(200,205,215,0.42)";
     ctx.textAlign = "center";
     for (const [hz, lbl] of [
@@ -205,8 +226,8 @@ function drawCompressorScope(
   stageBypassed: boolean,
   rawPreview: boolean,
 ) {
-  const thresh = readNumParam(stage.params, ["threshold", "compThreshold"], -18, -48, 0);
-  const ratio = readNumParam(stage.params, ["ratio", "compRatio"], 3.5, 1, 16);
+  const thresh = readNumParam(stage.params, ["threshold", "compThreshold"], -20, -48, 0);
+  const ratio = readNumParam(stage.params, ["ratio", "compRatio"], 3.8, 1, 16);
 
   if (!isPlaying) {
     // Standby: crisp transfer knee + threshold line + shaded compression zone
@@ -321,6 +342,19 @@ function drawCompressorScope(
   ctx.shadowBlur = 0;
 }
 
+export function scopeDriveSettings(
+  type: CompiledStageSpec["stageType"],
+  params: CompiledStageSpec["params"],
+) {
+  const lofi = type === "lofi";
+  const drive = readNumParam(params, ["drive", "tapeDrive"], lofi ? 58 : 50, 0, 100) / 100;
+  const mix = lofi
+    ? readNumParam(params, ["mix", "radioMix"], 78, 0, 100) / 100
+    : readNumParam(params, ["mix"], Math.min(100, drive * 105), 0, 100) / 100;
+  const crackle = lofi && mix > 0 && readBool(params, ["crackle", "lofiCrackle"], true);
+  return { drive, mix, crackle };
+}
+
 function drawSaturatorScope(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -332,8 +366,8 @@ function drawSaturatorScope(
   stageBypassed: boolean,
   timeSec: number,
 ) {
-  const drive = readNumParam(stage.params, ["drive", "tapeDrive"], 55, 0, 100) / 100;
-  const k = stageBypassed ? 0.5 : 1 + drive * 4.4;
+  const { drive, mix, crackle } = scopeDriveSettings(stage.stageType, stage.params);
+  const k = stageBypassed ? 0.5 : 1 + drive * mix * 4.4;
   const normDen = Math.tanh(k);
 
   ctx.beginPath();
@@ -369,8 +403,8 @@ function drawSaturatorScope(
   ctx.stroke();
   ctx.shadowBlur = 0;
 
-  if (stage.stageType === "lofi" && !stageBypassed && isPlaying && stage.params.crackle !== false) {
-    ctx.fillStyle = "rgba(255,245,220,0.75)";
+  if (crackle && !stageBypassed && isPlaying) {
+    ctx.fillStyle = strokeColor;
     const seed = Math.floor(timeSec * 12);
     for (let p = 0; p < 6; p++) {
       const px = (((seed * 73 + p * 197) % 100) / 100) * w;
@@ -391,14 +425,14 @@ function drawReverbScope(
   winampBars: boolean,
   visBars?: readonly string[],
 ) {
-  const decay = readNumParam(stage.params, ["decay", "time"], 2.4, 0.3, 6.0);
-  const predelay = readNumParam(stage.params, ["predelay", "preDelay"], 20, 0, 160);
+  const decay = readReverbDecaySec(stage.params);
+  const predelay = readPredelay(stage.params) * 1000;
   const mix = readNumParam(stage.params, ["mix"], 36, 0, 100) / 100;
-  const damp = readNumParam(stage.params, ["damp", "tone"], 6200, 1200, 14500);
+  const damp = readNumParam(stage.params, ["damp", "tone"], 4600, 1000, 12500);
 
   const preNorm = (predelay / 180) * 0.2;
   const decayNorm = 0.24 + (decay / 6.0) * 0.72;
-  const dampFactor = 0.45 + ((damp - 1200) / 13300) * 0.55;
+  const dampFactor = 0.45 + ((damp - 1000) / 11500) * 0.55;
   const bars = 32;
   const gap = 2;
   const barW = Math.max(2, (w - 12 - (bars - 1) * gap) / bars);
@@ -451,9 +485,8 @@ function drawDelayScope(
   stageBypassed: boolean,
   rmsBoost: number,
 ) {
-  const timeMs = readNumParam(stage.params, ["time", "delayMs"], 140, 10, 1000);
-  const fb = readNumParam(stage.params, ["feedback"], 42, 0, 85) / 100;
-  const mix = readNumParam(stage.params, ["mix"], 38, 0, 100) / 100;
+  const { seconds, feedback: fb, mix } = readDelay(stage.params);
+  const timeMs = seconds * 1000;
 
   ctx.strokeStyle = "rgba(255,255,255,0.12)";
   ctx.lineWidth = 1;
@@ -491,6 +524,7 @@ function drawChorusScope(
   h: number,
   stage: CompiledStageSpec,
   strokeColor: string,
+  secondaryColor: string,
   stageBypassed: boolean,
   timeSec: number,
 ) {
@@ -503,12 +537,12 @@ function drawChorusScope(
     { shift: 0, alpha: 0.96, color: stageBypassed ? "rgba(160,165,175,0.45)" : strokeColor },
     {
       shift: Math.PI / 2,
-      alpha: 0.58,
-      color: stageBypassed ? "rgba(160,165,175,0.28)" : "#e2e8f0",
+      alpha: 1,
+      color: stageBypassed ? "rgba(160,165,175,0.28)" : secondaryColor,
     },
   ];
 
-  for (const wave of waves) {
+  for (const [index, wave] of waves.entries()) {
     ctx.beginPath();
     for (let i = 0; i <= 64; i++) {
       const t = i / 64;
@@ -517,12 +551,14 @@ function drawChorusScope(
       if (i === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     }
+    ctx.setLineDash(index === 1 ? [5, 3] : []);
     ctx.strokeStyle = wave.color;
     ctx.globalAlpha = wave.alpha;
     ctx.lineWidth = 2;
     ctx.shadowColor = wave.color;
     ctx.shadowBlur = stageBypassed ? 0 : 6;
     ctx.stroke();
+    ctx.setLineDash([]);
     ctx.shadowBlur = 0;
     ctx.globalAlpha = 1;
   }
@@ -598,6 +634,7 @@ function drawTremoloScope(
   h: number,
   stage: CompiledStageSpec,
   strokeColor: string,
+  secondaryColor: string,
   stageBypassed: boolean,
   timeSec: number,
 ) {
@@ -611,12 +648,12 @@ function drawTremoloScope(
     { sign: 1, alpha: 0.96, color: stageBypassed ? "rgba(160,165,175,0.45)" : strokeColor },
     {
       sign: 1 - 2 * stereo,
-      alpha: stereo > 0.08 ? 0.62 : 0.28,
-      color: stageBypassed ? "rgba(160,165,175,0.28)" : "#e2e8f0",
+      alpha: stereo > 0.08 ? 1 : 0.28,
+      color: stageBypassed ? "rgba(160,165,175,0.28)" : secondaryColor,
     },
   ];
 
-  for (const ch of channels) {
+  for (const [index, ch] of channels.entries()) {
     ctx.beginPath();
     for (let i = 0; i <= 72; i++) {
       const t = i / 72;
@@ -625,12 +662,14 @@ function drawTremoloScope(
       if (i === 0) ctx.moveTo(t * w, y);
       else ctx.lineTo(t * w, y);
     }
+    ctx.setLineDash(index === 1 ? [5, 3] : []);
     ctx.strokeStyle = ch.color;
     ctx.globalAlpha = ch.alpha;
     ctx.lineWidth = 2;
     ctx.shadowColor = ch.color;
     ctx.shadowBlur = stageBypassed ? 0 : 7;
     ctx.stroke();
+    ctx.setLineDash([]);
     ctx.shadowBlur = 0;
     ctx.globalAlpha = 1;
   }
@@ -717,19 +756,29 @@ function drawMasterOscilloscope(
   ctx.shadowBlur = 0;
 }
 
-export function ModuleScope({ stage, accent, bypassed, unsupported }: ModuleScopeProps) {
-  const { rawBypass, skin, canvasPalette } = useRackRuntime();
+export const ModuleScope = React.memo(function ModuleScope({
+  stage,
+  accent,
+  bypassed,
+  unsupported,
+}: ModuleScopeProps) {
+  const { isPlaying, rawBypass, skin, canvasPalette } = useRackRuntime();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const grHistoryRef = useRef<Float32Array>(new Float32Array(84));
   const ampHistoryRef = useRef<Float32Array>(new Float32Array(84));
+  const dimsRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
   const dotPatternRef = useRef<{
     ctx: CanvasRenderingContext2D | null;
     color: string;
     pattern: CanvasPattern | null;
   }>({ ctx: null, color: "", pattern: null });
 
-  const stateRef = useRef({ stage, accent, bypassed, unsupported, rawBypass, skin, canvasPalette });
-  stateRef.current = { stage, accent, bypassed, unsupported, rawBypass, skin, canvasPalette };
+  const isLfoActive =
+    !bypassed &&
+    !unsupported &&
+    (stage?.stageType === "chorus" ||
+      stage?.stageType === "phaser" ||
+      stage?.stageType === "tremolo");
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -737,242 +786,326 @@ export function ModuleScope({ stage, accent, bypassed, unsupported }: ModuleScop
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
+    dimsRef.current = { w: canvas.clientWidth, h: canvas.clientHeight };
+
     let rafId = 0;
-    const draw = (nowMs: number) => {
-      const {
-        stage: st,
-        accent: acc,
-        bypassed: byp,
-        unsupported: unsup,
-        rawBypass: raw,
-        skin: sk,
-        canvasPalette: pal,
-      } = stateRef.current;
+    let cancelled = false;
+    let lastLfoDrawMs = 0;
+
+    const paint = (nowMs: number) => {
       const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const cw = canvas.clientWidth;
-      const ch = canvas.clientHeight;
-      if (cw > 10 && ch > 10) {
-        const bw = Math.round(cw * dpr);
-        const bh = Math.round(ch * dpr);
-        if (canvas.width !== bw || canvas.height !== bh) {
-          canvas.width = bw;
-          canvas.height = bh;
-        }
+      const cw = dimsRef.current.w || canvas.clientWidth;
+      const ch = dimsRef.current.h || canvas.clientHeight;
+      if (cw <= 10 || ch <= 10) return;
 
+      const bw = Math.round(cw * dpr);
+      const bh = Math.round(ch * dpr);
+      if (canvas.width !== bw || canvas.height !== bh) {
+        canvas.width = bw;
+        canvas.height = bh;
+      }
+
+      const pal = canvasPalette;
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      const grad = ctx.createLinearGradient(0, 0, 0, ch);
+      grad.addColorStop(0, pal.bg);
+      grad.addColorStop(1, pal.bgGradientBottom);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, cw, ch);
+
+      // Authentic Winamp CRT dot-matrix graticule dots when a .wsz skin provides visDots
+      if (pal.isWsz && pal.visDots && pal.visDots.toLowerCase() !== pal.bg.toLowerCase()) {
+        if (dotPatternRef.current.color !== pal.visDots || dotPatternRef.current.ctx !== ctx) {
+          let pattern: CanvasPattern | null = null;
+          if (typeof document !== "undefined") {
+            const tile = document.createElement("canvas");
+            tile.width = 6;
+            tile.height = 4;
+            const tctx = tile.getContext("2d");
+            if (tctx) {
+              tctx.fillStyle = pal.visDots;
+              tctx.fillRect(0, 0, 2, 2);
+              pattern = ctx.createPattern(tile, "repeat");
+            }
+          }
+          dotPatternRef.current = { ctx, color: pal.visDots, pattern };
+        }
         ctx.save();
-        ctx.scale(dpr, dpr);
-        const grad = ctx.createLinearGradient(0, 0, 0, ch);
-        grad.addColorStop(0, pal.bg);
-        grad.addColorStop(1, pal.bgGradientBottom);
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, cw, ch);
-
-        // Authentic Winamp CRT dot-matrix graticule dots when a .wsz skin provides visDots
-        if (pal.isWsz && pal.visDots && pal.visDots.toLowerCase() !== pal.bg.toLowerCase()) {
-          if (dotPatternRef.current.color !== pal.visDots || dotPatternRef.current.ctx !== ctx) {
-            let pattern: CanvasPattern | null = null;
-            if (typeof document !== "undefined") {
-              const tile = document.createElement("canvas");
-              tile.width = 6;
-              tile.height = 4;
-              const tctx = tile.getContext("2d");
-              if (tctx) {
-                tctx.fillStyle = pal.visDots;
-                tctx.fillRect(0, 0, 2, 2);
-                pattern = ctx.createPattern(tile, "repeat");
-              }
-            }
-            dotPatternRef.current = { ctx, color: pal.visDots, pattern };
-          }
-          ctx.save();
-          ctx.globalAlpha = 0.24;
-          if (dotPatternRef.current.pattern) {
-            ctx.fillStyle = dotPatternRef.current.pattern;
-            ctx.fillRect(0, 0, cw, ch);
-          } else {
-            ctx.fillStyle = pal.visDots;
-            for (let dy = 0; dy < ch; dy += 4) {
-              for (let dx = 0; dx < cw; dx += 6) {
-                ctx.fillRect(dx, dy, 2, 2);
-              }
+        ctx.globalAlpha = 0.24;
+        if (dotPatternRef.current.pattern) {
+          ctx.fillStyle = dotPatternRef.current.pattern;
+          ctx.fillRect(0, 0, cw, ch);
+        } else {
+          ctx.fillStyle = pal.visDots;
+          for (let dy = 0; dy < ch; dy += 4) {
+            for (let dx = 0; dx < cw; dx += 6) {
+              ctx.fillRect(dx, dy, 2, 2);
             }
           }
-          ctx.restore();
         }
-
-        // Subtle OLED graticule grid
-        ctx.strokeStyle = pal.scopeGrid;
-        ctx.lineWidth = 1;
-        for (let g = 1; g < 4; g++) {
-          const gx = (cw * g) / 4;
-          ctx.beginPath();
-          ctx.moveTo(gx, 0);
-          ctx.lineTo(gx, ch);
-          ctx.stroke();
-        }
-        if (ch >= 70) {
-          for (const gy of [ch * 0.25, ch * 0.75]) {
-            ctx.beginPath();
-            ctx.moveTo(0, gy);
-            ctx.lineTo(cw, gy);
-            ctx.stroke();
-          }
-        }
-
-        const tel = dspEngine.getTelemetry();
-        // Keep colors vivid during global RAW preview — only desaturate if THIS module is bypassed/unsupported!
-        const stageBypassed = byp || unsup;
-        const accentHex = pal.winampBars
-          ? pal.scopeWave
-          : sk === "te-silver" && acc === "amber"
-            ? "#ff5500"
-            : (ACCENT_TOKENS[acc]?.hex ?? pal.scopeWave);
-        const rmsBoost = tel.isPlaying ? Math.max(0, Math.min(1, (tel.outputDb + 42) / 36)) : 0;
-
-        if (st?.stageType === "compressor" && tel.isPlaying) {
-          const grBuf = grHistoryRef.current;
-          const ampBuf = ampHistoryRef.current;
-          grBuf.copyWithin(0, 1);
-          ampBuf.copyWithin(0, 1);
-          grBuf[grBuf.length - 1] = raw ? 0 : (tel.stageGrDb[st.id] ?? tel.gainReductionDb);
-          ampBuf[ampBuf.length - 1] = rmsBoost;
-        }
-
-        if (st) {
-          switch (st.stageType) {
-            case "highpass":
-            case "lowpass":
-            case "notch":
-            case "peaking":
-            case "lowshelf":
-            case "highshelf":
-            case "bandpass":
-            case "eq3":
-              drawFilterCurve(
-                ctx,
-                cw,
-                ch,
-                st,
-                tel,
-                accentHex,
-                stageBypassed,
-                raw,
-                rmsBoost,
-                pal.winampBars,
-                pal.visBars,
-              );
-              break;
-            case "compressor":
-              drawCompressorScope(
-                ctx,
-                cw,
-                ch,
-                st,
-                grHistoryRef.current,
-                ampHistoryRef.current,
-                tel.isPlaying,
-                accentHex,
-                stageBypassed,
-                raw,
-              );
-              break;
-            case "saturator":
-            case "lofi":
-              drawSaturatorScope(
-                ctx,
-                cw,
-                ch,
-                st,
-                tel.postTime,
-                tel.isPlaying,
-                accentHex,
-                stageBypassed,
-                nowMs / 1000,
-              );
-              break;
-            case "reverb":
-              drawReverbScope(
-                ctx,
-                cw,
-                ch,
-                st,
-                accentHex,
-                stageBypassed,
-                rmsBoost,
-                pal.winampBars,
-                pal.visBars,
-              );
-              break;
-            case "delay":
-              drawDelayScope(ctx, cw, ch, st, accentHex, stageBypassed, rmsBoost);
-              break;
-            case "chorus":
-              drawChorusScope(ctx, cw, ch, st, accentHex, stageBypassed, nowMs / 1000);
-              break;
-            case "phaser":
-              drawPhaserScope(ctx, cw, ch, st, accentHex, stageBypassed, nowMs / 1000);
-              break;
-            case "tremolo":
-              drawTremoloScope(ctx, cw, ch, st, accentHex, stageBypassed, nowMs / 1000);
-              break;
-            case "gain":
-              drawMasterOscilloscope(
-                ctx,
-                cw,
-                ch,
-                tel.postTime,
-                tel.isPlaying,
-                pal.isWsz ? (pal.visOsc ?? accentHex) : accentHex,
-                stageBypassed,
-                readNumParam(st.params, ["gain", "outputGain"], 0, -18, 15),
-              );
-              break;
-          }
-        }
-
-        // Crisp corner status readout
-        ctx.font = '600 8px "JetBrains Mono", monospace';
-        ctx.fillStyle = pal.gridText;
-        ctx.textAlign = "right";
-        const tag = unsup
-          ? "PASS"
-          : byp
-            ? "BYP"
-            : raw
-              ? "RAW PREVIEW"
-              : st?.stageType === "compressor" && tel.isPlaying
-                ? `-${(tel.stageGrDb[st.id] ?? tel.gainReductionDb).toFixed(1)}dB`
-                : st?.stageType === "gain"
-                  ? tel.isPlaying
-                    ? "LIVE SCOPE"
-                    : "OUT SCOPE"
-                  : st?.stageType === "reverb"
-                    ? "HALL TAIL"
-                    : st?.stageType === "delay"
-                      ? "ECHO TAPS"
-                      : st?.stageType === "chorus"
-                        ? "L/R 90°"
-                        : st?.stageType === "phaser"
-                          ? "4-STG SWIRL"
-                          : st?.stageType === "tremolo"
-                            ? readNumParam(st.params, ["stereo"], 50, 0, 100) <= 20
-                              ? "SIDECHAIN"
-                              : "AUTO-PAN"
-                            : st?.stageType === "saturator" || st?.stageType === "lofi"
-                              ? "SAT WAVE"
-                              : tel.isPlaying
-                                ? "LIVE FFT + EQ"
-                                : "EQ CURVE";
-        ctx.fillText(tag, cw - 6, 11);
-
         ctx.restore();
       }
-      rafId = requestAnimationFrame(draw);
+
+      // Subtle OLED graticule grid
+      ctx.strokeStyle = pal.scopeGrid;
+      ctx.lineWidth = 1;
+      for (let g = 1; g < 4; g++) {
+        const gx = (cw * g) / 4;
+        ctx.beginPath();
+        ctx.moveTo(gx, 0);
+        ctx.lineTo(gx, ch);
+        ctx.stroke();
+      }
+      if (ch >= 70) {
+        for (const gy of [ch * 0.25, ch * 0.75]) {
+          ctx.beginPath();
+          ctx.moveTo(0, gy);
+          ctx.lineTo(cw, gy);
+          ctx.stroke();
+        }
+      }
+
+      const tel = dspEngine.getTelemetry();
+      // Keep colors vivid during global RAW preview — only desaturate if THIS module is bypassed/unsupported!
+      const stageBypassed = bypassed || unsupported;
+      const accentHex = pal.winampBars
+        ? pal.scopeWave
+        : skin === "burn-the-chat"
+          ? accent === "cyan"
+            ? "#4d8bff"
+            : accent === "emerald"
+              ? "#b9f27c"
+              : accent === "vermilion"
+                ? "#ff4d1c"
+                : "#ffc531"
+          : skin === "te-silver" && accent === "amber"
+            ? "#ff5500"
+            : (ACCENT_TOKENS[accent]?.hex ?? pal.scopeWave);
+      const rmsBoost = tel.isPlaying ? Math.max(0, Math.min(1, (tel.outputDb + 42) / 36)) : 0;
+
+      if (stage?.stageType === "compressor" && tel.isPlaying) {
+        const grBuf = grHistoryRef.current;
+        const ampBuf = ampHistoryRef.current;
+        grBuf.copyWithin(0, 1);
+        ampBuf.copyWithin(0, 1);
+        grBuf[grBuf.length - 1] = rawBypass ? 0 : (tel.stageGrDb[stage.id] ?? tel.gainReductionDb);
+        ampBuf[ampBuf.length - 1] = rmsBoost;
+      }
+
+      if (stage) {
+        switch (stage.stageType) {
+          case "highpass":
+          case "lowpass":
+          case "notch":
+          case "peaking":
+          case "lowshelf":
+          case "highshelf":
+          case "bandpass":
+          case "eq3":
+            drawFilterCurve(
+              ctx,
+              cw,
+              ch,
+              stage,
+              tel,
+              accentHex,
+              stageBypassed,
+              rawBypass,
+              rmsBoost,
+              pal.winampBars,
+              pal.visBars,
+            );
+            break;
+          case "compressor":
+            drawCompressorScope(
+              ctx,
+              cw,
+              ch,
+              stage,
+              grHistoryRef.current,
+              ampHistoryRef.current,
+              tel.isPlaying,
+              accentHex,
+              stageBypassed,
+              rawBypass,
+            );
+            break;
+          case "saturator":
+          case "lofi":
+            drawSaturatorScope(
+              ctx,
+              cw,
+              ch,
+              stage,
+              tel.postTime,
+              tel.isPlaying,
+              accentHex,
+              stageBypassed,
+              nowMs / 1000,
+            );
+            break;
+          case "reverb":
+            drawReverbScope(
+              ctx,
+              cw,
+              ch,
+              stage,
+              accentHex,
+              stageBypassed,
+              rmsBoost,
+              pal.winampBars,
+              pal.visBars,
+            );
+            break;
+          case "delay":
+            drawDelayScope(ctx, cw, ch, stage, accentHex, stageBypassed, rmsBoost);
+            break;
+          case "chorus":
+            drawChorusScope(
+              ctx,
+              cw,
+              ch,
+              stage,
+              accentHex,
+              pal.curveStroke,
+              stageBypassed,
+              nowMs / 1000,
+            );
+            break;
+          case "phaser":
+            drawPhaserScope(ctx, cw, ch, stage, accentHex, stageBypassed, nowMs / 1000);
+            break;
+          case "tremolo":
+            drawTremoloScope(
+              ctx,
+              cw,
+              ch,
+              stage,
+              accentHex,
+              pal.curveStroke,
+              stageBypassed,
+              nowMs / 1000,
+            );
+            break;
+          case "gain":
+            drawMasterOscilloscope(
+              ctx,
+              cw,
+              ch,
+              tel.postTime,
+              tel.isPlaying,
+              pal.isWsz ? (pal.visOsc ?? accentHex) : accentHex,
+              stageBypassed,
+              readNumParam(stage.params, ["gain", "outputGain", "makeup"], 0, -18, 15),
+            );
+            break;
+        }
+      }
+
+      // Crisp corner status readout
+      ctx.font = '600 9px "JetBrains Mono", monospace';
+      ctx.fillStyle = pal.gridText;
+      ctx.textAlign = "right";
+      const tag = unsupported
+        ? "PASS"
+        : bypassed
+          ? "BYP"
+          : rawBypass
+            ? "RAW PREVIEW"
+            : stage?.stageType === "compressor" && tel.isPlaying
+              ? `-${(tel.stageGrDb[stage.id] ?? tel.gainReductionDb).toFixed(1)}dB`
+              : stage?.stageType === "gain"
+                ? tel.isPlaying
+                  ? "LIVE SCOPE"
+                  : "OUT SCOPE"
+                : stage?.stageType === "reverb"
+                  ? "HALL TAIL"
+                  : stage?.stageType === "delay"
+                    ? "ECHO TAPS"
+                    : stage?.stageType === "chorus"
+                      ? "L/R 90°"
+                      : stage?.stageType === "phaser"
+                        ? "4-STG SWIRL"
+                        : stage?.stageType === "tremolo"
+                          ? readNumParam(stage.params, ["stereo", "width"], 50, 0, 100) <= 20
+                            ? "SIDECHAIN"
+                            : "AUTO-PAN"
+                          : stage?.stageType === "saturator" || stage?.stageType === "lofi"
+                            ? "SAT WAVE"
+                            : tel.isPlaying
+                              ? "LIVE FFT + EQ"
+                              : "EQ CURVE";
+      ctx.fillText(tag, cw - 6, 11);
+
+      ctx.restore();
     };
 
-    rafId = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(rafId);
-  }, []);
+    const shouldAnimate = isPlaying || isLfoActive;
+    const loop = (nowMs: number) => {
+      if (cancelled) return;
+      if (typeof document === "undefined" || !document.hidden) {
+        if (isPlaying || nowMs - lastLfoDrawMs >= 32) {
+          lastLfoDrawMs = nowMs;
+          paint(nowMs);
+        }
+      }
+      if (shouldAnimate) {
+        rafId = requestAnimationFrame(loop);
+      }
+    };
+
+    const paintOnce = () => {
+      if (cancelled) return;
+      paint(performance.now());
+    };
+
+    const unsubVisual = dspEngine.subscribeVisualUpdate(paintOnce);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver((entries) => {
+        const r = entries[0]?.contentRect;
+        if (r && r.width > 10 && r.height > 10) {
+          dimsRef.current = { w: Math.round(r.width), h: Math.round(r.height) };
+          if (!shouldAnimate) paintOnce();
+        }
+      });
+      ro.observe(canvas);
+    }
+
+    const onVisChange = () => {
+      if (!document.hidden && !shouldAnimate) paintOnce();
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisChange);
+    }
+
+    if (shouldAnimate) {
+      rafId = requestAnimationFrame(loop);
+    } else {
+      paintOnce();
+    }
+
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+      unsubVisual();
+      ro?.disconnect();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisChange);
+      }
+    };
+  }, [
+    stage,
+    accent,
+    bypassed,
+    unsupported,
+    isPlaying,
+    isLfoActive,
+    rawBypass,
+    skin,
+    canvasPalette,
+  ]);
 
   return (
     <div className="rack-screen hw-scope-box relative mx-2 mt-1.5 shrink-0 overflow-hidden border">
@@ -984,4 +1117,4 @@ export function ModuleScope({ stage, accent, bypassed, unsupported }: ModuleScop
       <div className="rack-screen-glass pointer-events-none absolute inset-0" />
     </div>
   );
-}
+});

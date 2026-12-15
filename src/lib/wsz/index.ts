@@ -13,6 +13,7 @@ export {
 export {
   buildMuseumDownloadUrl,
   buildMuseumScreenshotUrl,
+  fetchMuseumPage,
   fetchMuseumSkinMeta,
   fetchPopularMuseumSkins,
   fetchRandomMuseumSkin,

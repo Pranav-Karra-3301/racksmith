@@ -1,4 +1,4 @@
-export type RackSkinId = "studio" | "winamp" | "te-silver" | "vintage";
+export type RackSkinId = "studio" | "burn-the-chat" | "winamp" | "te-silver" | "vintage";
 
 export interface SkinCanvasPalette {
   bg: string;
@@ -54,7 +54,13 @@ export interface RackSkinMeta {
   canvas: SkinCanvasPalette;
 }
 
-export const RACK_SKINS: readonly [RackSkinMeta, RackSkinMeta, RackSkinMeta, RackSkinMeta] = [
+export const RACK_SKINS: readonly [
+  RackSkinMeta,
+  RackSkinMeta,
+  RackSkinMeta,
+  RackSkinMeta,
+  RackSkinMeta,
+] = [
   {
     id: "studio",
     label: "Studio Dark",
@@ -91,6 +97,44 @@ export const RACK_SKINS: readonly [RackSkinMeta, RackSkinMeta, RackSkinMeta, Rac
       vuDanger: "#f87171",
       vuNeedle: "#fbbf24",
       vuGlow: "rgba(245, 158, 11, 0.14)",
+    },
+  },
+  {
+    id: "burn-the-chat",
+    label: "Burn The Chat",
+    shortLabel: "Burn Chat",
+    swatch: "#e2241b",
+    accentSwatch: "#ffc531",
+    description: "Crimson ember poster, cream paper cards, bold ink borders & flame scopes",
+    canvas: {
+      bg: "#140d0a",
+      bgGradientBottom: "#22130c",
+      grid: "rgba(255, 197, 49, 0.13)",
+      gridText: "rgba(255, 243, 225, 0.78)",
+      rawStroke: "rgba(255, 243, 225, 0.48)",
+      postStroke: "#ffc531",
+      postFillTop: "rgba(255, 77, 28, 0.56)",
+      postFillBottom: "rgba(226, 36, 27, 0.06)",
+      curveStroke: "#4d8bff",
+      curveGlow: "rgba(77, 139, 255, 0.48)",
+      bypassCurveStroke: "rgba(226, 36, 27, 0.85)",
+      scopeAccentFallback: "#ff4d1c",
+      scopeWave: "#ffc531",
+      scopeGrid: "rgba(255, 197, 49, 0.14)",
+      winampBars: false,
+      isLight: true,
+      knobCapHi: "#fff3e1",
+      knobCapLo: "#ecd2ad",
+      knobRim: "#140d0a",
+      knobTick: "rgba(20, 13, 10, 0.58)",
+      knobTrack: "#e5cba6",
+      knobPointer: "#140d0a",
+      vuFaceHi: "#fff3e1",
+      vuFaceLo: "#f6e2c3",
+      vuScale: "#140d0a",
+      vuDanger: "#e2241b",
+      vuNeedle: "#140d0a",
+      vuGlow: "rgba(255, 197, 49, 0.25)",
     },
   },
   {
@@ -211,9 +255,10 @@ export const RACK_SKINS: readonly [RackSkinMeta, RackSkinMeta, RackSkinMeta, Rac
 
 export const SKIN_BY_ID: Record<RackSkinId, RackSkinMeta> = {
   studio: RACK_SKINS[0],
-  winamp: RACK_SKINS[1],
-  "te-silver": RACK_SKINS[2],
-  vintage: RACK_SKINS[3],
+  "burn-the-chat": RACK_SKINS[1],
+  winamp: RACK_SKINS[2],
+  "te-silver": RACK_SKINS[3],
+  vintage: RACK_SKINS[4],
 };
 
 const STORAGE_KEY = "racksmith:skin";
@@ -222,7 +267,13 @@ export function readSavedSkin(): RackSkinId {
   if (typeof window === "undefined") return "studio";
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (raw === "studio" || raw === "winamp" || raw === "te-silver" || raw === "vintage") {
+    if (
+      raw === "studio" ||
+      raw === "burn-the-chat" ||
+      raw === "winamp" ||
+      raw === "te-silver" ||
+      raw === "vintage"
+    ) {
       return raw;
     }
   } catch {

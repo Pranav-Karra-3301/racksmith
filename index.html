@@ -3,46 +3,54 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Racksmith — Generative 500-Series Studio Rack</title>
-    <meta
-      name="description"
-      content="Describe any sound, audio fix, or music beat — OpenUI compiles a live 500-series WebAudio DSP rack with draggable EQ, stereo reverb, BBD chorus, and real-time patching."
-    />
+    <title>RackSmith | Make music in your browser</title>
+    <meta name="description" content="Describe a beat or bring your own audio. OpenUI builds a live rack of effects you can adjust by ear, share with a friend, or export as a WAV." />
     <meta name="theme-color" content="#111214" />
+    <meta name="application-name" content="RackSmith" />
+    <link rel="canonical" href="https://racksmith.pranavkarra.me/" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="apple-touch-icon" href="/og-card.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
 
-    <!-- Open Graph -->
     <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="Racksmith" />
+    <meta property="og:site_name" content="RackSmith" />
     <meta property="og:url" content="https://racksmith.pranavkarra.me/" />
-    <meta property="og:title" content="Racksmith — Generative 500-Series Studio Rack" />
-    <meta
-      property="og:description"
-      content="Prompt any audio fix, analog chain, or original beat — OpenUI streams live 500-series knobs wired directly to real WebAudio DSP nodes."
-    />
-    <meta property="og:image" content="https://racksmith.pranavkarra.me/og-card.png" />
+    <meta property="og:title" content="RackSmith | Make music in your browser" />
+    <meta property="og:description" content="Describe a beat or bring your own audio. OpenUI builds a live rack of effects you can adjust by ear, share with a friend, or export as a WAV." />
+    <meta property="og:image" content="https://racksmith.pranavkarra.me/art/channel-128.jpg" />
+    <meta property="og:image:secure_url" content="https://racksmith.pranavkarra.me/art/channel-128.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="Racksmith generative 500-series WebAudio studio rack with live FFT spectrum analyzer and machined rotary knobs" />
+    <meta property="og:image:alt" content="Chrome RackSmith lettering over electric blue sound waves" />
 
-    <!-- Twitter / X Card -->
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Racksmith — Generative 500-Series Studio Rack" />
-    <meta
-      name="twitter:description"
-      content="Prompt any audio fix, analog chain, or original beat — OpenUI streams live 500-series knobs wired directly to real WebAudio DSP nodes."
-    />
-    <meta name="twitter:image" content="https://racksmith.pranavkarra.me/og-card.png" />
-    <meta name="twitter:image:alt" content="Racksmith generative 500-series WebAudio studio rack with live FFT spectrum analyzer and machined rotary knobs" />
+    <meta name="twitter:title" content="RackSmith | Make music in your browser" />
+    <meta name="twitter:description" content="Describe a beat or bring your own audio. OpenUI builds a live rack of effects you can adjust by ear, share with a friend, or export as a WAV." />
+    <meta name="twitter:image" content="https://racksmith.pranavkarra.me/art/channel-128.jpg" />
+    <meta name="twitter:image:alt" content="Chrome RackSmith lettering over electric blue sound waves" />
+    <link rel="preload" href="/art/racksmith.svg" as="image" />
+    <link rel="preload" href="/audio/podcast-mic-raw.mp3" as="fetch" crossorigin="anonymous" />
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap"
       rel="stylesheet"
     />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Anton&family=Bricolage+Grotesque:wght@400;600;700;800&display=swap"
+      rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
+    />
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=Anton&family=Bricolage+Grotesque:wght@400;600;700;800&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
     <script>
-      // Racksmith ships its own integrated OpenUI Compiler Inspector; prevent floating corner overlay
+      // RackSmith ships its own integrated OpenUI Compiler Inspector; prevent floating corner overlay
       globalThis[Symbol.for("openui.devtools.autoMount")] = true;
     </script>
   </head>

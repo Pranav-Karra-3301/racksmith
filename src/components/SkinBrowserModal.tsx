@@ -1,14 +1,16 @@
+import "./SkinBrowserModal.css";
 import {
   AlertCircle,
+  AudioLines,
   Check,
   Compass,
   Dices,
   ExternalLink,
   FileArchive,
   FileText,
+  Grid2X2,
   Link2,
   Loader2,
-  Palette,
   RefreshCw,
   RotateCcw,
   Search,
@@ -21,6 +23,8 @@ import {
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RACK_SKINS, type RackSkinId, SKIN_BY_ID } from "../lib/skins";
+import { CURATED_WSZ_SKINS } from "../lib/wsz/curated";
+import { fetchMuseumPage as loadMuseumPage } from "../lib/wsz/museumClient";
 import type {
   CompiledWszSkin,
   CuratedWszPreset,
@@ -33,7 +37,7 @@ export interface SkinBrowserModalProps {
   onClose: () => void;
   activeBuiltinSkin: RackSkinId;
   activeWszSkin: CompiledWszSkin | null;
-  curatedPresets: readonly CuratedWszPreset[];
+  curatedPresets?: readonly CuratedWszPreset[];
   savedUploads: readonly SavedUploadMeta[];
   isLoadingSkin: boolean;
   loadingLabel: string | null;
@@ -46,9 +50,10 @@ export interface SkinBrowserModalProps {
   onUploadFile: (file: File) => void;
   onSelectUpload: (upload: SavedUploadMeta) => void;
   onDeleteUpload: (id: string) => void;
-  onBrowseMuseum: (offset: number) => Promise<MuseumSkinItem[]>;
-  onSearchMuseum: (query: string, offset: number) => Promise<MuseumSkinItem[]>;
-  onSurpriseMuseum: () => Promise<MuseumSkinItem | null>;
+  onSurpriseMuseum: () => void;
+  temporary: boolean;
+  sessionOnly: boolean;
+  onSave: () => void;
 }
 
 type BrowserTab = "featured" | "museum" | "custom";
@@ -115,19 +120,8 @@ function buildWszSpriteStats(skin: CompiledWszSkin): string[] {
   if (transportCount > 0) {
     stats.push("transport chrome");
   }
-  if (sprites.frameBorderImageUrl) {
-    stats.push("9-slice frame");
-  }
+  if (sprites.titlebarFullUrl) stats.push("title artwork");
   return stats;
-}
-
-function getReadmeSnippet(readme: string | undefined): string | null {
-  if (!readme) return null;
-  const lines = readme
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0 && !/^[-=_*~#+/\\|]{4,}$/.test(line));
-  return lines[0] ?? null;
 }
 
 interface PreviewFallbackProps {
@@ -175,7 +169,7 @@ export function SkinBrowserModal({
   onClose,
   activeBuiltinSkin,
   activeWszSkin,
-  curatedPresets,
+  curatedPresets = CURATED_WSZ_SKINS,
   savedUploads,
   isLoadingSkin,
   loadingLabel,
@@ -188,8 +182,9 @@ export function SkinBrowserModal({
   onUploadFile,
   onSelectUpload,
   onDeleteUpload,
-  onBrowseMuseum,
-  onSearchMuseum,
+  temporary,
+  sessionOnly,
+  onSave,
   onSurpriseMuseum,
 }: SkinBrowserModalProps) {
   const [activeTab, setActiveTab] = useState<BrowserTab>("featured");
@@ -207,7 +202,7 @@ export function SkinBrowserModal({
   const [museumError, setMuseumError] = useState<string | null>(null);
   const [searchInput, setSearchInput] = useState("");
   const [activeQuery, setActiveQuery] = useState("");
-  const [isSurprising, setIsSurprising] = useState(false);
+  const isSurprising = isLoadingSkin && pendingKey === "surprise";
 
   // URL & Upload tab state
   const [urlInput, setUrlInput] = useState("");
@@ -216,25 +211,48 @@ export function SkinBrowserModal({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dragDepthRef = useRef(0);
-  const requestSeqRef = useRef(0);
+  const museumRequest = useRef<AbortController | null>(null);
   const lastDispatchedQueryRef = useRef<string | null>(null);
   const debounceTimerRef = useRef<number | null>(null);
 
-  // Keep async callback refs stable so parent re-renders never trigger spurious network fetches
-  const browseRef = useRef(onBrowseMuseum);
-  browseRef.current = onBrowseMuseum;
-  const searchRef = useRef(onSearchMuseum);
-  searchRef.current = onSearchMuseum;
-  const surpriseRef = useRef(onSurpriseMuseum);
-  surpriseRef.current = onSurpriseMuseum;
+  const accentColor = "var(--selection)";
+  const currentName = activeWszSkin?.name ?? SKIN_BY_ID[activeBuiltinSkin].label;
 
-  const activeBuiltinMeta = SKIN_BY_ID[activeBuiltinSkin];
-  const accentColor = activeWszSkin?.accentSwatch ?? activeBuiltinMeta.accentSwatch;
+  useEffect(() => () => museumRequest.current?.abort(), []);
+
+  const windowRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const modal = windowRef.current;
+    if (!open || !modal) return;
+    const trigger = document.activeElement;
+    modal
+      .querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')
+      ?.focus({ preventScroll: true });
+    return () => {
+      if (trigger instanceof HTMLElement) trigger.focus({ preventScroll: true });
+    };
+  }, [open]);
 
   // Escape key dismissal
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Tab" && windowRef.current) {
+        const controls = windowRef.current.querySelectorAll<HTMLElement>(
+          'button:enabled:not([tabindex="-1"]), a[href], input:not([type="file"]):enabled',
+        );
+        const first = controls[0];
+        const last = controls[controls.length - 1];
+        if (
+          first &&
+          last &&
+          (document.activeElement === (e.shiftKey ? first : last) ||
+            !windowRef.current.contains(document.activeElement))
+        ) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        }
+      }
       if (e.key === "Escape") {
         e.preventDefault();
         onClose();
@@ -269,8 +287,9 @@ export function SkinBrowserModal({
   }, []);
 
   const fetchMuseumPage = useCallback(async (query: string, offset: number, append: boolean) => {
-    const seq = requestSeqRef.current + 1;
-    requestSeqRef.current = seq;
+    museumRequest.current?.abort();
+    const request = new AbortController();
+    museumRequest.current = request;
     setMuseumError(null);
     if (append) {
       setMuseumLoadingMore(true);
@@ -280,17 +299,18 @@ export function SkinBrowserModal({
 
     try {
       const trimmed = query.trim();
-      const batch =
-        trimmed.length > 0
-          ? await searchRef.current(trimmed, offset)
-          : await browseRef.current(offset);
-
-      if (requestSeqRef.current !== seq) return;
+      const { items: batch, rawCount } = await loadMuseumPage(
+        trimmed,
+        MUSEUM_PAGE_SIZE,
+        offset,
+        request.signal,
+      );
+      if (request.signal.aborted) return;
 
       setMuseumInitialized(true);
       setActiveQuery(trimmed);
       setMuseumOffset(offset);
-      setMuseumHasMore(batch.length >= MUSEUM_PAGE_SIZE);
+      setMuseumHasMore(rawCount >= MUSEUM_PAGE_SIZE);
       setMuseumItems((prev) => {
         if (!append) return batch;
         const seen = new Set(prev.map((item) => item.md5));
@@ -304,14 +324,14 @@ export function SkinBrowserModal({
         return merged;
       });
     } catch (err) {
-      if (requestSeqRef.current !== seq) return;
+      if (request.signal.aborted) return;
       const msg =
         err instanceof Error && err.message.trim().length > 0
           ? err.message
           : "Could not reach the Winamp Skin Museum. Check your connection and try again.";
       setMuseumError(msg);
     } finally {
-      if (requestSeqRef.current === seq) {
+      if (!request.signal.aborted) {
         setMuseumLoading(false);
         setMuseumLoadingMore(false);
       }
@@ -321,7 +341,12 @@ export function SkinBrowserModal({
   // Lazy-load initial Museum skins the first time the user visits the Winamp Museum tab
   useEffect(() => {
     if (!open || activeTab !== "museum") return;
-    if (museumInitialized || museumLoading || museumError !== null) return;
+    if (
+      museumInitialized ||
+      (museumLoading && !museumRequest.current?.signal.aborted) ||
+      museumError !== null
+    )
+      return;
     lastDispatchedQueryRef.current = "";
     void fetchMuseumPage("", 0, false);
   }, [open, activeTab, museumInitialized, museumLoading, museumError, fetchMuseumPage]);
@@ -378,33 +403,16 @@ export function SkinBrowserModal({
     void fetchMuseumPage(trimmed, 0, false);
   };
 
-  const handleSurpriseMe = async () => {
-    if (isSurprising || isLoadingSkin) return;
-    setIsSurprising(true);
+  const handleSurpriseMe = () => {
+    setPendingKey("surprise");
     setMuseumError(null);
-    try {
-      const picked = await surpriseRef.current();
-      if (!picked) {
-        setMuseumError("Could not pick a random Winamp skin right now. Please try again.");
-        return;
-      }
-      setPendingKey(picked.md5);
-      onSelectMuseumItem(picked);
-    } catch (err) {
-      const msg =
-        err instanceof Error && err.message.trim().length > 0
-          ? err.message
-          : "Surprise Me request failed. Please try again.";
-      setMuseumError(msg);
-    } finally {
-      setIsSurprising(false);
-    }
+    onSurpriseMuseum();
   };
 
   const handleUrlSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = urlInput.trim();
-    if (!trimmed || isLoadingSkin) return;
+    if (!trimmed) return;
     setPendingKey("url");
     onLoadFromUrl(trimmed);
   };
@@ -462,13 +470,25 @@ export function SkinBrowserModal({
     () => (activeWszSkin ? buildWszSpriteStats(activeWszSkin) : []),
     [activeWszSkin],
   );
-  const readmeSnippet = useMemo(
-    () => getReadmeSnippet(activeWszSkin?.readme),
-    [activeWszSkin?.readme],
-  );
   const hasFullReadme = Boolean(activeWszSkin?.readme && activeWszSkin.readme.trim().length > 0);
 
   if (!open) return null;
+
+  const library = [
+    ...RACK_SKINS.map((skin) => ({
+      ...skin,
+      selected: !activeWszSkin && activeBuiltinSkin === skin.id,
+      apply: () => onSelectBuiltin(skin.id),
+    })),
+    ...curatedPresets.map((preset) => ({
+      ...preset,
+      selected: isCuratedActive(preset, activeWszSkin),
+      apply: () => {
+        setPendingKey(preset.id);
+        onSelectCurated(preset);
+      },
+    })),
+  ];
 
   return (
     <div
@@ -480,386 +500,189 @@ export function SkinBrowserModal({
       {/* Backdrop scrim — click outside to dismiss */}
       <button
         type="button"
-        aria-label="Close skin browser"
+        aria-label="Close themes"
         onClick={onClose}
-        className="absolute inset-0 cursor-default bg-black/70 backdrop-blur-[5px]"
+        className="absolute inset-0 cursor-default bg-black/65 backdrop-blur-[4px]"
+        tabIndex={-1}
       />
 
-      {/* Dedicated .skin-browser-modal surface insulated from wild .wsz .rack-faceplate chrome */}
-      <div
-        className="skin-browser-modal relative z-10 flex max-h-[min(88vh,780px)] w-full max-w-[900px] flex-col overflow-hidden rounded-xl border shadow-[0_28px_80px_rgba(0,0,0,0.75)]"
-        style={{
-          backgroundColor: "var(--chassis-bg)",
-          borderColor: "var(--panel-border)",
-          color: "var(--ink-primary)",
-          backgroundImage: "none",
-          borderImage: "none",
-        }}
-      >
-        {/* Modal Header */}
-        <header
-          className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b px-4 py-3 sm:px-5"
-          style={{
-            backgroundColor: "var(--panel-mid)",
-            borderColor: "var(--panel-border)",
-          }}
-        >
-          <div className="flex min-w-0 items-center gap-2.5">
-            <span
-              className="hw-chip flex h-8 w-8 shrink-0 items-center justify-center rounded-md border"
-              style={{ borderColor: "var(--panel-border)" }}
-            >
-              <Palette className="h-4 w-4" style={{ color: accentColor }} />
-            </span>
-            <div className="min-w-0">
-              <h2
-                id="skin-browser-modal-title"
-                className="font-display hw-text-primary truncate text-[13px] font-bold tracking-[0.1em] uppercase sm:text-[14px]"
-              >
-                Hardware &amp; Winamp Skins
-              </h2>
-              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-                <span className="hw-chip inline-flex max-w-[260px] items-center gap-1.5 rounded-full border px-2 py-0.5">
-                  <span
-                    className="h-2 w-2 shrink-0 rounded-full ring-1 ring-white/25"
-                    style={{
-                      backgroundColor: activeWszSkin
-                        ? activeWszSkin.accentSwatch
-                        : activeBuiltinMeta.accentSwatch,
-                    }}
-                  />
-                  <span className="font-mono-tech hw-text-primary truncate text-[10.5px] font-medium">
-                    {activeWszSkin ? activeWszSkin.name : activeBuiltinMeta.label}
-                  </span>
-                  {activeWszSkin && (
-                    <span
-                      className="font-mono-tech shrink-0 rounded px-1 py-px text-[9px] font-bold uppercase"
-                      style={{
-                        backgroundColor: "var(--well-bg)",
-                        color: accentColor,
-                      }}
-                    >
-                      .WSZ
-                    </span>
-                  )}
-                </span>
-
-                {activeWszSkin && (
-                  <button
-                    type="button"
-                    disabled={isLoadingSkin}
-                    onClick={() => onSelectBuiltin("studio")}
-                    className="hw-button inline-flex cursor-pointer items-center gap-1 border px-2 py-0.5 text-[10.5px] font-medium transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-                    style={{ borderImage: "none" }}
-                    title="Reset back to built-in Studio Dark skin"
-                  >
-                    <RotateCcw className="h-3 w-3" />
-                    Reset to Studio
-                  </button>
-                )}
-
-                {isLoadingSkin && (
-                  <span
-                    className="font-mono-tech inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10.5px]"
-                    style={{
-                      backgroundColor: "var(--well-bg)",
-                      borderColor: accentColor,
-                      color: "var(--ink-primary)",
-                    }}
-                  >
-                    <Loader2 className="h-3 w-3 animate-spin" style={{ color: accentColor }} />
-                    <span className="max-w-[180px] truncate">
-                      {loadingLabel ?? "Compiling skin..."}
-                    </span>
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close skin browser"
-            className="hw-button flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center border transition-opacity hover:opacity-85"
-            style={{ borderImage: "none" }}
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </header>
-
-        {/* Tab Bar */}
-        <div
-          role="tablist"
-          aria-label="Skin browser sections"
-          className="flex shrink-0 items-center gap-1 border-b px-4 pt-2 sm:px-5"
-          style={{
-            backgroundColor: "var(--panel-mid)",
-            borderColor: "var(--panel-border)",
-          }}
-        >
-          {(
-            [
-              {
-                id: "featured",
-                label: "Featured",
-                icon: Sparkles,
-                badge: String(RACK_SKINS.length + curatedPresets.length),
-              },
-              {
-                id: "museum",
-                label: "Winamp Museum",
-                icon: Compass,
-                badge: "80k+",
-              },
-              {
-                id: "custom",
-                label: "URL & Upload",
-                icon: Upload,
-                badge: savedUploads.length > 0 ? String(savedUploads.length) : undefined,
-              },
-            ] as const
-          ).map((tab) => {
-            const Icon = tab.icon;
-            const isSelected = activeTab === tab.id;
-            return (
+      <div className="skin-browser-modal skin-window" ref={windowRef}>
+        <header className="skin-toolbar">
+          <h2 id="skin-browser-modal-title">
+            <AudioLines size={21} strokeWidth={2.5} aria-hidden="true" /> Themes
+          </h2>
+          <div className="skin-tabs" role="tablist" aria-label="Theme browser sections">
+            {(
+              [
+                { id: "featured", label: "Library", icon: Grid2X2 },
+                { id: "museum", label: "Winamp Museum", icon: Compass },
+                { id: "custom", label: "Import", icon: Upload },
+              ] as const
+            ).map(({ id, label, icon: Icon }) => (
               <button
-                key={tab.id}
                 type="button"
+                key={id}
                 role="tab"
-                id={`skin-tab-${tab.id}`}
-                aria-selected={isSelected}
-                aria-controls={`skin-panel-${tab.id}`}
-                onClick={() => setActiveTab(tab.id)}
-                className="relative flex cursor-pointer items-center gap-1.5 rounded-t-md px-3 py-2 text-[12px] font-semibold transition-colors"
-                style={{
-                  backgroundColor: isSelected ? "var(--chassis-bg)" : "transparent",
-                  color: isSelected ? "var(--ink-primary)" : "var(--ink-muted)",
-                  borderTop: isSelected ? `2px solid ${accentColor}` : "2px solid transparent",
-                  borderLeft: isSelected
-                    ? "1px solid var(--panel-border)"
-                    : "1px solid transparent",
-                  borderRight: isSelected
-                    ? "1px solid var(--panel-border)"
-                    : "1px solid transparent",
-                  marginBottom: isSelected ? "-1px" : "0px",
+                id={`skin-tab-${id}`}
+                aria-selected={activeTab === id}
+                aria-controls={`skin-panel-${id}`}
+                tabIndex={activeTab === id ? 0 : -1}
+                onClick={() => setActiveTab(id)}
+                onKeyDown={(event) => {
+                  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+                  event.preventDefault();
+                  const tabs = Array.from(
+                    event.currentTarget.parentElement?.querySelectorAll("button") ?? [],
+                  );
+                  const next =
+                    event.key === "Home"
+                      ? 0
+                      : event.key === "End"
+                        ? tabs.length - 1
+                        : (tabs.indexOf(event.currentTarget) +
+                            (event.key === "ArrowRight" ? 1 : -1) +
+                            tabs.length) %
+                          tabs.length;
+                  tabs[next]?.click();
+                  tabs[next]?.focus();
                 }}
               >
-                <Icon
-                  className="h-3.5 w-3.5 shrink-0"
-                  style={{ color: isSelected ? accentColor : "var(--ink-muted)" }}
-                />
-                <span>{tab.label}</span>
-                {tab.badge && (
-                  <span
-                    className="font-mono-tech rounded-full px-1.5 py-px text-[9.5px] font-medium"
-                    style={{
-                      backgroundColor: "var(--well-bg)",
-                      color: isSelected ? "var(--ink-primary)" : "var(--ink-muted)",
-                    }}
-                  >
-                    {tab.badge}
-                  </span>
-                )}
+                <Icon size={15} aria-hidden="true" />
+                {label}
               </button>
-            );
-          })}
-        </div>
-
-        {/* Scrollable Tab Body */}
-        <div
-          className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5"
-          style={{ backgroundColor: "var(--chassis-bg)" }}
-        >
-          {/* TAB 1: FEATURED */}
+            ))}
+          </div>
+          <div className="skin-tools">
+            {activeWszSkin && (
+              <>
+                {(hasFullReadme ||
+                  wszSpriteStats.length > 0 ||
+                  activeWszSkin.sprites.mainBgUrl) && (
+                  <button
+                    type="button"
+                    aria-label="Skin details"
+                    title="Skin details"
+                    aria-expanded={showFullReadme}
+                    onClick={() => setShowFullReadme((open) => !open)}
+                  >
+                    <FileText size={16} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="Reset to Studio"
+                  title="Reset to Studio"
+                  onClick={() => onSelectBuiltin("studio")}
+                >
+                  <RotateCcw size={16} />
+                </button>
+              </>
+            )}
+            <button type="button" onClick={onClose} aria-label="Close themes">
+              <X size={19} />
+            </button>
+          </div>
+        </header>
+        {(temporary || sessionOnly) && (
+          <aside className="skin-save">
+            <span role="status">
+              <strong>{currentName}</strong>
+              {sessionOnly
+                ? " is available for this session only. Browser storage is unavailable."
+                : " is a temporary shared theme."}
+            </span>
+            {temporary && (
+              <button
+                type="button"
+                className="skin-action"
+                disabled={isLoadingSkin}
+                onClick={onSave}
+              >
+                Save theme
+              </button>
+            )}
+          </aside>
+        )}
+        {showFullReadme && activeWszSkin && (
+          <aside className="skin-details">
+            <strong>{activeWszSkin.name}</strong>
+            {activeWszSkin.sprites.mainBgUrl && (
+              <img
+                src={activeWszSkin.sprites.mainBgUrl}
+                className="wsz-pixel"
+                width={275}
+                height={116}
+                alt="Original Winamp player artwork"
+              />
+            )}
+            {"screenshotUrl" in activeWszSkin.source && (
+              <a
+                href={activeWszSkin.source.screenshotUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="w-fit underline"
+              >
+                Original Museum screenshot
+              </a>
+            )}
+            {wszSpriteStats.length > 0 && <span>{wszSpriteStats.join(" · ")}</span>}
+            {hasFullReadme && <pre>{activeWszSkin.readme?.trim()}</pre>}
+          </aside>
+        )}
+        {isLoadingSkin && (
+          <span role="status" className="sr-only">
+            Loading {loadingLabel ?? "skin"}
+          </span>
+        )}
+        <div className="skin-content" key={activeTab}>
           {activeTab === "featured" && (
             <div
+              className="skin-library"
               role="tabpanel"
               id="skin-panel-featured"
               aria-labelledby="skin-tab-featured"
-              className="flex flex-col gap-5"
             >
-              {/* Built-in Studio Skins row */}
-              <section>
-                <div className="mb-2.5 flex items-baseline justify-between gap-2">
-                  <h3 className="font-display hw-text-muted text-[10.5px] font-bold tracking-[0.12em] uppercase">
-                    Built-In Studio Skins
-                  </h3>
-                  <span className="font-mono-tech hw-text-muted text-[10px]">
-                    Instant zero-latency hardware themes
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                  {RACK_SKINS.map((skin) => {
-                    const isActive = !activeWszSkin && activeBuiltinSkin === skin.id;
-                    return (
-                      <button
-                        key={skin.id}
-                        type="button"
-                        disabled={isLoadingSkin}
-                        onClick={() => onSelectBuiltin(skin.id)}
-                        className="group relative flex cursor-pointer flex-col gap-1.5 rounded-lg border p-2.5 text-left transition-all hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
-                        style={{
-                          backgroundColor: "var(--panel-mid)",
-                          borderColor: isActive ? skin.accentSwatch : "var(--panel-border)",
-                          boxShadow: isActive ? `0 0 0 1px ${skin.accentSwatch}` : "none",
-                        }}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className="flex h-5 w-8 items-center justify-end rounded border border-white/15 px-1"
-                              style={{ backgroundColor: skin.swatch }}
-                            >
-                              <span
-                                className="h-2 w-2 rounded-full"
-                                style={{ backgroundColor: skin.accentSwatch }}
-                              />
-                            </span>
-                            <span className="hw-text-primary text-[12px] font-semibold">
-                              {skin.label}
-                            </span>
-                          </div>
-                          {isActive && (
-                            <span
-                              className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-black"
-                              style={{ backgroundColor: skin.accentSwatch }}
-                            >
-                              <Check className="h-2.5 w-2.5 stroke-[3]" />
-                            </span>
-                          )}
-                        </div>
-                        <p className="hw-text-muted line-clamp-2 text-[10.5px] leading-snug">
-                          {skin.description}
-                        </p>
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
-
-              {/* Curated Winamp .wsz Skins grid */}
-              <section>
-                <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-2">
-                  <h3 className="font-display hw-text-muted text-[10.5px] font-bold tracking-[0.12em] uppercase">
-                    Curated Winamp .WSZ Skins
-                  </h3>
-                  <span className="font-mono-tech hw-text-muted text-[10px]">
-                    Real sprite chrome · EQ faders · bitmap fonts · cursors
-                  </span>
-                </div>
-
-                {curatedPresets.length === 0 ? (
-                  <div
-                    className="hw-text-muted rounded-lg border p-6 text-center text-[12px]"
-                    style={{
-                      backgroundColor: "var(--well-bg)",
-                      borderColor: "var(--panel-border)",
-                    }}
+              {library.map(({ id, label, swatch, accentSwatch, selected, apply }) => {
+                const preview = `/skins/previews/${id}.jpg`;
+                return (
+                  <button
+                    type="button"
+                    key={id}
+                    aria-pressed={selected}
+                    aria-label={label}
+                    disabled={isLoadingSkin && pendingKey === id}
+                    className="skin-choice"
+                    onClick={apply}
                   >
-                    No curated presets available. Explore 80,000+ classics in the Winamp Museum tab!
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                    {curatedPresets.map((preset) => {
-                      const isActive = isCuratedActive(preset, activeWszSkin);
-                      const isPending = isLoadingSkin && pendingKey === preset.id;
-                      const imgFailed = failedImages.has(preset.screenshotUrl);
-
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          disabled={isLoadingSkin}
-                          onClick={() => {
-                            setPendingKey(preset.id);
-                            onSelectCurated(preset);
-                          }}
-                          className="group flex cursor-pointer flex-col overflow-hidden rounded-lg border text-left transition-all hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-70"
-                          style={{
-                            backgroundColor: "var(--panel-mid)",
-                            borderColor: isActive ? preset.accentSwatch : "var(--panel-border)",
-                            boxShadow: isActive ? `0 0 0 1px ${preset.accentSwatch}` : "none",
-                          }}
-                        >
-                          {/* Framed pixelated Winamp screenshot */}
-                          <div
-                            className="relative flex h-[126px] w-full items-center justify-center overflow-hidden border-b bg-black/85 p-1.5"
-                            style={{ borderColor: "var(--panel-border)" }}
-                          >
-                            {imgFailed ? (
-                              <SkinPreviewFallback
-                                swatch={preset.swatch}
-                                accentSwatch={preset.accentSwatch}
-                                label={preset.shortLabel}
-                              />
-                            ) : (
-                              <img
-                                src={preset.screenshotUrl}
-                                alt={`${preset.label} Winamp skin preview`}
-                                loading="lazy"
-                                onError={() => markImageFailed(preset.screenshotUrl)}
-                                className="h-full w-full object-contain transition-transform duration-200 group-hover:scale-[1.03]"
-                                style={{ imageRendering: "pixelated" }}
-                              />
-                            )}
-
-                            {preset.tag && (
-                              <span className="font-mono-tech absolute top-1.5 left-1.5 rounded bg-black/80 px-1.5 py-0.5 text-[9px] font-bold tracking-[0.08em] text-white/90 uppercase ring-1 ring-white/15">
-                                {preset.tag}
-                              </span>
-                            )}
-
-                            {isPending ? (
-                              <span className="absolute inset-0 flex items-center justify-center bg-black/55 backdrop-blur-[1px]">
-                                <span className="font-mono-tech inline-flex items-center gap-1.5 rounded-full bg-black/85 px-2.5 py-1 text-[10.5px] font-semibold text-white ring-1 ring-white/20">
-                                  <Loader2
-                                    className="h-3.5 w-3.5 animate-spin"
-                                    style={{ color: preset.accentSwatch }}
-                                  />
-                                  Loading...
-                                </span>
-                              </span>
-                            ) : (
-                              isActive && (
-                                <span
-                                  className="absolute top-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-full text-black shadow-md"
-                                  style={{ backgroundColor: preset.accentSwatch }}
-                                  title="Active skin"
-                                >
-                                  <Check className="h-3 w-3 stroke-[3]" />
-                                </span>
-                              )
-                            )}
-                          </div>
-
-                          {/* Card metadata */}
-                          <div className="flex flex-1 flex-col gap-1 p-2.5">
-                            <div className="flex items-center gap-1.5">
-                              <span
-                                className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border border-white/20"
-                                style={{ backgroundColor: preset.swatch }}
-                              >
-                                <span
-                                  className="h-1.5 w-1.5 rounded-full"
-                                  style={{ backgroundColor: preset.accentSwatch }}
-                                />
-                              </span>
-                              <span className="hw-text-primary truncate text-[12.5px] font-semibold">
-                                {preset.label}
-                              </span>
-                            </div>
-                            <p className="hw-text-muted line-clamp-2 text-[11px] leading-snug">
-                              {preset.description}
-                            </p>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
+                    <span className="skin-sample">
+                      {failedImages.has(preview) ? (
+                        <SkinPreviewFallback
+                          label={label}
+                          swatch={swatch}
+                          accentSwatch={accentSwatch}
+                        />
+                      ) : (
+                        <img
+                          src={preview}
+                          alt=""
+                          width="480"
+                          height="270"
+                          draggable={false}
+                          onError={() => markImageFailed(preview)}
+                        />
+                      )}
+                    </span>
+                    <span className="skin-caption">
+                      <span>{label}</span>
+                      {isLoadingSkin && pendingKey === id ? (
+                        <Loader2 size={16} className="animate-spin" />
+                      ) : selected ? (
+                        <Check size={15} strokeWidth={3} aria-hidden="true" />
+                      ) : null}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           )}
 
@@ -879,9 +702,9 @@ export function SkinBrowserModal({
                     type="text"
                     value={searchInput}
                     onChange={(e) => setSearchInput(e.target.value)}
-                    placeholder="Search 80,000+ classic Winamp skins... e.g. gameboy, synth, mac, cyber, mario"
+                    placeholder="Search Winamp skins"
                     aria-label="Search Winamp Skin Museum"
-                    className="hw-text-primary w-full rounded-md border py-2 pr-16 pl-9 text-[12px] outline-none placeholder:opacity-55 focus:ring-1"
+                    className="hw-text-primary w-full rounded-md border py-2 pr-16 pl-9 text-[12px] outline-none"
                     style={{
                       backgroundColor: "var(--well-bg)",
                       borderColor: "var(--panel-border)",
@@ -900,7 +723,7 @@ export function SkinBrowserModal({
                   <button
                     type="submit"
                     disabled={museumLoading}
-                    className="hw-button font-mono-tech absolute right-1.5 cursor-pointer border px-2 py-1 text-[10.5px] font-semibold disabled:opacity-50"
+                    className="skin-action font-mono-tech absolute right-1.5 cursor-pointer border px-2 py-1 text-[10.5px] font-semibold disabled:opacity-50"
                     style={{ borderImage: "none" }}
                   >
                     Go
@@ -910,9 +733,9 @@ export function SkinBrowserModal({
                 <div className="flex shrink-0 items-center gap-2">
                   <button
                     type="button"
-                    disabled={isSurprising || isLoadingSkin}
+                    disabled={isSurprising}
                     onClick={() => void handleSurpriseMe()}
-                    className="hw-button inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 border px-3 py-2 text-[12px] font-semibold transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-55 sm:flex-none"
+                    className="skin-action inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 border px-3 py-2 text-[12px] font-semibold transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-55 sm:flex-none"
                     style={{ borderImage: "none" }}
                   >
                     {isSurprising ? (
@@ -931,7 +754,7 @@ export function SkinBrowserModal({
                     target="_blank"
                     rel="noreferrer"
                     title="Open Winamp Skin Museum in new tab"
-                    className="hw-button inline-flex cursor-pointer items-center gap-1.5 border px-2.5 py-2 text-[11.5px] font-medium transition-opacity hover:opacity-90"
+                    className="skin-action inline-flex cursor-pointer items-center gap-1.5 border px-2.5 py-2 text-[11.5px] font-medium transition-opacity hover:opacity-90"
                     style={{ borderImage: "none" }}
                   >
                     <ExternalLink className="h-3.5 w-3.5" />
@@ -944,10 +767,10 @@ export function SkinBrowserModal({
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                 <span className="font-mono-tech hw-text-muted">
                   {museumLoading && museumItems.length === 0
-                    ? "Connecting to Winamp Skin Museum..."
+                    ? "Loading skins…"
                     : activeQuery.length > 0
                       ? `Showing ${museumItems.length} result${museumItems.length === 1 ? "" : "s"} for "${activeQuery}"`
-                      : `Popular classics from Winamp Skin Museum (${museumItems.length} loaded)`}
+                      : `Popular · ${museumItems.length} skins`}
                 </span>
                 {activeQuery.length > 0 && (
                   <button
@@ -977,7 +800,7 @@ export function SkinBrowserModal({
                   <button
                     type="button"
                     onClick={handleRetryMuseum}
-                    className="hw-button inline-flex cursor-pointer items-center gap-1.5 border px-3 py-1.5 text-[11.5px] font-semibold"
+                    className="skin-action inline-flex cursor-pointer items-center gap-1.5 border px-3 py-1.5 text-[11.5px] font-semibold"
                     style={{ borderImage: "none" }}
                   >
                     <RefreshCw className="h-3.5 w-3.5" />
@@ -1012,6 +835,7 @@ export function SkinBrowserModal({
               {!museumLoading &&
                 museumError === null &&
                 museumInitialized &&
+                !museumHasMore &&
                 museumItems.length === 0 && (
                   <div
                     className="flex flex-col items-center justify-center gap-2.5 rounded-lg border px-5 py-9 text-center"
@@ -1028,7 +852,7 @@ export function SkinBrowserModal({
                       <button
                         type="button"
                         onClick={handleClearSearch}
-                        className="hw-button cursor-pointer border px-3 py-1.5 text-[11.5px] font-semibold"
+                        className="skin-action cursor-pointer border px-3 py-1.5 text-[11.5px] font-semibold"
                         style={{ borderImage: "none" }}
                       >
                         Browse Popular
@@ -1036,7 +860,7 @@ export function SkinBrowserModal({
                       <button
                         type="button"
                         onClick={() => void handleSurpriseMe()}
-                        className="hw-button inline-flex cursor-pointer items-center gap-1.5 border px-3 py-1.5 text-[11.5px] font-semibold"
+                        className="skin-action inline-flex cursor-pointer items-center gap-1.5 border px-3 py-1.5 text-[11.5px] font-semibold"
                         style={{ borderImage: "none" }}
                       >
                         <Dices className="h-3.5 w-3.5" style={{ color: accentColor }} />
@@ -1047,7 +871,7 @@ export function SkinBrowserModal({
                 )}
 
               {/* 3-Column Museum Skin Grid */}
-              {museumItems.length > 0 && (
+              {(museumItems.length > 0 || (museumInitialized && museumHasMore)) && (
                 <>
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                     {museumItems.map((item) => {
@@ -1059,7 +883,8 @@ export function SkinBrowserModal({
                         <button
                           key={item.md5}
                           type="button"
-                          disabled={isLoadingSkin}
+                          aria-pressed={isActive}
+                          disabled={isPending}
                           onClick={() => {
                             setPendingKey(item.md5);
                             onSelectMuseumItem(item);
@@ -1135,7 +960,7 @@ export function SkinBrowserModal({
                         type="button"
                         disabled={museumLoadingMore || museumLoading}
                         onClick={handleLoadMore}
-                        className="hw-button inline-flex cursor-pointer items-center gap-2 border px-5 py-2 text-[12px] font-semibold transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-55"
+                        className="skin-action inline-flex cursor-pointer items-center gap-2 border px-5 py-2 text-[12px] font-semibold transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-55"
                         style={{ borderImage: "none" }}
                       >
                         {museumLoadingMore ? (
@@ -1147,7 +972,7 @@ export function SkinBrowserModal({
                             Loading more skins...
                           </>
                         ) : (
-                          <>Load More Skins (+{MUSEUM_PAGE_SIZE})</>
+                          <>Load More Skins</>
                         )}
                       </button>
                     </div>
@@ -1176,7 +1001,7 @@ export function SkinBrowserModal({
                 <div className="mb-2 flex items-center gap-1.5">
                   <Link2 className="h-3.5 w-3.5" style={{ color: accentColor }} />
                   <h3 className="font-display hw-text-primary text-[11.5px] font-bold tracking-[0.08em] uppercase">
-                    Load From URL, Museum Link, or MD5
+                    Skin link
                   </h3>
                 </div>
 
@@ -1185,9 +1010,9 @@ export function SkinBrowserModal({
                     type="text"
                     value={urlInput}
                     onChange={(e) => setUrlInput(e.target.value)}
-                    placeholder="https://skins.webamp.org/skin/5e4f1027.../ or direct .wsz URL or MD5"
+                    placeholder="Museum link, .wsz URL or MD5"
                     aria-label="Winamp skin URL or MD5"
-                    className="font-mono-tech hw-text-primary flex-1 rounded-md border px-3 py-2 text-[11.5px] outline-none placeholder:opacity-55 focus:ring-1"
+                    className="font-mono-tech hw-text-primary min-w-0 flex-1 rounded-md border px-3 py-2 text-[12px] outline-none"
                     style={{
                       backgroundColor: "var(--well-bg)",
                       borderColor: "var(--panel-border)",
@@ -1195,8 +1020,8 @@ export function SkinBrowserModal({
                   />
                   <button
                     type="submit"
-                    disabled={urlInput.trim().length === 0 || isLoadingSkin}
-                    className="hw-button inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 border px-4 py-2 text-[12px] font-semibold transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+                    disabled={urlInput.trim().length === 0}
+                    className="skin-action inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 border px-4 py-2 text-[12px] font-semibold transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
                     style={{ borderImage: "none" }}
                   >
                     {isLoadingSkin && pendingKey === "url" ? (
@@ -1210,13 +1035,6 @@ export function SkinBrowserModal({
                     Load Skin
                   </button>
                 </form>
-
-                <p className="hw-text-muted mt-2 text-[11px]">
-                  Paste any{" "}
-                  <span className="font-mono-tech">skins.webamp.org/skin/&lt;md5&gt;/</span> page
-                  URL, a bare 32-char MD5 hash, or a CORS-enabled direct{" "}
-                  <span className="font-mono-tech">.wsz</span> download URL.
-                </p>
               </section>
 
               {/* Local File Drag & Drop / File Picker */}
@@ -1230,7 +1048,6 @@ export function SkinBrowserModal({
                 />
                 <button
                   type="button"
-                  disabled={isLoadingSkin}
                   onClick={() => fileInputRef.current?.click()}
                   onDragEnter={handleDragEnter}
                   onDragOver={handleDragOver}
@@ -1244,7 +1061,7 @@ export function SkinBrowserModal({
                   }}
                 >
                   <span
-                    className="hw-chip flex h-10 w-10 items-center justify-center rounded-full border"
+                    className="skin-file-icon flex h-10 w-10 items-center justify-center rounded-full border"
                     style={{
                       borderColor: isDragOver ? accentColor : "var(--panel-border)",
                     }}
@@ -1254,12 +1071,10 @@ export function SkinBrowserModal({
                   <div>
                     <p className="hw-text-primary text-[12.5px] font-semibold">
                       {isDragOver
-                        ? "Release to load & save .wsz skin"
-                        : "Drop a local .wsz or .zip skin here, or click to browse"}
+                        ? "Release to import"
+                        : "Drop a .wsz or .zip file, or click to browse"}
                     </p>
-                    <p className="hw-text-muted mt-0.5 text-[11px]">
-                      Parsed locally in your browser &amp; saved to your personal library
-                    </p>
+                    <p className="hw-text-muted mt-0.5 text-[11px]">Saved in this browser</p>
                   </div>
                 </button>
 
@@ -1275,10 +1090,10 @@ export function SkinBrowserModal({
               <section>
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <h3 className="font-display hw-text-muted text-[10.5px] font-bold tracking-[0.12em] uppercase">
-                    Your Saved Uploads
+                    Saved skins
                   </h3>
                   <span className="font-mono-tech hw-text-muted text-[10.5px]">
-                    {savedUploads.length} {savedUploads.length === 1 ? "skin" : "skins"} stored
+                    {savedUploads.length} {savedUploads.length === 1 ? "skin" : "skins"}
                   </span>
                 </div>
 
@@ -1290,9 +1105,7 @@ export function SkinBrowserModal({
                       borderColor: "var(--panel-border)",
                     }}
                   >
-                    No custom skins uploaded yet. Drop a{" "}
-                    <span className="font-mono-tech">.wsz</span> archive above to keep it ready for
-                    1-click switching.
+                    No saved skins yet.
                   </div>
                 ) : (
                   <div className="flex flex-col gap-2">
@@ -1314,7 +1127,8 @@ export function SkinBrowserModal({
                         >
                           <button
                             type="button"
-                            disabled={isLoadingSkin}
+                            aria-pressed={isActive}
+                            disabled={isPending}
                             onClick={() => {
                               setPendingKey(`saved:${upload.id}`);
                               onSelectUpload(upload);
@@ -1322,7 +1136,7 @@ export function SkinBrowserModal({
                             className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left disabled:cursor-not-allowed disabled:opacity-65"
                           >
                             <span
-                              className="hw-chip flex h-8 w-8 shrink-0 items-center justify-center rounded border"
+                              className="skin-file-icon flex h-8 w-8 shrink-0 items-center justify-center rounded border"
                               style={{ borderColor: "var(--panel-border)" }}
                             >
                               {isPending ? (
@@ -1356,6 +1170,7 @@ export function SkinBrowserModal({
                               </div>
                               <div className="font-mono-tech hw-text-muted text-[10.5px]">
                                 {formatFileSize(upload.sizeBytes)}
+                                {upload.sessionOnly ? " · Session only" : ""}
                               </div>
                             </div>
                           </button>
@@ -1379,93 +1194,23 @@ export function SkinBrowserModal({
           )}
         </div>
 
-        {/* Footer Status / Error Bar */}
-        <footer
-          className="shrink-0 border-t px-4 py-2.5 sm:px-5"
-          style={{
-            backgroundColor: "var(--panel-mid)",
-            borderColor: "var(--panel-border)",
-          }}
-        >
-          {errorMessage ? (
-            <div className="flex items-center justify-between gap-3 rounded-md border border-red-500/45 bg-red-500/12 px-3 py-2 text-[11.5px] text-red-300">
-              <div className="flex min-w-0 items-center gap-2">
-                <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />
-                <span className="min-w-0 break-words">{errorMessage}</span>
-              </div>
-              <button
-                type="button"
-                onClick={onClearError}
-                aria-label="Dismiss error"
-                className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded text-red-200 hover:bg-red-500/20"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          ) : activeWszSkin ? (
-            <div className="flex flex-col gap-1.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-                  <span className="font-mono-tech font-semibold" style={{ color: accentColor }}>
-                    {activeWszSkin.name}
-                  </span>
-                  {wszSpriteStats.length > 0 && (
-                    <span className="font-mono-tech hw-text-muted text-[10.5px]">
-                      {wszSpriteStats.join(" · ")}
-                    </span>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-2">
-                  {hasFullReadme && (
-                    <button
-                      type="button"
-                      onClick={() => setShowFullReadme((prev) => !prev)}
-                      className="hw-chip font-mono-tech inline-flex cursor-pointer items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-medium transition-opacity hover:opacity-90"
-                    >
-                      <FileText className="h-3 w-3" />
-                      {showFullReadme ? "Hide README" : "README"}
-                    </button>
-                  )}
-                  <span className="font-mono-tech hw-text-muted hidden text-[10px] sm:inline">
-                    ESC to close
-                  </span>
-                </div>
-              </div>
-
-              {readmeSnippet && !showFullReadme && (
-                <p
-                  className="font-mono-tech hw-text-muted truncate text-[10.5px]"
-                  title={readmeSnippet}
-                >
-                  &ldquo;{readmeSnippet}&rdquo;
-                </p>
-              )}
-
-              {showFullReadme && activeWszSkin.readme && (
-                <pre
-                  className="font-mono-tech hw-text-secondary max-h-[112px] overflow-auto rounded border p-2 text-[10.5px] leading-relaxed whitespace-pre-wrap"
-                  style={{
-                    backgroundColor: "var(--well-bg)",
-                    borderColor: "var(--panel-border)",
-                  }}
-                >
-                  {activeWszSkin.readme.trim()}
-                </pre>
-              )}
-            </div>
-          ) : (
-            <div className="flex items-center justify-between gap-3 text-[11px]">
-              <span className="hw-text-muted truncate">
-                <strong className="hw-text-primary font-semibold">{activeBuiltinMeta.label}</strong>{" "}
-                — {activeBuiltinMeta.description}
-              </span>
-              <span className="font-mono-tech hw-text-muted shrink-0 text-[10px]">
-                ESC to close
-              </span>
-            </div>
-          )}
-        </footer>
+        {errorMessage && (
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-2 border-t border-red-400/40 px-4 py-3 text-sm text-red-300"
+          >
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span className="min-w-0 flex-1 break-words">{errorMessage}</span>
+            <button
+              type="button"
+              aria-label="Dismiss error"
+              className="cursor-pointer p-1"
+              onClick={onClearError}
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 196" fill="none">
+  <title>RackSmith</title>
+  <defs>
+    <linearGradient id="chrome" x2="0" y2="1">
+      <stop stop-color="#213567"/>
+      <stop offset=".09" stop-color="#6595dc"/>
+      <stop offset=".34" stop-color="#ceeeff"/>
+      <stop offset=".43" stop-color="white"/>
+      <stop offset=".49" stop-color="#aedaff"/>
+      <stop offset=".515" stop-color="#04091c"/>
+      <stop offset=".58" stop-color="#152250"/>
+      <stop offset=".72" stop-color="#728dc6"/>
+      <stop offset=".84" stop-color="#fff"/>
+      <stop offset=".92" stop-color="#b7dcff"/>
+      <stop offset="1" stop-color="#385586"/>
+    </linearGradient>
+    <linearGradient id="edge" x2="0" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset=".48" stop-color="#7dacff"/>
+      <stop offset=".53" stop-color="#0b1141"/>
+      <stop offset=".86" stop-color="#577bbe"/>
+      <stop offset="1" stop-color="#e1f5ff"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="white"/><stop offset=".18" stop-color="#d8f2ff"/>
+      <stop offset=".42" stop-color="#468bff" stop-opacity=".7"/>
+      <stop offset="1" stop-color="#3462f1" stop-opacity="0"/>
+    </radialGradient>
+    <g id="flare">
+      <circle r="30" fill="url(#glow)"/>
+      <path d="M0 -25Q2 -3 8 -2L35 0 8 2Q2 3 0 27Q-2 3 -8 2L-35 0 -8 -2Q-2 -3 0 -25" fill="#fff"/>
+    </g>
+    <path id="type" fill-rule="evenodd" d="M0 100L0 0L73 0L91 18L91 45L75 61L91 100L57 100L43 67L31 67L31 100ZM31 21L31 45L55 45L60 40L60 25L56 21Z
+        M97 100L97 48L129 0L192 0L192 100L160 100L160 74L128 74L128 100ZM128 52L160 52L160 22L146 22L128 49Z
+        M219 100L198 80L198 21L219 0L270 0L288 17L288 40L255 40L255 27L250 23L236 23L230 29L230 71L236 77L250 77L255 72L255 58L288 58L288 81L269 100Z
+        M294 0L326 0L326 40L354 0L391 0L353 48L391 100L352 100L326 61L326 100L294 100Z
+        M395 70L426 70L426 75L431 80L450 80L454 76L454 65L416 60L397 44L397 18L416 0L468 0L485 17L485 30L454 30L454 25L450 21L432 21L428 25L428 36L466 40L485 56L485 82L466 100L413 100L395 84Z
+        M491 0L528 0L550 45L572 0L608 0L608 100L578 100L578 50L556 93L543 93L521 50L521 100L491 100Z
+        M614 0L646 0L646 100L614 100Z
+        M651 0L741 0L741 26L712 26L712 100L680 100L680 26L651 26Z
+        M746 0L778 0L778 38L806 38L806 0L838 0L838 100L806 100L806 63L778 63L778 100L746 100Z"/>
+  </defs>
+  <g transform="translate(56 51) rotate(-2.5) skewX(-16) scale(1 1.15)" stroke-linejoin="round">
+    <use href="#type" y="10" fill="#05091c" stroke="#04071a" stroke-width="15"/>
+    <use href="#type" y="9" stroke="#4375dd" stroke-width="8"/>
+    <use href="#type" stroke="#03091b" stroke-width="13"/>
+    <use href="#type" fill="url(#chrome)" stroke="url(#edge)" stroke-width="3"/>
+  </g>
+  <use href="#flare" x="75" y="50"/>
+  <use href="#flare" x="634" y="25"/>
+  <use href="#flare" transform="translate(433 145) scale(.64)"/>
+</svg>

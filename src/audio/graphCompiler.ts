@@ -11,13 +11,8 @@ import {
   VALID_ACCENT_SET,
   VALID_DSP_STAGE_SET,
 } from "../lib/rack-schema";
-import {
-  type CompiledGrooveSpec,
-  type GrooveDrumStyle,
-  type GrooveInstrument,
-  VALID_GROOVE_DRUM_SET,
-  VALID_GROOVE_INSTRUMENT_SET,
-} from "./grooveSynth";
+import type { CompiledGrooveSpec } from "./grooveConstants";
+import { readScore } from "./grooveScore";
 
 export { DSP_STAGE_TYPES, VALID_DSP_STAGE_SET } from "../lib/rack-schema";
 export type { DspStageType, ModuleAccent };
@@ -211,16 +206,16 @@ function deriveStageHandles(stage: CompiledStageSpec): SpectrumEqHandle[] {
     case "highpass":
     case "lowpass":
     case "notch": {
-      const freq = findControl(controls, ["freq", "hpfFreq", "cutoff"]);
+      const freq = findControl(controls, filterFrequencyKeys(stageType));
       if (!freq?.varName) return [];
-      const q = numVal(findControl(controls, ["q", "resonance"]), stageType === "notch" ? 8 : 0.85);
+      const settings = readFilterSettings(stageType, stage.params);
       return [
         {
           ...base,
           id: `${id}-freq`,
           stageType,
           label: stageType === "highpass" ? "HPF" : stageType === "lowpass" ? "LPF" : "NOTCH",
-          freqHz: numVal(freq, 95),
+          freqHz: settings.freq,
           freqVar: freq.varName,
           freqMin: freq.min,
           freqMax: freq.max,
@@ -231,7 +226,7 @@ function deriveStageHandles(stage: CompiledStageSpec): SpectrumEqHandle[] {
           gainMax: 12,
           gainStep: 0.5,
           hasVerticalGain: false,
-          q,
+          q: settings.q,
         },
       ];
     }
@@ -239,28 +234,28 @@ function deriveStageHandles(stage: CompiledStageSpec): SpectrumEqHandle[] {
     case "peaking":
     case "lowshelf":
     case "highshelf": {
-      const freq = findControl(controls, ["freq", "midFreq"]);
+      const freq = findControl(controls, filterFrequencyKeys(stageType));
       const gain = findControl(controls, ["gain", "midGain", "lowGain", "highGain"]);
       if (!freq?.varName && !gain?.varName) return [];
-      const defaultFreq = stageType === "lowshelf" ? 180 : stageType === "highshelf" ? 5500 : 1400;
+      const settings = readFilterSettings(stageType, stage.params);
       return [
         {
           ...base,
           id: `${id}-band`,
           stageType,
           label: stageType === "lowshelf" ? "LO" : stageType === "highshelf" ? "HI" : "MID",
-          freqHz: numVal(freq, defaultFreq),
+          freqHz: settings.freq,
           freqVar: freq?.varName ?? null,
           freqMin: freq?.min ?? 40,
           freqMax: freq?.max ?? 12000,
           freqStep: freq?.step ?? 10,
-          gainDb: numVal(gain, 0),
+          gainDb: settings.gain,
           gainVar: gain?.varName ?? null,
           gainMin: gain?.min ?? -14,
           gainMax: gain?.max ?? 14,
           gainStep: gain?.step ?? 0.5,
           hasVerticalGain: Boolean(gain?.varName),
-          q: numVal(findControl(controls, ["q"]), 1.6),
+          q: settings.q,
         },
       ];
     }
@@ -294,9 +289,10 @@ function deriveStageHandles(stage: CompiledStageSpec): SpectrumEqHandle[] {
     case "eq3": {
       const out: SpectrumEqHandle[] = [];
       const low = findControl(controls, ["lowGain", "low"]);
-      const midFreq = findControl(controls, ["midFreq"]);
-      const midGain = findControl(controls, ["midGain", "mid"]);
+      const midFreq = findControl(controls, ["midFreq", "freq"]);
+      const midGain = findControl(controls, ["midGain", "mid", "gain"]);
       const high = findControl(controls, ["highGain", "high"]);
+      const settings = readEq3Settings(stage.params);
 
       if (low?.varName) {
         out.push({
@@ -304,18 +300,18 @@ function deriveStageHandles(stage: CompiledStageSpec): SpectrumEqHandle[] {
           id: `${id}-low`,
           stageType: "lowshelf",
           label: "LO",
-          freqHz: 180,
+          freqHz: EQ3.lowFreq,
           freqVar: null,
-          freqMin: 180,
-          freqMax: 180,
+          freqMin: EQ3.lowFreq,
+          freqMax: EQ3.lowFreq,
           freqStep: 1,
-          gainDb: numVal(low, 0),
+          gainDb: settings.lowGain,
           gainVar: low.varName,
           gainMin: low.min,
           gainMax: low.max,
           gainStep: low.step,
           hasVerticalGain: true,
-          q: 0.9,
+          q: Math.SQRT1_2,
         });
       }
       if (midFreq?.varName || midGain?.varName) {
@@ -324,18 +320,18 @@ function deriveStageHandles(stage: CompiledStageSpec): SpectrumEqHandle[] {
           id: `${id}-mid`,
           stageType: "peaking",
           label: "MID",
-          freqHz: numVal(midFreq, 1800),
+          freqHz: settings.midFreq,
           freqVar: midFreq?.varName ?? null,
           freqMin: midFreq?.min ?? 300,
           freqMax: midFreq?.max ?? 6500,
           freqStep: midFreq?.step ?? 50,
-          gainDb: numVal(midGain, 0),
+          gainDb: settings.midGain,
           gainVar: midGain?.varName ?? null,
           gainMin: midGain?.min ?? -12,
           gainMax: midGain?.max ?? 12,
           gainStep: midGain?.step ?? 0.5,
           hasVerticalGain: Boolean(midGain?.varName),
-          q: 1.4,
+          q: EQ3.midQ,
         });
       }
       if (high?.varName) {
@@ -344,18 +340,18 @@ function deriveStageHandles(stage: CompiledStageSpec): SpectrumEqHandle[] {
           id: `${id}-high`,
           stageType: "highshelf",
           label: "HI",
-          freqHz: 5500,
+          freqHz: EQ3.highFreq,
           freqVar: null,
-          freqMin: 5500,
-          freqMax: 5500,
+          freqMin: EQ3.highFreq,
+          freqMax: EQ3.highFreq,
           freqStep: 1,
-          gainDb: numVal(high, 0),
+          gainDb: settings.highGain,
           gainVar: high.varName,
           gainMin: high.min,
           gainMax: high.max,
           gainStep: high.step,
           hasVerticalGain: true,
-          q: 0.9,
+          q: Math.SQRT1_2,
         });
       }
       return out;
@@ -413,8 +409,9 @@ export function compileRackGraph(
 
     const bypassVarName = extractVarName(mod.props.bypassed);
     let bypassed = Boolean(evalProp(mod.props.bypassed, liveState, defaults));
-    if (!bypassVarName && liveState[`bypass_${id}`] !== undefined) {
-      bypassed = Boolean(unwrapStateVal(liveState[`bypass_${id}`]));
+    const literalBypass = liveState[`$bypass_${id}`] ?? liveState[`bypass_${id}`];
+    if (!bypassVarName && literalBypass !== undefined) {
+      bypassed = Boolean(unwrapStateVal(literalBypass));
     }
 
     const rawControls = Array.isArray(mod.props.controls) ? mod.props.controls : [];
@@ -498,46 +495,7 @@ export function compileRackGraph(
   let source: CompiledGrooveSpec | null = null;
   const rawSource = parseResult.root.props.source;
   if (isElementNode(rawSource) && rawSource.typeName === "Groove") {
-    const titleVal = evalProp(rawSource.props.title, liveState, defaults);
-    const bpmVal = evalProp(rawSource.props.bpm, liveState, defaults);
-    const instVal = evalProp(rawSource.props.instrument, liveState, defaults);
-    const drumVal = evalProp(rawSource.props.drumStyle, liveState, defaults);
-    const melody = String(evalProp(rawSource.props.melody, liveState, defaults) ?? "").trim();
-    const bass = String(evalProp(rawSource.props.bass, liveState, defaults) ?? "").trim();
-    const chords = String(evalProp(rawSource.props.chords, liveState, defaults) ?? "").trim();
-    const swingVal = evalProp(rawSource.props.swing, liveState, defaults);
-
-    if (melody.length > 0 || chords.length > 0) {
-      const title = typeof titleVal === "string" && titleVal.trim() ? titleVal.trim() : "AI Groove";
-      const bpm =
-        typeof bpmVal === "number" && Number.isFinite(bpmVal)
-          ? clamp(Math.round(bpmVal), 54, 190)
-          : 124;
-      const instrument: GrooveInstrument =
-        typeof instVal === "string" && VALID_GROOVE_INSTRUMENT_SET.has(instVal)
-          ? (instVal as GrooveInstrument)
-          : "synth";
-      const drumStyle: GrooveDrumStyle =
-        typeof drumVal === "string" && VALID_GROOVE_DRUM_SET.has(drumVal)
-          ? (drumVal as GrooveDrumStyle)
-          : "swing";
-      const swing =
-        typeof swingVal === "number" && Number.isFinite(swingVal) ? clamp(swingVal, 0, 0.5) : 0;
-
-      source = {
-        signature: [title, bpm, instrument, drumStyle, melody, bass, chords, swing.toFixed(2)].join(
-          "|",
-        ),
-        title,
-        bpm,
-        instrument,
-        drumStyle,
-        melody,
-        bass,
-        chords,
-        swing,
-      };
-    }
+    source = readScore((key) => evalProp(rawSource.props[key], liveState, defaults));
   }
 
   const topologySignature = stages
@@ -550,6 +508,64 @@ export function compileRackGraph(
   return { topologySignature, stages, eqHandles, source };
 }
 
+type FilterStage = "highpass" | "lowpass" | "notch" | "peaking" | "lowshelf" | "highshelf";
+
+const filterCutoff: Record<FilterStage, number> = {
+  highpass: 120,
+  lowpass: 5000,
+  notch: 60,
+  peaking: 1600,
+  lowshelf: 180,
+  highshelf: 5500,
+};
+
+/** Resolve legacy percentage-based room size to the same seconds used by the convolver. */
+export function readReverbDecaySec(params: CompiledStageSpec["params"]): number {
+  const decay = readNumParam(params, ["decay", "time"], -1, -1, 6.0);
+  const seconds =
+    decay > 0
+      ? clamp(decay, 0.3, 6.0)
+      : 0.45 + (readNumParam(params, ["size"], 45, 0, 100) / 100) * 4.55;
+  return Math.round(seconds * 10) / 10;
+}
+
+export const EQ3 = { lowFreq: 220, highFreq: 5500, midQ: 1.4 } as const;
+
+export function readEq3Settings(params: CompiledStageSpec["params"]) {
+  return {
+    lowGain: readNumParam(params, ["lowGain", "low"], 0, -18, 15),
+    midFreq: readNumParam(params, ["midFreq", "freq"], 1800, 200, 7500),
+    midGain: readNumParam(params, ["midGain", "mid", "gain"], 0, -15, 15),
+    highGain: readNumParam(params, ["highGain", "high"], 0, -15, 15),
+  };
+}
+
+function filterFrequencyKeys(type: FilterStage) {
+  return type === "highpass"
+    ? ["freq", "hpfFreq", "cutoff"]
+    : ["freq", "midFreq", "cutoff", "tone"];
+}
+
+/** One set of defaults, aliases, units and bounds for the audio nodes and plots. */
+export function readFilterSettings(
+  type: FilterStage,
+  params: CompiledStageSpec["params"],
+  sampleRate = 48000,
+) {
+  const maxFreq = Math.min(18500, sampleRate * 0.45);
+  const keys = filterFrequencyKeys(type);
+  const freq = Math.min(maxFreq, readNumParam(params, keys, filterCutoff[type], 20, maxFreq));
+  const defaultQ =
+    type === "highpass" ? Math.SQRT1_2 : type === "notch" ? 8.5 : type === "peaking" ? 1.8 : 0.85;
+  // Web Audio shelves have fixed slope S = 1 and ignore Q.
+  const q =
+    type === "lowshelf" || type === "highshelf"
+      ? Math.SQRT1_2
+      : readNumParam(params, ["q", "resonance"], defaultQ, 0.25, type === "highpass" ? 12 : 22);
+  const gain = readNumParam(params, ["gain", "midGain", "lowGain", "highGain"], 0, -24, 18);
+  return { freq, q, gain };
+}
+
 /** Exact 2nd-order RBJ biquad magnitude response (dB) matching WebAudio BiquadFilterNode. */
 function biquadMagDb(
   type: "highpass" | "lowpass" | "notch" | "peaking" | "lowshelf" | "highshelf" | "bandpass",
@@ -559,7 +575,7 @@ function biquadMagDb(
   gainDb = 0,
   sampleRate = 48000,
 ): number {
-  const safeFc = clamp(fc, 15, sampleRate * 0.46);
+  const safeFc = clamp(fc, 15, sampleRate * 0.499);
   const safeQ = clamp(q, 0.2, 24);
   const w0 = (2 * Math.PI * safeFc) / sampleRate;
   const cosw0 = Math.cos(w0);
@@ -637,7 +653,7 @@ function biquadMagDb(
     }
   }
 
-  const w = (2 * Math.PI * clamp(freqHz, 10, sampleRate * 0.49)) / sampleRate;
+  const w = (2 * Math.PI * clamp(freqHz, 0, sampleRate / 2)) / sampleRate;
   const cw = Math.cos(w);
   const c2w = Math.cos(2 * w);
   const sw = Math.sin(w);
@@ -648,78 +664,40 @@ function biquadMagDb(
   const denRe = 1 + (a1 * cw + a2 * c2w) / a0;
   const denIm = -((a1 * sw + a2 * s2w) / a0);
 
-  const magSq = (numRe * numRe + numIm * numIm) / Math.max(1e-12, denRe * denRe + denIm * denIm);
-  return 10 * Math.log10(Math.max(1e-6, magSq));
+  const magSq = (numRe * numRe + numIm * numIm) / Math.max(1e-24, denRe * denRe + denIm * denIm);
+  return 10 * Math.log10(Math.max(1e-12, magSq));
 }
 
-/** Evaluates a single compiled DSP stage's frequency response (dB) at freqHz. */
-export function evaluateStageTransferCurveDb(freqHz: number, stage: CompiledStageSpec): number {
+/** Filter response in dB. Nonlinear, time-varying and parallel effects are estimates. */
+export function evaluateStageTransferCurveDb(
+  freqHz: number,
+  stage: CompiledStageSpec,
+  sampleRate = 48000,
+): number {
   if (stage.bypassed || stage.unsupported) return 0;
   const p = stage.params;
+  const magnitude = (type: FilterStage | "bandpass", fc: number, q: number, gain = 0) =>
+    biquadMagDb(type, freqHz, fc, q, gain, sampleRate);
   let db = 0;
 
   switch (stage.stageType) {
-    case "highpass": {
-      const fc = readNumParam(p, ["freq", "hpfFreq", "cutoff"], 120, 20, 4000);
-      const q = readNumParam(p, ["q", "resonance"], Math.SQRT1_2, 0.3, 12);
-      if (fc > 22) db += 2 * biquadMagDb("highpass", freqHz, fc, q);
-      break;
-    }
-    case "lowpass": {
-      const fc = readNumParam(p, ["freq", "cutoff", "tone"], 6000, 120, 18000);
-      const q = readNumParam(p, ["q", "resonance"], 0.85, 0.3, 12);
-      if (fc < 17500) db += biquadMagDb("lowpass", freqHz, fc, q);
-      break;
-    }
+    case "highpass":
+    case "lowpass":
     case "notch":
-      db += biquadMagDb(
-        "notch",
-        freqHz,
-        readNumParam(p, ["freq", "cutoff"], 60, 25, 16000),
-        readNumParam(p, ["q", "resonance"], 8, 1, 24),
-      );
-      break;
-    case "peaking": {
-      const gain = readNumParam(p, ["gain", "midGain"], 0, -24, 18);
-      if (Math.abs(gain) > 0.05) {
-        db += biquadMagDb(
-          "peaking",
-          freqHz,
-          readNumParam(p, ["freq", "midFreq"], 1500, 35, 16000),
-          readNumParam(p, ["q"], 1.8, 0.3, 16),
-          gain,
-        );
-      }
-      break;
-    }
-    case "lowshelf": {
-      const gain = readNumParam(p, ["gain", "lowGain"], 0, -18, 15);
-      if (Math.abs(gain) > 0.05) {
-        db += biquadMagDb("lowshelf", freqHz, readNumParam(p, ["freq"], 180, 40, 1000), 0.75, gain);
-      }
-      break;
-    }
+    case "peaking":
+    case "lowshelf":
     case "highshelf": {
-      const gain = readNumParam(p, ["gain", "highGain"], 0, -18, 15);
-      if (Math.abs(gain) > 0.05) {
-        db += biquadMagDb(
-          "highshelf",
-          freqHz,
-          readNumParam(p, ["freq"], 5500, 1500, 14000),
-          0.75,
-          gain,
-        );
-      }
+      const { freq, q, gain } = readFilterSettings(stage.stageType, p, sampleRate);
+      db = magnitude(stage.stageType, freq, q, gain) * (stage.stageType === "highpass" ? 2 : 1);
       break;
     }
     case "bandpass": {
-      const mix = readNumParam(p, ["mix", "radioMix"], 82, 0, 100) / 100;
+      const mix = readNumParam(p, ["mix", "radioMix"], 84, 0, 100) / 100;
       if (mix > 0.01) {
         const bpDb =
-          biquadMagDb(
+          magnitude(
             "bandpass",
-            freqHz,
-            readNumParam(p, ["freq"], 1350, 200, 6000),
+            readNumParam(p, ["freq"], 1350, 220, 6000),
             readNumParam(p, ["q"], 2.2, 0.5, 10),
           ) + 3.5;
         const blended = 1 - mix * 0.92 + mix * 10 ** (bpDb / 20);
@@ -728,39 +706,40 @@ export function evaluateStageTransferCurveDb(freqHz: number, stage: CompiledStag
       break;
     }
     case "eq3": {
-      const low = readNumParam(p, ["lowGain", "low"], 0, -18, 15);
-      const midF = readNumParam(p, ["midFreq"], 1800, 250, 6500);
-      const mid = readNumParam(p, ["midGain", "mid"], 0, -15, 15);
-      const high = readNumParam(p, ["highGain", "high"], 0, -15, 15);
-      if (Math.abs(low) > 0.05) db += biquadMagDb("lowshelf", freqHz, 220, 0.75, low);
-      if (Math.abs(mid) > 0.05) db += biquadMagDb("peaking", freqHz, midF, 1.4, mid);
-      if (Math.abs(high) > 0.05) db += biquadMagDb("highshelf", freqHz, 5500, 0.75, high);
+      const { lowGain, midFreq, midGain, highGain } = readEq3Settings(p);
+      if (lowGain) db += magnitude("lowshelf", EQ3.lowFreq, Math.SQRT1_2, lowGain);
+      if (midGain) db += magnitude("peaking", midFreq, EQ3.midQ, midGain);
+      if (highGain) db += magnitude("highshelf", EQ3.highFreq, Math.SQRT1_2, highGain);
       break;
     }
-    case "saturator": {
-      const drive = readNumParam(p, ["drive", "tapeDrive"], 45, 0, 100) / 100;
-      const tone = readNumParam(p, ["tone"], 17500 - drive * 9200, 1200, 18000);
-      if (drive > 0.02) {
-        const oct = Math.log2(freqHz / 220);
-        db += drive * 1.8 * Math.exp(-(oct * oct) / 0.85);
-        if (tone < 16500)
-          db += biquadMagDb("lowpass", freqHz, tone, 0.65) * Math.min(1, drive * 1.15);
-      }
-      break;
-    }
+    case "saturator":
     case "lofi": {
-      const drive = readNumParam(p, ["drive", "tapeDrive"], 55, 0, 100) / 100;
-      const tone = readNumParam(p, ["tone"], 4200, 900, 14000);
-      const oct = Math.log2(freqHz / 240);
-      db +=
-        biquadMagDb("lowpass", freqHz, tone, 0.7) * 0.75 +
-        drive * 1.5 * Math.exp(-(oct * oct) / 0.9);
+      const tape = stage.stageType === "saturator";
+      const drive = readNumParam(p, ["drive", "tapeDrive"], tape ? 50 : 58, 0, 100) / 100;
+      const mix = tape
+        ? readNumParam(p, ["mix"], Math.min(100, drive * 105), 0, 100) / 100
+        : readNumParam(p, ["mix", "radioMix"], 78, 0, 100) / 100;
+      if (mix === 0) return 0;
+      const tone = tape
+        ? readNumParam(
+            p,
+            ["tone", "freq"],
+            17200 - drive * 9500,
+            1200,
+            Math.min(18500, sampleRate * 0.45),
+          )
+        : readNumParam(p, ["tone", "freq"], 3800, 900, 14000);
+      const dry = 1 - mix * (tape ? 0.86 : 0.8);
+      const wet = mix * (tape ? 0.86 - drive * 0.24 : 0.82);
+      const color = drive * 1.8 * Math.exp(-(Math.log2(freqHz / 220) ** 2) / 0.85);
+      const wetDb = magnitude("lowpass", tone, tape ? 0.65 : 0.75) + color;
+      db = 20 * Math.log10(dry + wet * 10 ** (wetDb / 20));
       break;
     }
     case "delay": {
-      const mix = readNumParam(p, ["mix"], 30, 0, 100) / 100;
-      const timeMs = readNumParam(p, ["time"], 120, 10, 900);
-      const damp = readNumParam(p, ["damp"], 3800, 400, 14000);
+      const mix = readNumParam(p, ["mix"], 34, 0, 100) / 100;
+      const timeMs = readNumParam(p, ["time", "delayMs"], 140, 10, 1400);
+      const damp = readNumParam(p, ["damp", "tone"], 3600, 450, 14000);
       if (mix > 0.05 && freqHz < damp) {
         db += Math.cos((2 * Math.PI * freqHz * timeMs) / 1000) * mix * 1.4;
       }
@@ -768,28 +747,28 @@ export function evaluateStageTransferCurveDb(freqHz: number, stage: CompiledStag
     }
     case "reverb": {
       const mix = readNumParam(p, ["mix"], 36, 0, 100) / 100;
-      const damp = readNumParam(p, ["damp", "tone"], 6200, 1200, 14000);
+      const damp = readNumParam(p, ["damp", "tone"], 4600, 1000, 12500);
       if (mix > 0.04) {
         const oct = Math.log2(freqHz / 420);
         db += mix * 1.35 * Math.exp(-(oct * oct) / 1.6);
-        if (damp < 13000) db += biquadMagDb("lowpass", freqHz, damp, 0.65) * mix * 0.42;
+        if (damp < 13000) db += magnitude("lowpass", damp, 0.6) * mix * 0.42;
       }
       break;
     }
     case "chorus": {
       const mix = readNumParam(p, ["mix"], 48, 0, 100) / 100;
-      const depth = readNumParam(p, ["depth"], 55, 0, 100) / 100;
-      const tone = readNumParam(p, ["tone", "damp"], 9500, 1500, 16000);
+      const depth = readNumParam(p, ["depth", "width"], 55, 0, 100) / 100;
+      const tone = readNumParam(p, ["tone", "damp"], 7600, 1500, 14000);
       if (mix > 0.04) {
         db += Math.cos(Math.log2(Math.max(40, freqHz) / 180) * Math.PI * 1.8) * mix * depth * 1.1;
-        if (tone < 15000) db += biquadMagDb("lowpass", freqHz, tone, 0.7) * mix * 0.3;
+        if (tone < 15000) db += magnitude("lowpass", tone, 0.65) * mix * 0.3;
       }
       break;
     }
     case "phaser": {
       const mix = readNumParam(p, ["mix"], 62, 0, 100) / 100;
-      const fb = readNumParam(p, ["feedback"], 58, 0, 82) / 100;
-      const depth = readNumParam(p, ["depth"], 72, 0, 100) / 100;
+      const fb = readNumParam(p, ["feedback", "resonance"], 58, 0, 82) / 100;
+      const depth = readNumParam(p, ["depth", "width"], 72, 0, 100) / 100;
       if (mix > 0.04) {
         const notches = [420, 1120, 2450];
         for (const nhz of notches) {
@@ -802,11 +781,14 @@ export function evaluateStageTransferCurveDb(freqHz: number, stage: CompiledStag
     case "tremolo": {
       const mix = readNumParam(p, ["mix"], 75, 0, 100) / 100;
       const depth = readNumParam(p, ["depth"], 58, 0, 100) / 100;
-      db -= mix * depth * 1.6;
+      // Mean of the two channels' squared gains over one sine LFO period.
+      const stereo = readNumParam(p, ["stereo", "width"], 50, 0, 100) / 100;
+      const amount = 0.44 * depth * mix;
+      db += 10 * Math.log10((1 - amount) ** 2 + (amount ** 2 * (1 + (1 - 2 * stereo) ** 2)) / 4);
       break;
     }
     case "gain":
-      db += readNumParam(p, ["gain", "outputGain"], 0, -18, 15) * 0.45;
+      db += readNumParam(p, ["gain", "outputGain", "makeup"], 0, -18, 15);
       break;
     case "compressor":
       break;
@@ -814,16 +796,20 @@ export function evaluateStageTransferCurveDb(freqHz: number, stage: CompiledStag
       assertNever(stage.stageType);
   }
 
-  return clamp(db, -34, 18);
+  return db;
 }
 
 /** Evaluates summed frequency response (dB) of a compiled OpenUI DSP graph at freqHz. */
-export function evaluateCompiledTransferCurveDb(freqHz: number, graph: CompiledGraphSpec): number {
+export function evaluateCompiledTransferCurveDb(
+  freqHz: number,
+  graph: CompiledGraphSpec,
+  sampleRate = 48000,
+): number {
   let db = 0;
   for (const stage of graph.stages) {
-    db += evaluateStageTransferCurveDb(freqHz, stage);
+    db += evaluateStageTransferCurveDb(freqHz, stage, sampleRate);
   }
-  return clamp(db, -34, 18);
+  return db;
 }
 
 const CREATIVE_STAGE_SET = new Set<DspStageType>([
@@ -850,7 +836,10 @@ function formatCompactHz(hz: number): string {
     : `${Math.round(hz / 10) * 10}Hz`;
 }
 
-export function summarizeCreativeTopology(graph: CompiledGraphSpec): CreativeTopologySummary {
+export function summarizeCreativeTopology(
+  graph: CompiledGraphSpec,
+  sampleRate = 48000,
+): CreativeTopologySummary {
   const active = graph.stages.filter((s) => !s.bypassed && !s.unsupported);
   const steps = 64;
   const logMin = Math.log10(35);
@@ -861,7 +850,7 @@ export function summarizeCreativeTopology(graph: CompiledGraphSpec): CreativeTop
 
   for (let i = 0; i <= steps; i++) {
     const f = 10 ** (logMin + (i / steps) * (logMax - logMin));
-    const m = evaluateCompiledTransferCurveDb(f, graph);
+    const m = evaluateCompiledTransferCurveDb(f, graph, sampleRate);
     freqs.push(f);
     mags.push(m);
     if (m > peakDb) peakDb = m;
@@ -891,13 +880,12 @@ export function summarizeCreativeTopology(graph: CompiledGraphSpec): CreativeTop
 
   let fxTag = "CREATIVE FX";
   if (phaser)
-    fxTag = `PHASER ${readNumParam(phaser.params, ["rate", "freq"], 0.45, 0.06, 6).toFixed(2)}Hz`;
+    fxTag = `PHASER ${readNumParam(phaser.params, ["rate", "freq", "speed"], 0.45, 0.06, 6).toFixed(2)}Hz`;
   else if (tremolo)
-    fxTag = `${readNumParam(tremolo.params, ["stereo"], 50, 0, 100) <= 20 ? "PUMP" : "AUTOPAN"} ${readNumParam(tremolo.params, ["rate", "freq"], 2.0, 0.25, 12).toFixed(1)}Hz`;
-  else if (reverb)
-    fxTag = `REVERB ${readNumParam(reverb.params, ["decay", "size", "time"], 2.2, 0.3, 6).toFixed(1)}s`;
+    fxTag = `${readNumParam(tremolo.params, ["stereo", "width"], 50, 0, 100) <= 20 ? "PUMP" : "AUTOPAN"} ${readNumParam(tremolo.params, ["rate", "freq", "speed"], 2.0, 0.25, 12).toFixed(1)}Hz`;
+  else if (reverb) fxTag = `REVERB ${readReverbDecaySec(reverb.params).toFixed(1)}s`;
   else if (chorus)
-    fxTag = `CHORUS ${readNumParam(chorus.params, ["rate", "freq"], 1.2, 0.1, 6).toFixed(1)}Hz`;
+    fxTag = `CHORUS ${readNumParam(chorus.params, ["rate", "freq", "speed"], 1.2, 0.1, 6).toFixed(1)}Hz`;
   else if (delay)
     fxTag = `DELAY ${Math.round(readNumParam(delay.params, ["time", "delayMs"], 140, 10, 1400))}ms`;
   else if (lofi)

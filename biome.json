@@ -3,6 +3,9 @@
   "files": {
     "includes": ["src/**", "worker/**", "vite.config.ts", "vitest.config.ts"]
   },
+  "css": {
+    "parser": { "tailwindDirectives": true }
+  },
   "formatter": {
     "enabled": true,
     "indentStyle": "space",

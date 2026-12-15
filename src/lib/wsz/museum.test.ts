@@ -6,6 +6,7 @@ import { CURATED_WSZ_SKINS, findCuratedWszById, findCuratedWszByMd5 } from "./cu
 import {
   buildMuseumDownloadUrl,
   buildMuseumScreenshotUrl,
+  fetchMuseumPage,
   fetchMuseumSkinMeta,
   fetchPopularMuseumSkins,
   fetchRandomMuseumSkin,
@@ -452,6 +453,7 @@ describe("Stateless #rack= Share Hash Skin Support", () => {
   it("round-trips built-in skins and wsz:<md5> skins", () => {
     for (const skin of [
       "studio",
+      "burn-the-chat",
       "winamp",
       "te-silver",
       "vintage",
@@ -484,5 +486,42 @@ describe("Stateless #rack= Share Hash Skin Support", () => {
       expect(decoded).toEqual({ program: sampleProgram, state: sampleState });
       expect(decoded?.skin).toBeUndefined();
     }
+  });
+});
+
+describe("Museum page boundaries and recent picks", () => {
+  const md5 = "0".repeat(32);
+  it.each(["", "ubuntu"])("keeps the raw count after filtering %s", async (query) => {
+    const nodes = Array.from({ length: 24 }, () => ({ md5 }));
+    globalThis.fetch = async () =>
+      Response.json({ data: { skins: { nodes }, search_classic_skins: nodes } });
+    const page = await fetchMuseumPage(query, 24, 0);
+    expect(page.items).toHaveLength(1);
+    expect(page.rawCount).toBe(24);
+  });
+  it("skips the current and recent skins even if the whole page contains repeats", async () => {
+    globalThis.fetch = async () => Response.json({ data: { skins: { nodes: [{ md5 }] } } });
+    expect(await fetchRandomMuseumSkin(undefined, new Set([md5]))).toBeNull();
+  });
+});
+
+describe("Import persistence", () => {
+  it("deduplicates renamed uploads using the archive bytes", async () => {
+    const a = await saveUploadedWsz("One", makeFakeZipBytes());
+    const b = await saveUploadedWsz("Two", makeFakeZipBytes());
+    expect(b.id).toEqual(a.id);
+    expect(await listUploadedWsz()).toHaveLength(1);
+    expect(b.sessionOnly).toBe(true);
+  });
+  it("reports a blocked localStorage write", () => {
+    const storage = createMockStorage();
+    storage.setItem = () => {
+      throw new Error("quota");
+    };
+    Object.defineProperty(globalThis, "window", {
+      value: { localStorage: storage },
+      configurable: true,
+    });
+    expect(savePersistedSkinSelection({ kind: "builtin", id: "vintage" })).toBe(false);
   });
 });

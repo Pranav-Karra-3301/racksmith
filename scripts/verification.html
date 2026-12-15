@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Racksmith · Songbook checks</title>
+<style>
+:root {--ink:#f2f3e7;--muted:#a5aaa3;--line:#353a39;--panel:#1c2121;--bright:#ddfc72;--amber:#ffc378;--cool:#a3cebe;--mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace}
+* {box-sizing:border-box}
+body {margin:0;background:#111515;color:var(--ink);font:15px/1.48 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+a {text-underline-offset:4px;color:inherit}
+a:hover {color:var(--bright)}
+strong {font-weight:600}
+button,input,select {color:inherit;font:inherit;min-height:42px;background:#1f2524;border:1px solid #444d49;border-radius:7px;padding:7px 13px;min-width:0}
+input::placeholder {color:#a5aaa3}
+button,select {cursor:pointer}
+button:hover,select:hover {background:#323937}
+:focus-visible {outline:3px solid var(--amber);outline-offset:3px}
+button[aria-pressed=true],.cta {color:#161c13;background:var(--bright);border-color:var(--bright);font-weight:600}
+.wrap {margin:auto;max-width:1190px;padding:0 clamp(16px,4vw,48px)}
+header,nav,.bar,.actions,.links,.pairs,.meta,.legend {display:flex;align-items:center;flex-wrap:wrap;gap:14px}
+header,.bar {justify-content:space-between}
+header {padding:22px 0;border-bottom:1px solid var(--line)}
+.brand {font-size:20px;font-weight:650;letter-spacing:-.65px;display:flex;align-items:center;gap:9px}
+.brand svg {color:var(--bright)}
+nav {font-size:14px;gap:20px}
+nav a {text-decoration:none}
+.cta {padding:10px 16px;border-radius:7px}
+.cta:hover {color:#19220c;background:#eeffac}
+h1,h2,p,ul {margin:0}
+h1 {font-size:clamp(34px,5vw,58px);letter-spacing:-.054em;line-height:1.08;font-weight:600}
+h2 {font-size:24px;letter-spacing:-.7px;line-height:1.18;font-weight:600}
+p {color:var(--muted)}
+.lede {max-width:790px;font-size:16px;margin-top:12px}
+.intro {padding:36px 0 24px}
+.kicker,.colheads,.small,.sub,.stamp {font:12px/1.5 var(--mono);text-transform:uppercase;letter-spacing:.075em;color:var(--muted)}
+.kicker {color:var(--bright);margin-bottom:9px}
+.seg {display:flex;align-items:stretch}
+.seg button {border-radius:0 7px 7px 0;font-size:14px}
+.seg button:first-child {border-radius:7px 0 0 7px}
+.summary {border:1px solid var(--line);background:var(--panel);border-radius:12px;display:grid;grid-template-columns:1.3fr 1fr 1fr}
+.summary>div {padding:20px 24px}
+.summary>div+div {border-left:1px solid var(--line)}
+.stat {font-size:36px;font-weight:550;line-height:1.15;letter-spacing:-1.8px;margin:7px 0;font-variant-numeric:tabular-nums}
+.stat span {font-size:20px;letter-spacing:-.5px;color:var(--muted);margin-left:8px}
+.summary p, details p, .notes p {font-size:14px}
+.scale {display:flex;gap:2px;margin:13px 0 8px;height:22px}
+.scale i {flex:1;background:currentColor;border-radius:1px}
+.first {color:var(--bright)}
+.close {color:var(--cool)}
+.far {color:var(--amber)}
+.legend {gap:4px 14px;font:12px/1.45 var(--mono)}
+details {margin-top:12px}
+summary {cursor:pointer;color:var(--ink);font-size:14px;width:fit-content;padding:5px 0}
+details p {max-width:835px;margin:7px 0 11px}
+#comparison {margin-top:3px}
+#comparison summary {color:var(--bright)}
+table {width:100%;max-width:835px;border-collapse:collapse;font-size:14px;margin:6px 0 12px;font-variant-numeric:tabular-nums}
+td,th {border-bottom:1px solid var(--line);text-align:right;padding:9px 4px 9px 10px;font-weight:400}
+th:first-child {padding-left:0;text-align:left}
+thead th {color:var(--muted);font-size:13px}
+td {font-family:var(--mono);white-space:nowrap}
+td:last-child {color:var(--bright)}
+.catalog {margin:30px 0 0}
+.stamp {font-size:12px}
+.actions {gap:8px;margin:17px 0 22px}
+#search {flex:1;min-width:180px}
+.actions select,.actions button {font-size:14px}
+#weak[aria-pressed=true] {background:var(--amber);border-color:var(--amber)}
+.grid {display:grid;grid-template-columns:minmax(180px,1.5fr) minmax(180px,1.7fr) 84px 76px 91px minmax(148px,.95fr);align-items:center;gap:14px}
+.colheads {font-size:11px;letter-spacing:.07em;padding-bottom:11px}
+.num {text-align:center;font-variant-numeric:tabular-nums}
+ul {padding:0;list-style:none}
+li {padding:17px 0;border-top:1px solid var(--line)}
+.listen {display:inline-block;text-decoration:none;font-weight:600;font-size:16px;letter-spacing:-.22px}
+.listen::after {content:" ↗";font-size:14px;color:var(--bright);white-space:nowrap}
+.by {color:var(--muted);font-size:14px;margin-top:3px}
+.hook {font-size:14px;color:#dedfd5}
+.meta {font:12px var(--mono);color:var(--muted);margin-top:6px;gap:6px}
+.cell {font:16px var(--mono);font-weight:500}
+.sub {font-size:11px;margin-top:4px;text-transform:none;letter-spacing:0}
+.links {gap:8px 14px;font-size:13px}
+.sub.far {color:var(--amber)}
+.tag {display:none}
+#empty {padding:25px 0 35px}
+#notes {margin-top:16px;padding-top:26px;border-top:1px solid var(--line)}
+.notes {display:grid;grid-template-columns:1fr 1fr;gap:22px 38px;margin-top:22px}
+.notes p {margin-top:4px}
+footer {padding:25px 0 32px;border-top:1px solid var(--line);margin-top:32px;color:var(--muted);font-size:13px}
+footer a {color:var(--ink)}
+@media(max-width:1000px) {
+ .summary {grid-template-columns:1.25fr 1fr 1fr}
+ .summary>div {padding:16px}
+ .grid {grid-template-columns:1.5fr 1.7fr 74px 68px 88px 86px;gap:10px}
+ .actions select {max-width:240px}
+ .links {gap:8px}
+}
+@media(max-width:800px) {
+ .summary {grid-template-columns:1fr 1fr}
+ .summary>div:first-child {grid-column:1/-1}
+ .summary>div+div {border-top:1px solid var(--line)}
+ .summary>div:nth-child(2) {border-left:0}
+ .scale {height:16px}
+ .actions {display:grid;grid-template-columns:minmax(0,1fr) auto}
+ #search {grid-column:1/-1;min-width:0}
+ .actions select {max-width:none}
+ .colheads {display:none}
+ li.grid {grid-template-columns:1.6fr 1fr 1fr 1fr;gap:12px;align-items:start;padding:18px 0}
+ .who,.hook {grid-column:1/3}
+ .who {grid-column:1/4}
+ .hook {grid-column:1/5}
+ .links {grid-column:4;grid-row:1;justify-content:flex-end}
+ .tag {display:block;color:var(--muted);font:11px var(--mono);margin-bottom:7px;text-transform:uppercase}
+ .cell {text-align:left}
+ .pitches {grid-column:3/5}
+ .sub {display:inline-block;margin:0 0 0 8px}
+ nav {gap:14px}
+}
+@media(max-width:610px) {
+ header {padding:14px 0;gap:9px}
+ nav {gap:12px;font-size:13px;width:100%;justify-content:space-between}
+ .cta {padding:9px 10px}
+ .intro {padding:24px 0 16px}
+ .lede {font-size:15px}
+ .summary {display:block}
+ .summary>div+div {border-left:0}
+ .stat {font-size:30px}
+ .seg {width:100%}
+ .seg button {flex:1}
+ .scale {gap:1px}
+ .notes {grid-template-columns:1fr}
+ li.grid {grid-template-columns:1fr .96fr 1.25fr;gap:12px 5px}
+ .who,.hook,.links {grid-column:1/-1}
+ .links {grid-row:4;justify-content:flex-start;gap:18px}
+ .pitches {grid-column:3}
+ .sub {display:block;margin:3px 0 0}
+ .actions {display:flex;flex-direction:column;align-items:stretch;margin-bottom:14px}
+ input,select {font-size:16px}
+ .actions select {font-size:16px;width:100%}
+ .stamp {font-size:11px}
+ .actions button{padding:7px 9px}
+}
+@media(max-width:374px) {
+ nav {gap:10px}
+ .cta {width:100%;text-align:center}
+ .summary>div {padding:13px}
+ .legend {gap:4px 10px;font-size:11px}
+ .kicker,.small {font-size:11px}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+ <div class="brand"><svg aria-hidden="true" width="29" height="25" viewBox="0 0 29 25"><path stroke="currentColor" stroke-width="3" d="M2 9v7M8 4v17M14 0v25M20 6v13M26 9v7"/></svg>Racksmith</div>
+ <nav aria-label="Local review"><a href="skin-checks.html" id="skinsLink">Winamp gallery</a><a href="songbook.html">Listening room</a><a href="songbook.html#blind" class="cta">Try the blind test ↗</a></nav>
+</header>
+<main>
+ <section class="intro">
+  <div class="kicker" id="kicker">Local audio review</div>
+  <div class="bar">
+   <h1>Songbook checks</h1>
+   <div class="seg" role="group" aria-label="Playback engine">
+    <button id="sampled" aria-pressed="true">Sampled</button><button id="synth" aria-pressed="false">Offline synth</button>
+   </div>
+  </div>
+  <p class="lede">How closely do the opening seven seconds match the right recording? These ranks compare pitch patterns. Only a listening test can tell us whether people recognize the song.</p>
+ </section>
+ <section class="summary" aria-label="Results for selected engine" aria-live="polite">
+  <div><div class="small">Opening ranked first</div><div class="stat" id="firstCount"></div><div class="scale" id="scale" aria-hidden="true"></div><div class="legend" id="legend"></div></div>
+  <div><div class="small">Full take in top five</div><div class="stat" id="fullCount"></div><p id="fullInfo"></p></div>
+  <div><div class="small">Hook pitches in isolation</div><div class="stat" id="hitCount"></div><p id="hitInfo"></p></div>
+ </section>
+ <details>
+  <summary>How to read the numbers</summary>
+  <p><strong>Rank 1</strong> means the intended recording was the closest match in this set. Each opening was compared with short windows across every 30-second reference excerpt. The full take uses the average of each window’s best match. The comparison groups notes by pitch class in three frequency bands and ignores song names, tempo and key labels.</p>
+  <p>A preview can cover a different part of the song. Some previews also guided edits to these arrangements. Treat the ranks as a way to choose what to check by ear. They come from the development set.</p>
+  <p id="pitchMethod"></p>
+  <p id="mixMethod"></p>
+  <p>Each title opens its arrangement paused in the listening room. The recording, music and tuning links go to external sources. Previews in the listening room are mono exports before effects, with the same loudness target across both engines.</p>
+ </details>
+ <details id="comparison" hidden>
+  <summary>Compare with the original review</summary>
+  <p>All 36 requests now select the right song locally. Four phrasings per title include one request for piano at 87 BPM. Distinct results count the song or rack names returned across all prompts.</p>
+  <table aria-label="Original and current checks">
+   <thead><tr><th scope="col">Same test cases</th><th scope="col">Before</th><th scope="col">Now</th></tr></thead>
+   <tbody id="changes"></tbody>
+  </table>
+  <p>We matched both rack sizes across nine skins and eleven viewports. A label counts if it extended more than half a pixel below the panel. The repair check uses the same 23 repair targets at two input levels and 48 kHz. It accepts changes that exceed the target in the requested direction.</p>
+ </details>
+ <section class="catalog" aria-labelledby="songHeader">
+  <div class="bar"><h2 id="songHeader">Listen by song</h2><span id="count" class="stamp" role="status"></span></div>
+  <p id="mixNote" style="font-size:14px;margin-top:9px"></p>
+  <div class="actions">
+   <input type="search" id="search" aria-label="Search songs" placeholder="Find a song, artist or hook" autocomplete="off">
+   <select id="sort" aria-label="Sort songs">
+    <option value="opening">Weakest opening first</option>
+    <option value="full">Weakest full take first</option>
+    <option value="mix">Most mix misses first</option>
+    <option value="name">Song title A–Z</option>
+   </select>
+   <button id="weak" aria-pressed="false">Openings outside top five</button>
+  </div>
+  <div class="grid colheads" aria-hidden="true"><span>Song / artist</span><span>Opening hook</span><span class="num">Opening</span><span class="num">Full take</span><span class="num">Solo / mix</span><span>Sources</span></div>
+  <ul id="results" aria-label="Song results"></ul>
+  <p id="empty" hidden>No matches. Try another artist or clear the opening filter.</p>
+ </section>
+ <section id="notes">
+  <h2>Studio checks</h2>
+  <div class="notes" id="checks"></div>
+ </section>
+</main>
+<footer class="bar">
+ <span>Local build · Simulated mic · Stubbed model providers</span>
+ <a href="racksmith-verification.json" download>Download measurements ↓</a>
+</footer>
+</div>
+<script>
+"use strict";
+const data=__DATA__;
+const $=id=>document.getElementById(id);
+const n=data.songs.length;
+let mode="sampled", weak=false;
+function el(tag,cls="",text=""){
+ const x=document.createElement(tag);
+ x.className=cls;
+ x.textContent=text;
+ return x;
+}
+const group=r=>r===1?"first":r<=5?"close":"far";
+const words=s=>s.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^\p{L}\p{N}]/gu,"");
+function stat(id,value,total){
+ $(id).replaceChildren(String(value),el("span","","/ "+total));
+}
+function showMode(next){
+ mode=next;
+ for(const id of ["sampled","synth"])$(id).setAttribute("aria-pressed",String(id===mode));
+ const voice=data.voices[mode], a=voice.alignment.opening,b=voice.alignment.full;
+ $("kicker").textContent="Local review  /  "+n+" songs  /  "+(voice.sampleRate/1000)+" kHz";
+ stat("firstCount",a.first,n);
+ stat("fullCount",b.topFive,n);
+ stat("hitCount",voice.supportedPitches,voice.pitchChecks);
+ $("scale").replaceChildren(...Array.from({length:n},(_,i)=>el("i",i<a.first?"first":i<a.topFive?"close":"far")));
+ $("legend").replaceChildren(el("span","first",a.first+" first"),el("span","close",(a.topFive-a.first)+" in 2–5"),el("span","far",(n-a.topFive)+" in 6+"));
+ $("fullInfo").textContent=b.first+" full takes ranked first. For the opening alone, "+a.topFive+" ranked in the top five.";
+ const harmonics=voice.supportedPitches-voice.pitchHits;
+ $("hitInfo").textContent=voice.pitchHits+" direct matches and "+harmonics+" from harmonics. The shifted control matched "+voice.supportedControlHits+".";
+ $("mixNote").textContent="The full mix had a matching peak or harmonic pattern for "+voice.mixSupportedPitches+" of "+voice.pitchChecks+" marked pitches. Select a title to listen.";
+ $("mixMethod").textContent="The pitch column shows matching notes in the solo part and in the full mix. Percussion and other voices may cover a note or supply energy at the same pitch. The shifted control matched "+voice.mixSupportedControlHits+" targets in the full mix. Use these counts to flag passages for listening.";
+ $("pitchMethod").textContent="The pitch check compares isolated audio with written notes, including individual notes in chords. A match needs a direct peak or two compatible harmonics. The control shifts each target by six semitones. The largest first-attack offset was "+voice.maxAbsoluteOnsetMs+" ms. Of "+voice.restSlots+" marked rests, "+voice.quietRestSlots+" fell at least 12 dB below the typical note level. Release tails can ring into rests.";
+ list();
+}
+function rank(label,r){
+ const cell=el("div","num cell "+group(r));
+ cell.append(el("span","tag",label),document.createTextNode("#"+r));
+ cell.setAttribute("aria-label",label+" rank "+r+" of "+n);
+ return cell;
+}
+function result(s){
+ const m=s[mode];
+ const row=el("li","grid");
+ row.dataset.id=s.id;
+ const who=el("div","who");
+ const link=el("a","listen",s.title);
+ link.href="songbook.html#track="+encodeURIComponent(s.id)+"&engine="+mode;
+ who.append(link,el("div","by",s.artist));
+ const hook=el("div","hook",s.hook);
+ hook.append(el("div","meta",s.bpm+" BPM  ·  "+s.bars+" bars"+(s.sources.tuningCents?"  ·  "+(s.sources.tuningCents>0?"+":"")+s.sources.tuningCents+"¢":"")));
+ const pitch=el("div","num cell pitches");
+ pitch.append(el("span","tag","Pitches"),document.createTextNode(m.supported+"/"+m.pitches),el("div","sub"+(m.mix<m.pitches?" far":""),m.mix+"/"+m.pitches+" mix"));
+ pitch.setAttribute("aria-label",m.supported+" of "+m.pitches+" solo pitches, "+m.direct+" direct. "+m.mix+" in the mix.");
+ pitch.title=m.direct+" direct solo peaks"+(m.mixMissing.length?". Missing in mix (step and note) "+m.mixMissing.join(", "):"");
+ const sources=el("div","links");
+ for (const [key,label] of [["recording","Recording"],["study","Music"],["additionalStudy","More"],["tuningSource","Tuning"]]){
+  const url=s.sources[key];
+  if(!url||!url.startsWith("https://"))continue;
+  const a=el("a","",label);
+  a.href=url;
+  a.target="_blank";
+  a.rel="noopener noreferrer";
+  a.setAttribute("aria-label",label+" source for "+s.title+" (new tab)");
+  sources.append(a);
+ }
+ row.append(who,hook,rank("Opening",m.opening),rank("Full take",m.full),pitch,sources);
+ return row;
+}
+function list(){
+ const q=words($("search").value), key=$("sort").value;
+ const songs=data.songs.filter(s=>(!weak||s[mode].opening>5)&&words(s.title+" "+s.artist+" "+s.hook).includes(q));
+ songs.sort((a,b)=>(key==="name"?0:key==="mix"?b[mode].mixMissing.length-a[mode].mixMissing.length:b[mode][key]-a[mode][key])||a.title.localeCompare(b.title,"en"));
+ $("results").replaceChildren(...songs.map(result));
+ $("count").textContent=songs.length+" of "+n+" songs";
+ $("empty").hidden=songs.length>0;
+}
+function note(title,text){
+ const div=el("div");
+ div.append(el("strong","",title),el("p","",text));
+ $("checks").append(div);
+}
+if(data.comparison) {
+ $("comparison").hidden=false;
+ for(const [label,before,after] of data.comparison) {
+  const tr=el("tr"), name=el("th","",label);
+  name.scope="row";
+  tr.append(name,el("td","",before),el("td","",after));
+  $("changes").append(tr);
+ }
+}
+const r=data.routes,sk=data.skins;
+note(r.requests+" local requests · "+data.browser+" browser plays","Eight prompts per title ran with and without stub keys. Browser playback covered the full take, piano at 87 BPM, the recognizable part and solo piano. The picker and the score parser agreed on "+r.passages+" passages.");
+note(r.bars+" written bars · "+data.repeats+" adjacent repeats","The check flags two identical four-bar phrases in a row across the written parts. It excludes generated percussion. A repeated bass riff can still be intentional.");
+note((sk.core+sk.extra)+" layouts · "+sk.skins+" Winamp skins",sk.core+" core layouts and "+sk.extra+" additional cases. The run also covered "+sk.interactions+" interactions. Findings on tested layouts totaled "+sk.failures+"."+(data.skipped.length?" Skipped "+data.skipped.length+" optional cases.":""));
+note(data.repairs+" repair checks · "+data.rates.map(x=>x/1000).join(" and ")+" kHz","Both typed and direct repairs were measured at two input levels. Each reached the requested change in the right direction. The check allows overshoot.");
+note((data.units?data.units.passed+" tests · ":"")+data.studio+" studio workflows","Local checks covered playback, undo, recording failures, private sources, sharing and WAV downloads. No live provider, physical microphone or audience study was used.");
+note("Blind listening · "+data.level+" LUFS target","Guess a song from seven seconds, reveal it and rate the resemblance. Mark the first unwanted repeat separately. Download your own ratings from the listening room.");
+$("skinsLink").hidden=!data.gallery;
+for(const id of ["synth","sampled"])$(id).onclick=()=>showMode(id);
+$("weak").onclick=()=>{weak=!weak;$("weak").setAttribute("aria-pressed",String(weak));list()};
+$("sort").onchange=list;
+$("search").oninput=list;
+showMode("sampled");
+</script>
+</body>
+</html>

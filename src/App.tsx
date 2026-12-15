@@ -1,17 +1,11 @@
+import { type OpenUIError, type ParseResult, Renderer } from "@openuidev/react-lang";
 import {
-  mergeStatements,
-  type OpenUIError,
-  type ParseResult,
-  Renderer,
-} from "@openuidev/react-lang";
-import {
-  AudioWaveform,
   Code2,
   Download,
-  Headphones,
   HelpCircle,
   Loader2,
   Mic,
+  Music2,
   Palette,
   Pause,
   Play,
@@ -24,71 +18,68 @@ import {
   Zap,
 } from "lucide-react";
 import type React from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { DEMO_CLIPS, type DemoClipId } from "./audio/demoClips";
 import { dspEngine } from "./audio/dspEngine";
 import {
   type AudioFaultPin,
-  analyzeAudioBufferFaults,
   evaluateFaultPinStatus,
   type FaultEvaluationStatus,
 } from "./audio/faultAnalyzer";
 import {
   type CompiledGraphSpec,
-  evaluateCompiledTransferCurveDb,
   isCreativeFxGraph,
   summarizeCreativeTopology,
 } from "./audio/graphCompiler";
-import type { CompiledGrooveSpec } from "./audio/grooveSynth";
+import type { CompiledGrooveSpec } from "./audio/grooveConstants";
+import { loopCommand, requestedLoop, wantsPassage } from "./audio/passage";
+import { songDemoSpec } from "./audio/songCatalog";
+import { useRecorder } from "./audio/useRecorder";
+import { type TakeSource, useTake } from "./audio/useTake";
 import { DspStateBridge } from "./components/DspStateBridge";
-import { EARBUDS_SEEN_KEY, EarbudsModal } from "./components/EarbudsModal";
-import { OpenUIInspector } from "./components/OpenUIInspector";
-import { SkinBrowserModal } from "./components/SkinBrowserModal";
 import { SpectrumDeck } from "./components/SpectrumDeck";
-import { WszBitmapText } from "./components/WszBitmapText";
 import { rackLibrary } from "./lib/openui";
+import { classifyPromptMode } from "./lib/prompt-mode";
 import { EMPTY_COMPILED_GRAPH, RackRuntimeContext } from "./lib/rack-context";
 import {
+  buildFaultPinPatch,
   CLEAN_SCRATCH_PROGRAM,
   type EditPatchId,
-  extractPatchedStateLiterals,
   extractStatementIds,
   PROMPT_SUGGESTION_CHIPS,
-  resolveDemoOpenUIResponse,
   STARTER_PODCAST_PROGRAM,
 } from "./lib/rack-presets";
+import { requestRack } from "./lib/rack-request";
+import { readProgramScore, withProgramScore } from "./lib/score-edit";
+import { programForTake } from "./lib/selection";
 import { decodeRackFromHash, encodeRackToHash } from "./lib/share-hash";
-import { type RackSkinId, SKIN_BY_ID } from "./lib/skins";
-import {
-  buildMuseumDownloadUrl,
-  buildMuseumScreenshotUrl,
-  type CompiledWszSkin,
-  CURATED_WSZ_SKINS,
-  type CuratedWszPreset,
-  compileWszBytes,
-  deleteUploadedWsz,
-  fetchMuseumSkinMeta,
-  fetchPopularMuseumSkins,
-  fetchRandomMuseumSkin,
-  fetchWszBytes,
-  findCuratedWszById,
-  findCuratedWszByMd5,
-  formatSkinDisplayName,
-  listUploadedWsz,
-  loadUploadedWszBytes,
-  type MuseumSkinItem,
-  type PersistedSkinSelection,
-  parseSkinInput,
-  readPersistedSkinSelection,
-  type SavedUploadMeta,
-  savePersistedSkinSelection,
-  saveUploadedWsz,
-  searchMuseumSkins,
-  type WszSkinSource,
-} from "./lib/wsz";
-import { classifyPromptMode } from "./server/rackApi";
+import { shareLink, shareMetadata } from "./lib/share-preview";
+import { SKIN_BY_ID } from "./lib/skins";
+import { validateProgram } from "./lib/validateProgram";
+import { useSkin } from "./lib/wsz/useSkin";
 
-type ActiveClipId = DemoClipId | "custom" | "generated";
+const Songbook = lazy(() => import("./components/Songbook").then((m) => ({ default: m.Songbook })));
+const EarbudsModal = lazy(() =>
+  import("./components/EarbudsModal").then((m) => ({ default: m.EarbudsModal })),
+);
+const OpenUIInspector = lazy(() =>
+  import("./components/OpenUIInspector").then((m) => ({ default: m.OpenUIInspector })),
+);
+const SkinBrowserModal = lazy(() =>
+  import("./components/SkinBrowserModal").then((m) => ({ default: m.SkinBrowserModal })),
+);
+
+const EARBUDS_SEEN_KEY = "racksmith-earbuds-sheet-v5";
+const MAX_PROMPT_LENGTH = 500;
 
 interface ProofMetrics {
   primaryLabel: string;
@@ -102,11 +93,10 @@ interface ProofMetrics {
 interface RackSnapshot {
   program: string;
   state: Record<string, unknown>;
-  clipId: ActiveClipId;
-  customName: string | null;
-  customBuffer: AudioBuffer | null;
-  grooveMeta: CompiledGrooveSpec | null;
-  faultPins: AudioFaultPin[];
+  source: TakeSource;
+  loop: boolean;
+  raw: boolean;
+  generated: CompiledGrooveSpec | null;
 }
 
 function extractModuleIdsFromSnippet(snippet: string): string[] {
@@ -120,8 +110,6 @@ function extractModuleIdsFromSnippet(snippet: string): string[] {
   return ids;
 }
 
-const MAX_MIC_SEC = 180; // 3 minutes max live mic take
-
 function formatMinSec(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
   const m = Math.floor(s / 60);
@@ -129,35 +117,79 @@ function formatMinSec(sec: number): string {
   return `${m}:${String(rem).padStart(2, "0")}`;
 }
 
+function updateShareMetadata(url: URL) {
+  const { title, canonical, tags } = shareMetadata(url);
+  document.title = title;
+  document.head.querySelector('link[rel="canonical"]')?.setAttribute("href", canonical);
+  for (const [key, value] of Object.entries(tags)) {
+    document.head
+      .querySelector(`meta[property="${key}"],meta[name="${key}"]`)
+      ?.setAttribute("content", value);
+  }
+}
+
 export function App() {
   // Check for shared `#rack=...` link on initial load
-  const initialShared = useMemo(
-    () => (typeof window !== "undefined" ? decodeRackFromHash(window.location.hash) : null),
-    [],
+  const initialShared = useMemo(() => {
+    if (typeof window === "undefined") return null;
+    const shared = decodeRackFromHash(window.location.hash);
+    if (!shared) return null;
+    if (
+      window.location.hash.startsWith("#rack=v2.") &&
+      !validateProgram(shared.program, { requireMusic: shared.clip === "generated" }).ok
+    )
+      return null;
+    return shared;
+  }, []);
+  const [statusToast, setStatusToast] = useState<string | null>(null);
+  const showToast = useCallback((msg: string) => setStatusToast(msg), []);
+  const {
+    take,
+    loading: loadingClipId,
+    looping,
+    setLooping,
+    includeTail,
+    setIncludeTail,
+    select,
+    cancel,
+    reattach,
+    isPlaying,
+  } = useTake(initialShared, showToast);
+  const {
+    clipId: activeClipId,
+    name: customClipName,
+    peaks: waveformPeaks,
+    duration: durationSec,
+    pins: faultPins,
+  } = take;
+  const [generatedGrooveMeta, setGeneratedGrooveMeta] = useState<CompiledGrooveSpec | null>(() =>
+    initialShared?.program && (!initialShared.clip || initialShared.clip === "generated")
+      ? (readProgramScore(initialShared.program)?.score ?? null)
+      : null,
   );
-
-  // Audio transport & clip state
-  const [activeClipId, setActiveClipId] = useState<ActiveClipId>("podcast-mic");
-  const [customClipName, setCustomClipName] = useState<string | null>(null);
-  const [generatedGrooveMeta, setGeneratedGrooveMeta] = useState<CompiledGrooveSpec | null>(null);
-  const lastAppliedGrooveSigRef = useRef<string | null>(null);
-  const [waveformPeaks, setWaveformPeaks] = useState<number[]>([]);
-  const [durationSec, setDurationSec] = useState<number>(11.15);
-  const [faultPins, setFaultPins] = useState<AudioFaultPin[]>([]);
-  const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const matchingDemo = useMemo(
+    () =>
+      generatedGrooveMeta &&
+      DEMO_CLIPS.find((clip) => songDemoSpec(clip.id)?.signature === generatedGrooveMeta.signature),
+    [generatedGrooveMeta],
+  );
+  // On selection, reveal the row inside its own scroller without moving the page.
+  const revealSource = useCallback((active: HTMLElement | null) => {
+    const list = active?.parentElement;
+    if (!list || !active) return;
+    const box = list.getBoundingClientRect(),
+      row = active.getBoundingClientRect();
+    if (row.top < box.top + 4) list.scrollTop += row.top - box.top - 5;
+    else if (row.bottom > box.bottom - 4) list.scrollTop += row.bottom - box.bottom + 5;
+  }, []);
+  const [songbookOpen, setSongbookOpen] = useState(false);
+  const [referenceFile, setReferenceFile] = useState<File | null>(null);
   const [hasPlayedDemo, setHasPlayedDemo] = useState<boolean>(Boolean(initialShared));
-  const [rawBypass, setRawBypass] = useState<boolean>(false);
+  const [rawBypass, setRawBypass] = useState<boolean>(!!initialShared?.raw);
+  const comparison = useSyncExternalStore(dspEngine.subscribeComparison, dspEngine.getComparison);
   const [demoRevealSecLeft, setDemoRevealSecLeft] = useState<number | null>(null);
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [isDraggingFile, setIsDraggingFile] = useState<boolean>(false);
-  const [statusToast, setStatusToast] = useState<string | null>(null);
-
-  // 1-click Mic Recording state
-  const [isRecordingMic, setIsRecordingMic] = useState<boolean>(false);
-  const [micElapsedSec, setMicElapsedSec] = useState<number>(0);
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const micTimerRef = useRef<number | null>(null);
-
   // OpenUI program & compiled WebAudio graph
   const [program, setProgram] = useState<string>(initialShared?.program ?? STARTER_PODCAST_PROGRAM);
   const [rackSessionKey, setRackSessionKey] = useState<number>(1);
@@ -187,14 +219,7 @@ export function App() {
   const [patchMarkers, setPatchMarkers] = useState<Array<{ pct: number; index: number }>>([]);
   const [activeStageId, setActiveStageId] = useState<string | null>(null);
 
-  // Honest Proof Readout (restoration racks)
-  const [proof, setProof] = useState<ProofMetrics>({
-    primaryLabel: "60Hz HUM",
-    beforeDb: -17,
-    afterDb: -31,
-    primaryStatus: "resolved",
-    clarityDeltaDb: 6.4,
-  });
+  const [proof, setProof] = useState<ProofMetrics | null>(null);
 
   // Prompt bar, Inspector drawer, Skin selector & Help popover
   const [promptInput, setPromptInput] = useState<string>("");
@@ -209,25 +234,6 @@ export function App() {
       return false;
     }
   });
-  const [skin, setSkin] = useState<RackSkinId>(() => {
-    const sharedSkin = initialShared?.skin;
-    if (
-      sharedSkin === "studio" ||
-      sharedSkin === "winamp" ||
-      sharedSkin === "te-silver" ||
-      sharedSkin === "vintage"
-    ) {
-      return sharedSkin;
-    }
-    const persisted = readPersistedSkinSelection();
-    return persisted.kind === "builtin" ? persisted.id : "studio";
-  });
-  const [wszSkin, setWszSkin] = useState<CompiledWszSkin | null>(null);
-  const [savedUploads, setSavedUploads] = useState<SavedUploadMeta[]>([]);
-  const [isLoadingSkin, setIsLoadingSkin] = useState<boolean>(false);
-  const [loadingSkinLabel, setLoadingSkinLabel] = useState<string | null>(null);
-  const [skinError, setSkinError] = useState<string | null>(null);
-
   const handleCloseEarbuds = useCallback(() => {
     setEarbudsOpen(false);
     try {
@@ -240,16 +246,11 @@ export function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const promptInputRef = useRef<HTMLInputElement | null>(null);
   const helpPopoverRef = useRef<HTMLDivElement | null>(null);
-  const appliedWszCssKeysRef = useRef<string[]>([]);
-  const skinLoadSeqRef = useRef<number>(0);
-  const hasHydratedSkinRef = useRef<boolean>(false);
   const abortRef = useRef<AbortController | null>(null);
   const programRef = useRef<string>(program);
   programRef.current = program;
   const liveStateRef = useRef<Record<string, unknown>>(liveState);
   liveStateRef.current = liveState;
-  const faultPinsRef = useRef<AudioFaultPin[]>(faultPins);
-  faultPinsRef.current = faultPins;
   const rackHistoryRef = useRef<RackSnapshot[]>(rackHistory);
   rackHistoryRef.current = rackHistory;
   const patchCounterRef = useRef<number>(0);
@@ -293,409 +294,18 @@ export function App() {
     [isCreativeRack, compiledGraph],
   );
 
-  const showToast = useCallback((msg: string) => setStatusToast(msg), []);
-
   useEffect(() => {
     if (!statusToast) return;
     const t = window.setTimeout(() => setStatusToast(null), 3000);
     return () => window.clearTimeout(t);
   }, [statusToast]);
 
-  // Sync built-in or compiled Winamp .wsz skin CSS custom properties onto documentElement
-  useEffect(() => {
-    const root = document.documentElement;
-    for (const key of appliedWszCssKeysRef.current) {
-      root.style.removeProperty(key);
-    }
-    appliedWszCssKeysRef.current = [];
-
-    if (wszSkin) {
-      root.dataset.skin = "wsz";
-      const keys = Object.keys(wszSkin.cssVars);
-      for (const key of keys) {
-        const val = wszSkin.cssVars[key];
-        if (val !== undefined) root.style.setProperty(key, val);
-      }
-      appliedWszCssKeysRef.current = keys;
-    } else {
-      root.dataset.skin = skin;
-    }
-  }, [skin, wszSkin]);
-
-  const applyCompiledWsz = useCallback(
-    async (
-      bytes: Uint8Array,
-      source: WszSkinSource,
-      persistSelection: PersistedSkinSelection | null,
-      toastText?: string,
-    ): Promise<CompiledWszSkin | null> => {
-      const seq = ++skinLoadSeqRef.current;
-      setIsLoadingSkin(true);
-      setLoadingSkinLabel(source.name);
-      setSkinError(null);
-      try {
-        const compiled = await compileWszBytes(bytes, source);
-        if (seq !== skinLoadSeqRef.current) return null;
-        setWszSkin(compiled);
-        if (persistSelection) {
-          savePersistedSkinSelection(persistSelection);
-        }
-        if (toastText) showToast(toastText);
-        return compiled;
-      } catch (err) {
-        if (seq !== skinLoadSeqRef.current) return null;
-        const msg = err instanceof Error ? err.message : "Failed to load Winamp (.wsz) skin";
-        setSkinError(msg);
-        showToast(msg);
-        return null;
-      } finally {
-        if (seq === skinLoadSeqRef.current) {
-          setIsLoadingSkin(false);
-          setLoadingSkinLabel(null);
-        }
-      }
-    },
-    [showToast],
-  );
-
-  const handleSelectBuiltinSkin = useCallback(
-    (id: RackSkinId) => {
-      skinLoadSeqRef.current += 1;
-      setIsLoadingSkin(false);
-      setLoadingSkinLabel(null);
-      setSkinError(null);
-      setWszSkin(null);
-      setSkin(id);
-      savePersistedSkinSelection({ kind: "builtin", id });
-      showToast(`Skin switched to ${SKIN_BY_ID[id].label}`);
-    },
-    [showToast],
-  );
-
-  const handleSelectCuratedSkin = useCallback(
-    async (preset: CuratedWszPreset, silent = false) => {
-      const seq = ++skinLoadSeqRef.current;
-      setIsLoadingSkin(true);
-      setLoadingSkinLabel(preset.label);
-      setSkinError(null);
-      try {
-        const bytes = await fetchWszBytes(preset.url);
-        if (seq !== skinLoadSeqRef.current) return;
-        const compiled = await compileWszBytes(bytes, {
-          kind: "curated",
-          id: preset.id,
-          md5: preset.md5,
-          url: preset.url,
-          name: preset.label,
-          screenshotUrl: preset.screenshotUrl,
-        });
-        if (seq !== skinLoadSeqRef.current) return;
-        setWszSkin(compiled);
-        savePersistedSkinSelection({ kind: "curated", id: preset.id, md5: preset.md5 });
-        if (!silent) showToast(`Winamp skin loaded: ${preset.label}`);
-      } catch (err) {
-        if (seq !== skinLoadSeqRef.current) return;
-        const msg = err instanceof Error ? err.message : `Failed to load ${preset.label}`;
-        setSkinError(msg);
-        if (!silent) showToast(msg);
-      } finally {
-        if (seq === skinLoadSeqRef.current) {
-          setIsLoadingSkin(false);
-          setLoadingSkinLabel(null);
-        }
-      }
-    },
-    [showToast],
-  );
-
-  const handleSelectMuseumSkin = useCallback(
-    async (item: MuseumSkinItem, silent = false) => {
-      const curated = findCuratedWszByMd5(item.md5);
-      if (curated) {
-        await handleSelectCuratedSkin(curated, silent);
-        return;
-      }
-      const seq = ++skinLoadSeqRef.current;
-      setIsLoadingSkin(true);
-      setLoadingSkinLabel(item.displayName);
-      setSkinError(null);
-      try {
-        const bytes = await fetchWszBytes(item.downloadUrl);
-        if (seq !== skinLoadSeqRef.current) return;
-        const compiled = await compileWszBytes(bytes, {
-          kind: "museum",
-          md5: item.md5,
-          url: item.downloadUrl,
-          name: item.displayName,
-          screenshotUrl: item.screenshotUrl,
-        });
-        if (seq !== skinLoadSeqRef.current) return;
-        setWszSkin(compiled);
-        savePersistedSkinSelection({
-          kind: "museum",
-          md5: item.md5,
-          name: item.displayName,
-          screenshotUrl: item.screenshotUrl,
-        });
-        if (!silent) showToast(`Winamp skin loaded: ${compiled.name}`);
-      } catch (err) {
-        if (seq !== skinLoadSeqRef.current) return;
-        const msg = err instanceof Error ? err.message : "Failed to load skin from Winamp Museum";
-        setSkinError(msg);
-        if (!silent) showToast(msg);
-      } finally {
-        if (seq === skinLoadSeqRef.current) {
-          setIsLoadingSkin(false);
-          setLoadingSkinLabel(null);
-        }
-      }
-    },
-    [handleSelectCuratedSkin, showToast],
-  );
-
-  const handleLoadSkinFromUrl = useCallback(
-    async (rawInput: string) => {
-      const parsed = parseSkinInput(rawInput);
-      if (!parsed) {
-        setSkinError(
-          "Paste a skins.webamp.org URL, 32-character MD5 hash, or direct .wsz / .zip URL.",
-        );
-        return;
-      }
-
-      if (parsed.kind === "md5") {
-        const curated = findCuratedWszByMd5(parsed.md5);
-        if (curated) {
-          await handleSelectCuratedSkin(curated);
-          return;
-        }
-        const seq = ++skinLoadSeqRef.current;
-        setIsLoadingSkin(true);
-        setLoadingSkinLabel(`Museum ${parsed.md5.slice(0, 8)}…`);
-        setSkinError(null);
-        try {
-          const [meta, bytes] = await Promise.all([
-            fetchMuseumSkinMeta(parsed.md5).catch(() => null),
-            fetchWszBytes(buildMuseumDownloadUrl(parsed.md5)),
-          ]);
-          if (seq !== skinLoadSeqRef.current) return;
-          const displayName = meta?.displayName ?? `Winamp ${parsed.md5.slice(0, 8)}`;
-          const screenshotUrl = meta?.screenshotUrl ?? buildMuseumScreenshotUrl(parsed.md5);
-          const compiled = await compileWszBytes(bytes, {
-            kind: "museum",
-            md5: parsed.md5,
-            url: buildMuseumDownloadUrl(parsed.md5),
-            name: displayName,
-            screenshotUrl,
-          });
-          if (seq !== skinLoadSeqRef.current) return;
-          setWszSkin(compiled);
-          savePersistedSkinSelection({
-            kind: "museum",
-            md5: parsed.md5,
-            name: compiled.name,
-            screenshotUrl,
-          });
-          showToast(`Winamp skin loaded: ${compiled.name}`);
-        } catch (err) {
-          if (seq !== skinLoadSeqRef.current) return;
-          const msg = err instanceof Error ? err.message : "Could not load skin from URL";
-          setSkinError(msg);
-          showToast(msg);
-        } finally {
-          if (seq === skinLoadSeqRef.current) {
-            setIsLoadingSkin(false);
-            setLoadingSkinLabel(null);
-          }
-        }
-        return;
-      }
-
-      const seq = ++skinLoadSeqRef.current;
-      setIsLoadingSkin(true);
-      setLoadingSkinLabel(parsed.name);
-      setSkinError(null);
-      try {
-        const bytes = await fetchWszBytes(parsed.url);
-        if (seq !== skinLoadSeqRef.current) return;
-        await applyCompiledWsz(
-          bytes,
-          { kind: "url", url: parsed.url, name: parsed.name },
-          { kind: "url", url: parsed.url, name: parsed.name },
-          `Winamp skin loaded: ${parsed.name}`,
-        );
-      } catch (err) {
-        if (seq !== skinLoadSeqRef.current) return;
-        const msg = err instanceof Error ? err.message : "Could not fetch .wsz file from URL";
-        setSkinError(msg);
-        showToast(msg);
-        setIsLoadingSkin(false);
-        setLoadingSkinLabel(null);
-      }
-    },
-    [applyCompiledWsz, handleSelectCuratedSkin, showToast],
-  );
-
-  const handleUploadWszFile = useCallback(
-    async (file: File) => {
-      const seq = ++skinLoadSeqRef.current;
-      const cleanName = formatSkinDisplayName(file.name);
-      setIsLoadingSkin(true);
-      setLoadingSkinLabel(cleanName);
-      setSkinError(null);
-      try {
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        // Validate & compile first so corrupt uploads never get persisted
-        const previewCompiled = await compileWszBytes(bytes, {
-          kind: "upload",
-          id: "pending",
-          name: cleanName,
-        });
-        if (seq !== skinLoadSeqRef.current) return;
-        const saved = await saveUploadedWsz(cleanName, bytes);
-        if (seq !== skinLoadSeqRef.current) return;
-        const nextList = await listUploadedWsz();
-        setSavedUploads(nextList);
-        setWszSkin({
-          ...previewCompiled,
-          id: `wsz:upload:${saved.id}`,
-          source: { kind: "upload", id: saved.id, name: saved.name },
-        });
-        savePersistedSkinSelection({ kind: "upload", id: saved.id, name: saved.name });
-        showToast(`Uploaded Winamp skin: ${saved.name}`);
-      } catch (err) {
-        if (seq !== skinLoadSeqRef.current) return;
-        const msg = err instanceof Error ? err.message : "Invalid .wsz skin archive";
-        setSkinError(msg);
-        showToast(msg);
-      } finally {
-        if (seq === skinLoadSeqRef.current) {
-          setIsLoadingSkin(false);
-          setLoadingSkinLabel(null);
-        }
-      }
-    },
-    [showToast],
-  );
-
-  const handleSelectUpload = useCallback(
-    async (upload: SavedUploadMeta, silent = false) => {
-      const bytes = await loadUploadedWszBytes(upload.id);
-      if (!bytes) {
-        setSkinError(`Saved upload "${upload.name}" is no longer available in browser storage.`);
-        return;
-      }
-      await applyCompiledWsz(
-        bytes,
-        { kind: "upload", id: upload.id, name: upload.name },
-        { kind: "upload", id: upload.id, name: upload.name },
-        silent ? undefined : `Winamp skin loaded: ${upload.name}`,
-      );
-    },
-    [applyCompiledWsz],
-  );
-
-  const handleDeleteUpload = useCallback(
-    async (id: string) => {
-      await deleteUploadedWsz(id);
-      const nextList = await listUploadedWsz();
-      setSavedUploads(nextList);
-      if (wszSkin?.source.kind === "upload" && wszSkin.source.id === id) {
-        setWszSkin(null);
-        savePersistedSkinSelection({ kind: "builtin", id: skin });
-      }
-      showToast("Removed uploaded skin");
-    },
-    [showToast, skin, wszSkin],
-  );
-
-  const handleBrowseMuseum = useCallback(
-    (offset: number) => fetchPopularMuseumSkins(24, offset),
-    [],
-  );
-
-  const handleSearchMuseum = useCallback(
-    (query: string, offset: number) => searchMuseumSkins(query, 24, offset),
-    [],
-  );
-
-  const handleSurpriseMuseum = useCallback(() => fetchRandomMuseumSkin(), []);
-
-  // Hydrate saved uploads list + active Winamp skin (from #rack= share hash or localStorage) on boot
-  useEffect(() => {
-    if (hasHydratedSkinRef.current) return;
-    hasHydratedSkinRef.current = true;
-
-    void listUploadedWsz().then((items) => {
-      setSavedUploads(items);
-    });
-
-    const sharedSkin = initialShared?.skin;
-    if (sharedSkin?.startsWith("wsz:")) {
-      const md5 = sharedSkin.slice(4).toLowerCase();
-      const curated = findCuratedWszByMd5(md5);
-      if (curated) {
-        void handleSelectCuratedSkin(curated, true);
-      } else {
-        void handleSelectMuseumSkin(
-          {
-            md5,
-            filename: `${md5}.wsz`,
-            displayName: `Winamp ${md5.slice(0, 8)}`,
-            downloadUrl: buildMuseumDownloadUrl(md5),
-            screenshotUrl: buildMuseumScreenshotUrl(md5),
-          },
-          true,
-        );
-      }
-      return;
-    }
-
-    if (
-      sharedSkin === "studio" ||
-      sharedSkin === "winamp" ||
-      sharedSkin === "te-silver" ||
-      sharedSkin === "vintage"
-    ) {
-      return;
-    }
-
-    const persisted = readPersistedSkinSelection();
-    if (persisted.kind === "curated") {
-      const preset = findCuratedWszById(persisted.id) ?? findCuratedWszByMd5(persisted.md5);
-      if (preset) void handleSelectCuratedSkin(preset, true);
-    } else if (persisted.kind === "museum") {
-      void handleSelectMuseumSkin(
-        {
-          md5: persisted.md5,
-          filename: `${persisted.name}.wsz`,
-          displayName: persisted.name,
-          downloadUrl: buildMuseumDownloadUrl(persisted.md5),
-          screenshotUrl: persisted.screenshotUrl,
-        },
-        true,
-      );
-    } else if (persisted.kind === "url") {
-      void fetchWszBytes(persisted.url)
-        .then((bytes) =>
-          applyCompiledWsz(bytes, { kind: "url", url: persisted.url, name: persisted.name }, null),
-        )
-        .catch(() => {
-          // Silently stay on built-in skin if remote URL is unreachable on boot
-        });
-    } else if (persisted.kind === "upload") {
-      void handleSelectUpload(
-        { id: persisted.id, name: persisted.name, sizeBytes: 0, addedAt: 0 },
-        true,
-      );
-    }
-  }, [
-    applyCompiledWsz,
-    handleSelectCuratedSkin,
-    handleSelectMuseumSkin,
-    handleSelectUpload,
+  const { skin, wszSkin, isLoadingSkin, browserProps, handleUploadWszFile } = useSkin(
     initialShared?.skin,
-  ]);
+    skinOpen,
+    setSkinOpen,
+    showToast,
+  );
 
   // Close help popover on click outside or Escape
   useEffect(() => {
@@ -719,30 +329,8 @@ export function App() {
     };
   }, [helpOpen]);
 
-  // Load initial podcast audio + check Gateway status
   useEffect(() => {
     let cancelled = false;
-    const meta = DEMO_CLIPS.find((c) => c.id === "podcast-mic") ?? null;
-    const loaded = dspEngine.loadDemoClip("podcast-mic");
-    setWaveformPeaks(loaded.peaks);
-    setDurationSec(loaded.duration);
-    setFaultPins(analyzeAudioBufferFaults(loaded.buffer, meta));
-    setLiveNodeCount(dspEngine.getInstantiatedNodeCount());
-
-    if (meta?.audioUrl) {
-      void dspEngine.loadDemoClipFromUrl("podcast-mic", meta.audioUrl).then((real) => {
-        if (cancelled || !real) return;
-        setWaveformPeaks(real.peaks);
-        setDurationSec(real.duration);
-        setFaultPins(analyzeAudioBufferFaults(real.buffer, meta));
-        setLiveNodeCount(dspEngine.getInstantiatedNodeCount());
-      });
-    }
-
-    if (initialShared) {
-      showToast("Loaded shared Racksmith link — hit Play to audition");
-    }
-
     fetch("/api/rack/status")
       .then((r) => (r.ok ? r.json() : null))
       .then((data: { mode?: "gateway" | "demo"; model?: string } | null) => {
@@ -757,68 +345,34 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [initialShared, showToast]);
+  }, []);
 
-  // Refresh live direction-aware proof readout (restoration racks)
+  // The proof readout is a measurement, not the predicted transfer curve in the plot.
   useEffect(() => {
-    if (isCreativeRack) return;
-    const computeProof = () => {
-      const tel = dspEngine.getTelemetry();
-      const pin = faultPins[0];
-      const label = pin?.shortLabel ?? "60Hz HUM";
-      const hz = pin?.hz ?? 60;
-      const transfer = rawBypass ? 0 : evaluateCompiledTransferCurveDb(hz, compiledGraph);
-      const ev = pin
-        ? evaluateFaultPinStatus(pin, transfer, rawBypass)
-        : { status: "unresolved" as FaultEvaluationStatus };
-
-      if (tel.isPlaying) {
-        if (rawBypass) {
-          const base = Math.round(hz <= 90 ? tel.preHumDb : tel.preMudDb);
-          setProof({
-            primaryLabel: label,
-            beforeDb: base,
-            afterDb: base,
-            primaryStatus: "unresolved",
-            clarityDeltaDb: 0,
-          });
-          return;
-        }
-        const preBase = Math.round(hz <= 90 ? tel.preHumDb : tel.preMudDb);
-        const afterDb =
-          hz <= 90
-            ? Math.round(tel.postHumDb)
-            : Math.round(Math.max(-68, Math.min(-4, preBase + transfer)));
-        const status =
-          hz <= 90 && pin
-            ? evaluateFaultPinStatus(pin, tel.postHumDb - tel.preHumDb, false).status
-            : ev.status;
-        setProof({
-          primaryLabel: label,
-          beforeDb: preBase,
-          afterDb,
-          primaryStatus: status,
-          clarityDeltaDb: Number((tel.postClarityDb - tel.preClarityDb).toFixed(1)),
-        });
-      } else {
-        const baseline = hz <= 90 ? -17 : hz <= 250 ? -18 : -16;
-        const clarity = rawBypass
-          ? 0
-          : evaluateCompiledTransferCurveDb(2600, compiledGraph) -
-            evaluateCompiledTransferCurveDb(180, compiledGraph);
-        setProof({
-          primaryLabel: label,
-          beforeDb: baseline,
-          afterDb: Math.round(Math.max(-66, Math.min(-4, baseline + transfer))),
-          primaryStatus: ev.status,
-          clarityDeltaDb: Number(clarity.toFixed(1)),
-        });
+    const pin = faultPins[0];
+    if (!pin || isCreativeRack || rawBypass || !isPlaying) {
+      setProof(null);
+      return;
+    }
+    const refresh = () => {
+      const levels = dspEngine.getPinLevels(pin.hz);
+      if (!levels) {
+        setProof(null);
+        return;
       }
+      const metrics = dspEngine.getTelemetry();
+      setProof({
+        primaryLabel: pin.shortLabel,
+        beforeDb: Math.round(levels.beforeDb),
+        afterDb: Math.round(levels.afterDb),
+        primaryStatus: evaluateFaultPinStatus(pin, levels.afterDb - levels.beforeDb, false).status,
+        clarityDeltaDb: Number((metrics.postClarityDb - metrics.preClarityDb).toFixed(1)),
+      });
     };
-    computeProof();
-    const id = window.setInterval(computeProof, 180);
-    return () => window.clearInterval(id);
-  }, [compiledGraph, faultPins, rawBypass, isCreativeRack]);
+    refresh();
+    const timer = window.setInterval(refresh, 180);
+    return () => window.clearInterval(timer);
+  }, [isCreativeRack, isPlaying, rawBypass, faultPins]);
 
   // Synchronized Podcast Mic demo reveal: starts RAW -> engages PROCESSED right at 6.35s
   useEffect(() => {
@@ -835,7 +389,7 @@ export function App() {
         setDemoRevealSecLeft(null);
         setRawBypass(false);
         dspEngine.setBypass(false);
-        showToast("Rack engaged — press [B] anytime to compare Raw vs Processed");
+        showToast("Rack engaged. Press [B] anytime to compare Raw vs Processed");
       } else {
         setDemoRevealSecLeft(remaining);
       }
@@ -850,7 +404,35 @@ export function App() {
     dspEngine.setBypass(false);
   }, []);
 
+  const handleCompare = useCallback(
+    async (id: string) => {
+      if (dspEngine.getComparison()?.stageId === id) {
+        dspEngine.endComparison();
+        return;
+      }
+      handleEngageNow();
+      setHasPlayedDemo(true);
+      if (!dspEngine.getIsPlaying()) {
+        await dspEngine.play();
+      }
+      await dspEngine.compareWithout(id);
+    },
+    [handleEngageNow],
+  );
+
+  const handleStageToggle = useCallback(
+    (id: string, binding: string | null, bypassed: boolean) => {
+      dspEngine.endComparison();
+      setHasPlayedDemo(true);
+      if (rawBypass) handleEngageNow();
+      const key = binding ?? `$bypass_${id}`;
+      if (!binding) setStateOverrides((prev) => ({ ...prev, [key]: bypassed }));
+    },
+    [handleEngageNow, rawBypass],
+  );
+
   const handleTogglePlay = useCallback(async () => {
+    if (!durationSec || reattach || loadingClipId) return;
     if (!isPlaying && !hasPlayedDemo && activeClipId === "podcast-mic" && !isCreativeRack) {
       setHasPlayedDemo(true);
       setRawBypass(true);
@@ -858,14 +440,22 @@ export function App() {
       dspEngine.seek(0);
       autoEngageAtSecRef.current = 6.35;
       setDemoRevealSecLeft(6.35);
-      showToast("Playing raw mic — studio rack engages at 6.4s (press [B] anytime)");
+      showToast("Playing raw mic. Studio rack engages at 6.4s (press [B] anytime)");
     } else {
       setHasPlayedDemo(true);
     }
-    const playing = await dspEngine.togglePlay();
-    setIsPlaying(playing);
+    await dspEngine.togglePlay();
     setLiveNodeCount(dspEngine.getInstantiatedNodeCount());
-  }, [activeClipId, hasPlayedDemo, isCreativeRack, isPlaying, showToast]);
+  }, [
+    activeClipId,
+    durationSec,
+    reattach,
+    loadingClipId,
+    hasPlayedDemo,
+    isCreativeRack,
+    isPlaying,
+    showToast,
+  ]);
 
   const handleToggleBypass = useCallback(() => {
     autoEngageAtSecRef.current = null;
@@ -877,169 +467,120 @@ export function App() {
     });
   }, []);
 
-  const handleSelectDemoClip = useCallback((clipId: DemoClipId) => {
-    autoEngageAtSecRef.current = null;
-    const meta = DEMO_CLIPS.find((c) => c.id === clipId) ?? null;
-    const loaded = dspEngine.loadDemoClip(clipId);
-    setActiveClipId(clipId);
-    setCustomClipName(null);
-    setWaveformPeaks(loaded.peaks);
-    setDurationSec(loaded.duration);
-    setFaultPins(analyzeAudioBufferFaults(loaded.buffer, meta));
-    setPatchMarkers([]);
-    setLiveNodeCount(dspEngine.getInstantiatedNodeCount());
+  const stopRequest = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setIsStreaming(false);
+    setStreamPhase("idle");
+  }, []);
+  useEffect(() => () => abortRef.current?.abort(), []);
 
-    if (meta?.audioUrl) {
-      void dspEngine.loadDemoClipFromUrl(clipId, meta.audioUrl).then((real) => {
-        if (!real) return;
-        setWaveformPeaks(real.peaks);
-        setDurationSec(real.duration);
-        setFaultPins(analyzeAudioBufferFaults(real.buffer, meta));
-      });
-    }
+  const snapshot = useCallback(
+    (): RackSnapshot => ({
+      program: programRef.current,
+      state: { ...liveStateRef.current },
+      raw: rawBypass && autoEngageAtSecRef.current === null,
+      loop: looping,
+      generated: generatedGrooveMeta,
+      source: {
+        clipId: take.clipId,
+        name: take.name,
+        score: take.score,
+        buffer: take.clipId === "custom" && !reattach ? dspEngine.getCurrentBuffer() : null,
+      },
+    }),
+    [take, looping, rawBypass, generatedGrooveMeta, reattach],
+  );
+  const remember = useCallback((snap: RackSnapshot) => {
+    setRackHistory((list) => [...list.slice(-9), snap]);
   }, []);
 
-  const handleLoadAudioBlob = useCallback(
-    async (blob: Blob, name: string, autoPlay = false) => {
-      try {
-        const loaded = await dspEngine.loadAudioBlob(blob, name);
-        const detected = analyzeAudioBufferFaults(loaded.buffer, null);
-        autoEngageAtSecRef.current = null;
-        setHasPlayedDemo(true);
-        setActiveClipId("custom");
-        setCustomClipName(loaded.name);
-        setWaveformPeaks(loaded.peaks);
-        setDurationSec(loaded.duration);
-        setFaultPins(detected);
-        setPatchMarkers([]);
-        setRawBypass(false);
-        dspEngine.setBypass(false);
-        if (autoPlay) {
-          await dspEngine.play();
-          setIsPlaying(dspEngine.getIsPlaying());
-        }
-        setLiveNodeCount(dspEngine.getInstantiatedNodeCount());
-        showToast(
-          loaded.trimmed
-            ? `Loaded first 5:00 of "${loaded.name}" (5 min max) · Scanned ${detected.map((p) => p.shortLabel).join(", ")}`
-            : `Loaded "${loaded.name}" · Scanned ${detected.map((p) => p.shortLabel).join(", ")}`,
-        );
-      } catch (err) {
-        showToast(
-          err instanceof Error ? `Audio decode failed: ${err.message}` : "Unsupported audio format",
-        );
+  const install = useCallback(
+    (next: string, state?: Record<string, unknown>) => {
+      setRackSessionKey((k) => k + 1);
+      setStateOverrides(state);
+      setProgram(next);
+      setLiveStreamSnippet("");
+      setPatchedIds(new Set());
+      setLastPatchLineCount(0);
+      setPatchMarkers([]);
+      setHasPlayedDemo(true);
+      if (autoEngageAtSecRef.current !== null) {
+        handleEngageNow();
+        setStatusToast(null);
       }
     },
-    [showToast],
+    [handleEngageNow],
   );
 
-  // 1-Click Mic Record (up to 3 min, auto-pauses playback for zero feedback!)
-  const stopMicRecording = useCallback(() => {
-    if (micTimerRef.current !== null) {
-      window.clearInterval(micTimerRef.current);
-      micTimerRef.current = null;
-    }
-    if (recorderRef.current && recorderRef.current.state !== "inactive") {
-      recorderRef.current.stop();
-    }
-  }, []);
-
-  const handleToggleMicRecord = useCallback(async () => {
-    if (isRecordingMic) {
-      stopMicRecording();
-      return;
-    }
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      showToast("Mic recording unavailable in this browser — use Load Audio instead");
-      return;
-    }
-
-    try {
-      // Pause playback before opening mic so speaker output never feeds back
-      if (dspEngine.getIsPlaying()) {
-        dspEngine.pause();
-        setIsPlaying(false);
+  const changeTake = useCallback(
+    async (next: TakeSource, play = false, keepPosition = false) => {
+      stopRequest();
+      const prior = snapshot();
+      const score = next.score ?? songDemoSpec(next.clipId) ?? null;
+      const target = programForTake(prior.program, prior.state, score, next.clipId);
+      const checked = validateProgram(target.program);
+      if (!checked.ok) {
+        showToast(checked.error ?? "Unable to select that source.");
+        return;
       }
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const chunks: Blob[] = [];
-      const recorder = new MediaRecorder(stream);
-      recorderRef.current = recorder;
+      if (next.clipId === "generated" && !score) {
+        showToast("Choose a song or reference first.");
+        return;
+      }
+      await select(
+        { ...next, score },
+        {
+          play,
+          keepPositionFrom: keepPosition ? prior.source.score : undefined,
+          loop: keepPosition || (reattach && next.clipId === "custom") ? prior.loop : undefined,
+          onCommit: () => {
+            remember(prior);
+            if (next.clipId === "generated") setGeneratedGrooveMeta(score);
+            install(target.program, target.state ? liveStateRef.current : undefined);
+            if (play) handleEngageNow();
+          },
+        },
+      );
+    },
+    [snapshot, remember, select, install, stopRequest, showToast, handleEngageNow, reattach],
+  );
 
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) chunks.push(ev.data);
-      };
-      recorder.onstop = () => {
-        for (const t of stream.getTracks()) t.stop();
-        setIsRecordingMic(false);
-        setMicElapsedSec(0);
-        if (chunks.length > 0) {
-          const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
-          void handleLoadAudioBlob(blob, "My Mic Take", true);
-        }
-      };
-
-      const started = performance.now();
-      setIsRecordingMic(true);
-      setMicElapsedSec(0);
-      recorder.start();
-      showToast("Recording mic (3:00 max) — click Stop anytime");
-
-      micTimerRef.current = window.setInterval(() => {
-        const sec = (performance.now() - started) / 1000;
-        setMicElapsedSec(sec);
-        if (sec >= MAX_MIC_SEC) stopMicRecording();
-      }, 100);
-    } catch {
-      setIsRecordingMic(false);
-      showToast("Mic access denied — allow microphone permission or drop an audio file");
-    }
-  }, [handleLoadAudioBlob, isRecordingMic, showToast, stopMicRecording]);
-
-  useEffect(() => () => stopMicRecording(), [stopMicRecording]);
-
-  // Swap generated OpenUI Groove(...) into WebAudio once streaming finishes
-  useEffect(() => {
-    if (isStreaming) return;
-    const src = compiledGraph.source;
-    if (!src || lastAppliedGrooveSigRef.current === src.signature) return;
-
-    lastAppliedGrooveSigRef.current = src.signature;
-    autoEngageAtSecRef.current = null;
-    setHasPlayedDemo(true);
-    const loaded = dspEngine.loadGeneratedGroove(src, false);
-    setActiveClipId("generated");
-    setGeneratedGrooveMeta(src);
-    setCustomClipName(null);
-    setWaveformPeaks(loaded.peaks);
-    setDurationSec(loaded.duration);
-    setFaultPins([]);
-    setPatchMarkers([]);
-    setRawBypass(false);
-    dspEngine.setBypass(false);
-    void dspEngine.play().then(() => {
-      setIsPlaying(dspEngine.getIsPlaying());
-      setLiveNodeCount(dspEngine.getInstantiatedNodeCount());
-    });
-    showToast(`New beat live: “${src.title}” (${src.bpm} BPM ${src.instrument})`);
-  }, [compiledGraph.source, isStreaming, showToast]);
-
-  const handleSelectGeneratedGroove = useCallback(() => {
-    if (!generatedGrooveMeta) return;
-    autoEngageAtSecRef.current = null;
-    const loaded = dspEngine.loadGeneratedGroove(generatedGrooveMeta, false);
-    setActiveClipId("generated");
-    setCustomClipName(null);
-    setWaveformPeaks(loaded.peaks);
-    setDurationSec(loaded.duration);
-    setFaultPins([]);
-    setPatchMarkers([]);
-  }, [generatedGrooveMeta]);
+  const handleLoadAudioBlob = useCallback(
+    (file: Blob, name: string, play = false) => changeTake({ clipId: "custom", name, file }, play),
+    [changeTake],
+  );
+  const {
+    toggle: handleToggleMicRecord,
+    status: micStatus,
+    elapsed: micElapsedSec,
+  } = useRecorder((blob) => void handleLoadAudioBlob(blob, "My Mic Take", true), showToast);
+  const isRecordingMic = micStatus !== "idle";
+  const pending = !!loadingClipId || isStreaming || isRecordingMic;
+  const handleSelectDemoClip = (clipId: DemoClipId) => {
+    if (isRecordingMic) return;
+    void changeTake({ clipId });
+  };
+  const handleSelectGeneratedGroove = () => {
+    if (!generatedGrooveMeta || isRecordingMic) return;
+    void changeTake({ clipId: "generated", score: generatedGrooveMeta });
+  };
+  const loadFile = useCallback(
+    (file: File) => {
+      if (isRecordingMic || songbookOpen) return;
+      if (/\.(mid|midi)$/i.test(file.name)) {
+        setReferenceFile(file);
+        setSongbookOpen(true);
+      } else void handleLoadAudioBlob(file, file.name);
+    },
+    [handleLoadAudioBlob, isRecordingMic, songbookOpen],
+  );
 
   const handleExportWav = useCallback(async () => {
-    if (isExporting) return;
+    if (isExporting || pending || reattach || !durationSec) return;
     setIsExporting(true);
     try {
-      const blob = await dspEngine.exportProcessedWav();
+      const blob = await dspEngine.exportProcessedWav({ includeTail });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       const slug =
@@ -1057,13 +598,24 @@ export function App() {
       a.click();
       a.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      showToast("Exported 16-bit processed WAV");
+      showToast(`Exported 16-bit ${rawBypass ? "raw" : "processed"} WAV`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : "WAV export failed");
     } finally {
       setIsExporting(false);
     }
-  }, [activeClipId, customClipName, generatedGrooveMeta, isExporting, rawBypass, showToast]);
+  }, [
+    activeClipId,
+    customClipName,
+    generatedGrooveMeta,
+    isExporting,
+    rawBypass,
+    showToast,
+    includeTail,
+    pending,
+    reattach,
+    durationSec,
+  ]);
 
   const handleShareRack = useCallback(async () => {
     const shareSkin =
@@ -1072,125 +624,129 @@ export function App() {
         : !wszSkin
           ? skin
           : undefined;
-    const hash = encodeRackToHash(programRef.current, liveStateRef.current, shareSkin);
-    const shareUrl = `${window.location.origin}${window.location.pathname}${hash}`;
-    window.history.replaceState(null, "", hash);
+    if (pending) return;
+    const omittedSkin = !!wszSkin && !shareSkin;
+    const privateAudio = activeClipId === "custom";
     try {
-      await navigator.clipboard.writeText(shareUrl);
-      showToast("Shareable live rack link copied to clipboard");
-    } catch {
-      showToast("URL updated — copy from your address bar to share this rack");
+      const hash = encodeRackToHash(programRef.current, liveStateRef.current, shareSkin, {
+        clip: activeClipId,
+        loop: looping,
+        raw: rawBypass && autoEngageAtSecRef.current === null,
+        tail: includeTail,
+        omittedSkin,
+      });
+      const shareUrl = shareLink(
+        window.location.origin,
+        hash,
+        privateAudio
+          ? "Rack only"
+          : (take.score?.title ?? activeClipMeta?.shortName ?? parseResult?.root?.props.title),
+        take.score?.bpm,
+      );
+      window.history.replaceState(null, "", shareUrl);
+      updateShareMetadata(new URL(shareUrl));
+      const note =
+        (privateAudio ? " Rack only. Reattach local audio." : "") +
+        (omittedSkin ? " Private skin omitted." : "");
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        showToast(`Link copied.${note}`);
+      } catch {
+        showToast(`Copy the link from the address bar.${note}`);
+      }
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Could not create the share link.");
     }
-  }, [showToast, skin, wszSkin]);
+  }, [
+    pending,
+    take,
+    rawBypass,
+    looping,
+    activeClipId,
+    activeClipMeta,
+    parseResult,
+    showToast,
+    skin,
+    wszSkin,
+    includeTail,
+  ]);
 
-  const pushRackHistory = useCallback(() => {
-    const currentProg = programRef.current;
-    if (!currentProg.trim()) return;
-    const snap: RackSnapshot = {
-      program: currentProg,
-      state: { ...liveStateRef.current },
-      clipId: activeClipId,
-      customName: customClipName,
-      customBuffer: activeClipId === "custom" ? dspEngine.getCurrentBuffer() : null,
-      grooveMeta: generatedGrooveMeta,
-      faultPins: [...faultPinsRef.current],
-    };
-    setRackHistory((prev) => {
-      const top = prev[prev.length - 1];
-      if (top && top.program === snap.program && top.clipId === snap.clipId) return prev;
-      return [...prev.slice(-9), snap];
-    });
-  }, [activeClipId, customClipName, generatedGrooveMeta]);
-
-  /** Atomic Undo: restores OpenUI program, $state, AND exact audio source + fault pins! */
   const handleUndoRack = useCallback(() => {
     const list = rackHistoryRef.current;
-    const last = list[list.length - 1];
-    if (!last) return;
-
-    setRackHistory((prev) => prev.slice(0, -1));
-    abortRef.current?.abort();
-    autoEngageAtSecRef.current = null;
-    setIsStreaming(false);
-    setStreamPhase("idle");
-    setParseResult(null);
-    setCompiledGraph(EMPTY_COMPILED_GRAPH);
-    lastAppliedGrooveSigRef.current = last.grooveMeta?.signature ?? null;
-    setGeneratedGrooveMeta(last.grooveMeta);
-
-    // Restore audio source cleanly to match snapshot
-    if (last.clipId === "generated" && last.grooveMeta) {
-      const loaded = dspEngine.loadGeneratedGroove(last.grooveMeta, false);
-      setActiveClipId("generated");
-      setCustomClipName(null);
-      setWaveformPeaks(loaded.peaks);
-      setDurationSec(loaded.duration);
-      setFaultPins([]);
-    } else if (last.clipId === "custom" && last.customBuffer) {
-      const loaded = dspEngine.restoreAudioBuffer(last.customBuffer);
-      setActiveClipId("custom");
-      setCustomClipName(last.customName);
-      setWaveformPeaks(loaded.peaks);
-      setDurationSec(loaded.duration);
-      setFaultPins(last.faultPins);
-    } else {
-      const demoId: DemoClipId = DEMO_CLIPS.some((c) => c.id === last.clipId)
-        ? (last.clipId as DemoClipId)
-        : "podcast-mic";
-      const meta = DEMO_CLIPS.find((c) => c.id === demoId) ?? null;
-      const loaded = dspEngine.loadDemoClip(demoId);
-      setActiveClipId(demoId);
-      setCustomClipName(null);
-      setWaveformPeaks(loaded.peaks);
-      setDurationSec(loaded.duration);
-      setFaultPins(
-        last.faultPins.length > 0 ? last.faultPins : analyzeAudioBufferFaults(loaded.buffer, meta),
-      );
-    }
-
-    setRackSessionKey((k) => k + 1);
-    setPatchedIds(new Set());
-    setLastPatchLineCount(0);
-    setProgram(last.program);
-    setStateOverrides(Object.keys(last.state).length > 0 ? { ...last.state } : undefined);
-    showToast(
-      list.length > 1 ? `Undid change (${list.length - 1} left)` : "Restored previous rack",
-    );
-  }, [showToast]);
+    const last = list.at(-1);
+    if (!last || isRecordingMic) return;
+    stopRequest();
+    const restore = () => {
+      setRackHistory((list) => list.slice(0, -1));
+      install(last.program, last.state);
+      setGeneratedGrooveMeta(last.generated);
+      setRawBypass(last.raw);
+      dspEngine.setBypass(last.raw);
+      setLooping(last.loop);
+      showToast("Restored previous rack and audio.");
+    };
+    if (
+      last.source.clipId === take.clipId &&
+      last.source.score?.signature === take.score?.signature &&
+      (take.clipId !== "custom" || last.source.buffer === dspEngine.getCurrentBuffer())
+    ) {
+      cancel();
+      restore();
+    } else void select(last.source, { loop: last.loop, onCommit: restore });
+  }, [install, select, cancel, setLooping, stopRequest, take, showToast, isRecordingMic]);
 
   const handleResetBlank = useCallback(() => {
-    abortRef.current?.abort();
-    autoEngageAtSecRef.current = null;
-    setDemoRevealSecLeft(null);
+    if (isRecordingMic || (!take.duration && !reattach)) return;
+    stopRequest();
+    cancel();
     dspEngine.pause();
-    setIsPlaying(false);
-    pushRackHistory();
-    setIsStreaming(false);
-    setStreamPhase("idle");
-    setParseResult(null);
-    setCompiledGraph(EMPTY_COMPILED_GRAPH);
-    setRackSessionKey((k) => k + 1);
-    setStateOverrides(undefined);
-    setPatchedIds(new Set());
-    setLastPatchLineCount(0);
-    setPatchMarkers([]);
-    setProgram(CLEAN_SCRATCH_PROGRAM);
-    setRawBypass(false);
-    dspEngine.setBypass(false);
-    showToast("Clean rack ready — type any sound or beat below");
+    remember(snapshot());
+    install(
+      take.score ? withProgramScore(CLEAN_SCRATCH_PROGRAM, take.score) : CLEAN_SCRATCH_PROGRAM,
+    );
+    handleEngageNow();
+    showToast("Cleared the effects. Your audio is still loaded.");
     window.setTimeout(() => promptInputRef.current?.focus(), 40);
-  }, [pushRackHistory, showToast]);
+  }, [
+    snapshot,
+    remember,
+    take,
+    cancel,
+    install,
+    handleEngageNow,
+    showToast,
+    stopRequest,
+    isRecordingMic,
+    reattach,
+  ]);
 
   // Keyboard shortcuts: Space = Play, B = Bypass, I = Inspector, Cmd/Ctrl+Z = Undo
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
       if (
-        target &&
-        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
-      ) {
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.repeat ||
+        e.altKey ||
+        skinOpen ||
+        earbudsOpen ||
+        helpOpen ||
+        songbookOpen ||
+        isRecordingMic ||
+        document.querySelector('[aria-modal="true"], dialog[open]')
+      )
+        return;
+      if (e.key === "Escape") {
+        dspEngine.endComparison();
         return;
       }
+      const target = e.target instanceof Element ? e.target : null;
+      if (
+        target?.closest(
+          'input:not([type="checkbox"]):not([type="button"]), textarea, select, [contenteditable="true"], [role="textbox"], [role="dialog"]',
+        )
+      )
+        return;
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "z") {
         if (rackHistory.length > 0) {
           e.preventDefault();
@@ -1198,8 +754,17 @@ export function App() {
         }
         return;
       }
+      if (
+        e.metaKey ||
+        e.ctrlKey ||
+        target?.closest(
+          'button, a, input, summary, [data-effect-controls], [role="button"], [role="switch"], [role="slider"], [role="listbox"]',
+        )
+      )
+        return;
       if (e.code === "Space") {
         e.preventDefault();
+        if (reattach || loadingClipId) return;
         void handleTogglePlay();
       } else if (e.key === "b" || e.key === "B") {
         e.preventDefault();
@@ -1211,219 +776,185 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleToggleBypass, handleTogglePlay, handleUndoRack, rackHistory.length]);
+  }, [
+    handleToggleBypass,
+    handleTogglePlay,
+    handleUndoRack,
+    rackHistory.length,
+    skinOpen,
+    earbudsOpen,
+    helpOpen,
+    songbookOpen,
+    isRecordingMic,
+    reattach,
+    loadingClipId,
+  ]);
 
   const runRackRequest = useCallback(
-    async (opts: { prompt: string; mode?: "build" | "edit" | "auto"; editId?: EditPatchId }) => {
-      const trimmed = opts.prompt.trim();
-      if (!trimmed) return;
-
-      abortRef.current?.abort();
+    async (opts: {
+      prompt: string;
+      mode?: "build" | "edit" | "auto";
+      editId?: EditPatchId;
+      patch?: string;
+    }) => {
+      const text = opts.prompt.trim();
+      if (!text || isRecordingMic) return;
+      if (text.length > MAX_PROMPT_LENGTH) {
+        showToast(`Keep prompts under ${MAX_PROMPT_LENGTH} characters.`);
+        return;
+      }
+      dspEngine.endComparison();
+      stopRequest();
+      if (loadingClipId) cancel();
+      const loop = loopCommand(text);
+      if (loop !== undefined && !opts.editId && !opts.patch) {
+        const current = snapshot();
+        if (current.loop !== loop) {
+          remember(current);
+          setLooping(loop);
+        }
+        showToast(loop ? "Loop on." : "Loop off. Plays through once.");
+        return;
+      }
       const controller = new AbortController();
       abortRef.current = controller;
-
-      const baseProgram = programRef.current;
-      const effectiveMode =
-        opts.mode === "build" || opts.mode === "edit"
-          ? opts.mode
-          : classifyPromptMode(trimmed, baseProgram);
-      pushRackHistory();
-
-      const clipContext = activeClipMeta
-        ? `${activeClipMeta.name} (${activeClipMeta.issueTag})`
-        : activeClipId === "generated" && generatedGrooveMeta
-          ? `AI Groove: ${generatedGrooveMeta.title} (${generatedGrooveMeta.bpm} BPM)`
-          : `Custom audio: ${customClipName ?? "Uploaded track"}`;
-
+      const base = programRef.current;
+      const mode = opts.mode && opts.mode !== "auto" ? opts.mode : classifyPromptMode(text, base);
+      const previous = snapshot();
       setIsStreaming(true);
       setStreamPhase("thinking");
       setStreamElapsedMs(0);
       setLiveStreamSnippet("");
-      setActivePromptLabel(trimmed);
-      const startedAt = performance.now();
+      setActivePromptLabel(text);
+      const started = performance.now();
       const timer = window.setInterval(
-        () => setStreamElapsedMs(Math.round(performance.now() - startedAt)),
-        100,
+        () => setStreamElapsedMs(Math.round(performance.now() - started)),
+        120,
       );
-
-      let isEdit = effectiveMode === "edit" && baseProgram.trim().length > 0;
-      let streamedText = "";
-
-      const applyChunk = (acc: string, editFlag: boolean) => {
-        setStreamPhase("streaming");
-        setLiveStreamSnippet(acc);
-        if (editFlag) {
-          const nl = acc.lastIndexOf("\n");
-          const complete = nl >= 0 ? acc.slice(0, nl) : "";
-          if (complete.trim()) {
-            setProgram(mergeStatements(baseProgram, complete));
-            const ids = [
-              ...extractStatementIds(complete).filter((id) => id !== "root"),
-              ...extractModuleIdsFromSnippet(complete),
-            ];
-            if (ids.length > 0) {
-              setPatchedIds(new Set(ids));
-              setLastPatchLineCount(complete.split("\n").filter((l) => l.trim()).length);
-            }
-          }
-        } else if (acc.includes("Rack(")) {
-          setProgram(acc);
-        }
-      };
-
       try {
-        let res: Response | null = null;
-        try {
-          res = await fetch("/api/rack", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            signal: controller.signal,
-            body: JSON.stringify({
-              prompt: trimmed,
-              currentProgram: effectiveMode === "build" ? null : baseProgram,
-              clipContext,
-              mode: effectiveMode,
-              editId: opts.editId,
-            }),
-          });
-        } catch {
-          res = null;
-        }
-
-        if (res?.ok && res.body) {
-          const m = res.headers.get("X-Racksmith-Mode");
-          const model = res.headers.get("X-Racksmith-Model");
-          const editHdr = res.headers.get("X-Racksmith-Edit");
-          const fallbackHdr = res.headers.get("X-Racksmith-Fallback");
-          if (m === "gateway" || m === "demo") setStreamMode(m);
-          if (model) setActiveModel(model);
-          if (editHdr === "true" || editHdr === "false") isEdit = editHdr === "true";
-          if (fallbackHdr === "quota") {
-            showToast(
-              "Free AI daily limit hit — playing local studio arrangement (resets 00:00 UTC)",
-            );
-          } else if (fallbackHdr === "gateway-error") {
-            showToast("AI gateway busy — loaded local studio rack");
-          }
-
-          if (!isEdit) {
-            setStateOverrides(undefined);
-            setPatchedIds(new Set());
-            setLastPatchLineCount(0);
-          }
-
-          const reader = res.body.getReader();
-          const decoder = new TextDecoder();
-          let rawStreamed = "";
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            rawStreamed += decoder.decode(value, { stream: true });
-            const hasSearchSignal = rawStreamed.includes("// @racksmith:searching");
-            const cleanText = rawStreamed.replace(/^\/\/ @racksmith:[^\n]*\n?/gm, "");
-            streamedText = cleanText;
-            if (cleanText.trim().length > 0) {
-              applyChunk(cleanText, isEdit);
-            } else if (hasSearchSignal) {
-              setStreamPhase("searching");
-            }
-          }
-          rawStreamed += decoder.decode();
-          streamedText = rawStreamed.replace(/^\/\/ @racksmith:[^\n]*\n?/gm, "");
-        } else {
-          const fallback = resolveDemoOpenUIResponse({
-            prompt: trimmed,
-            currentProgram: baseProgram,
-            mode: effectiveMode,
-            editId: opts.editId,
-          });
-          isEdit = fallback.isEdit;
-          setStreamMode("demo");
-          if (!isEdit) {
-            setStateOverrides(undefined);
-            setPatchedIds(new Set());
-            setLastPatchLineCount(0);
-          }
-          for (const line of fallback.code.split("\n")) {
+        const result = await requestRack({
+          prompt: text,
+          mode,
+          currentProgram: base,
+          editId: opts.editId,
+          patch: opts.patch,
+          signal: controller.signal,
+          liveState: liveStateRef.current,
+          clipContext: take.score
+            ? `${take.score.title} (${take.score.bpm} BPM)`
+            : (activeClipMeta?.name ?? "Local audio"),
+          onProgress: (phase, partial) => {
             if (controller.signal.aborted) return;
-            streamedText += streamedText ? `\n${line}` : line;
-            applyChunk(streamedText, isEdit);
-            await new Promise((r) => setTimeout(r, 12));
-          }
-        }
-
+            setStreamPhase(phase);
+            setLiveStreamSnippet(partial);
+          },
+        });
         if (controller.signal.aborted) return;
-
-        // Guard: never wipe the active rack if upstream returned an empty or invalid stream!
-        if (!streamedText.trim()) {
-          setProgram(baseProgram);
-          showToast("Model returned an empty response — kept your current rack intact");
+        let next = result.program;
+        const score = readProgramScore(next)?.score;
+        if (!score && take.score) next = withProgramScore(next, take.score);
+        if (score && mode === "arrange") next = withProgramScore(next, score);
+        const passage = mode === "arrange" && wantsPassage(text);
+        const audition = passage && /\b(?:play|hear|listen|loop|repeat|start)\b/i.test(text);
+        if (passage && score && score.signature === previous.source.score?.signature) {
+          const repeat = requestedLoop(text);
+          if (repeat !== undefined && previous.loop !== repeat) {
+            remember(previous);
+            setLooping(repeat);
+          }
+          if (audition) {
+            dspEngine.seek(0);
+            if (!dspEngine.getIsPlaying()) await dspEngine.play();
+          }
+          showToast(`${score.title} · ${score.bpm} BPM`);
           return;
         }
-
-        if (isEdit) {
-          const merged = mergeStatements(baseProgram, streamedText);
-          setProgram(merged);
-          const touched = [
-            ...extractStatementIds(streamedText).filter((id) => id !== "root"),
-            ...extractModuleIdsFromSnippet(streamedText),
-          ];
-          setPatchedIds(new Set(touched));
-          setLastPatchLineCount(streamedText.split("\n").filter((l) => l.trim()).length);
-          setPatchGeneration((g) => g + 1);
-          patchCounterRef.current += 1;
-
-          // Apply literal numeric/boolean $var updates directly via registered live setters (no __patchRev pollution)
-          for (const [k, v] of Object.entries(extractPatchedStateLiterals(streamedText))) {
-            if (typeof v === "number") varSettersRef.current.get(k)?.(v);
+        const commit = () => {
+          if (controller.signal.aborted) return;
+          remember({ ...previous, state: { ...liveStateRef.current } });
+          const values = result.isEdit ? { ...liveStateRef.current, ...result.changes } : undefined;
+          install(next, values);
+          if (result.isEdit) {
+            const touched = [
+              ...extractStatementIds(result.code).filter((id) => id !== "root"),
+              ...extractModuleIdsFromSnippet(result.code),
+            ];
+            setPatchedIds(new Set(touched));
+            setLastPatchLineCount(result.code.split("\n").filter((l) => l.trim()).length);
+            setPatchGeneration((g) => g + 1);
+            const index = ++patchCounterRef.current;
+            if (dspEngine.getIsPlaying())
+              setPatchMarkers([{ pct: dspEngine.getTelemetry().progress * 100, index }]);
           }
-          if (dspEngine.getIsPlaying()) {
-            setPatchMarkers((prev) => [
-              ...prev.slice(-6),
-              { pct: dspEngine.getTelemetry().progress * 100, index: patchCounterRef.current },
-            ]);
-          }
-        } else {
-          setRackSessionKey((k) => k + 1);
-          setProgram(streamedText);
-          setPatchedIds(new Set());
-          setLastPatchLineCount(0);
-        }
-
-        if (rawBypass) {
-          setRawBypass(false);
-          dspEngine.setBypass(false);
-        }
-      } catch (err) {
-        if ((err as Error).name !== "AbortError") {
-          setProgram(baseProgram);
-          showToast(
-            err instanceof Error ? err.message : "Failed to stream rack — kept current setup",
+          if (score && mode !== "edit") setGeneratedGrooveMeta(score);
+          setStreamMode(result.gateway ? "gateway" : "demo");
+          if (result.model) setActiveModel(result.model);
+          handleEngageNow();
+          if (result.kind === "sketch")
+            showToast(
+              "Original local sketch · " +
+                score?.title +
+                (result.fallback ? " · model unavailable" : ""),
+            );
+          else if (score && mode !== "edit")
+            showToast(
+              (result.kind === "catalog" ? "Songbook · " : "") +
+                score.title +
+                " · " +
+                score.bpm +
+                " BPM · " +
+                score.instrument,
+            );
+          else if (result.fallback)
+            showToast("Applied a local rack while the model was unavailable.");
+        };
+        if (score && mode !== "edit") {
+          const edit = mode === "arrange";
+          await select(
+            { clipId: "generated", score },
+            {
+              play: !edit || audition,
+              keepPositionFrom: edit && !passage ? previous.source.score : undefined,
+              loop: edit ? (requestedLoop(text) ?? previous.loop) : undefined,
+              onCommit: commit,
+            },
           );
+        } else commit();
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          showToast(error instanceof Error ? error.message : "Kept your current rack.");
+          if (!opts.editId && !opts.patch) setPromptInput((current) => current || text);
         }
       } finally {
         window.clearInterval(timer);
-        if (!controller.signal.aborted) {
-          setStreamElapsedMs(Math.round(performance.now() - startedAt));
-          setStreamPhase("idle");
+        if (abortRef.current === controller) {
+          abortRef.current = null;
+          setStreamElapsedMs(Math.round(performance.now() - started));
           setIsStreaming(false);
+          setStreamPhase("idle");
         }
       }
     },
     [
-      activeClipId,
       activeClipMeta,
-      customClipName,
-      generatedGrooveMeta,
-      pushRackHistory,
-      rawBypass,
+      take,
+      snapshot,
+      remember,
+      install,
+      select,
+      handleEngageNow,
       showToast,
+      stopRequest,
+      cancel,
+      loadingClipId,
+      isRecordingMic,
+      setLooping,
     ],
   );
 
   const handlePromptSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!promptInput.trim() || isStreaming) return;
+    if (!promptInput.trim() || pending) return;
     const text = promptInput.trim();
     setPromptInput("");
     void runRackRequest({ prompt: text, mode: "auto" });
@@ -1431,13 +962,23 @@ export function App() {
 
   const handleFixFault = useCallback(
     (pin: AudioFaultPin) => {
-      if (!isStreaming) void runRackRequest({ prompt: pin.patchPrompt, mode: "edit" });
+      if (!pending)
+        void runRackRequest({
+          prompt: pin.patchPrompt,
+          mode: "edit",
+          patch: buildFaultPinPatch(programRef.current, pin),
+        });
     },
-    [isStreaming, runRackRequest],
+    [pending, runRackRequest],
   );
+
+  const handleSeek = useCallback((sec: number) => {
+    dspEngine.seek(sec);
+  }, []);
 
   const handleLiveGraphChange = useCallback(
     (nextState: Record<string, unknown>, nextGraph: CompiledGraphSpec, nextNodes: number) => {
+      liveStateRef.current = nextState;
       setLiveState(nextState);
       setCompiledGraph(nextGraph);
       setLiveNodeCount(nextNodes);
@@ -1456,6 +997,10 @@ export function App() {
       patchGeneration,
       declaredDefaults,
       rawBypass,
+      comparison,
+      canCompare: !pending && !reattach && durationSec > 0,
+      onCompare: handleCompare,
+      onStageToggle: handleStageToggle,
       isPlaying,
       isStreaming,
       compiledGraph,
@@ -1470,10 +1015,16 @@ export function App() {
     }),
     [
       activeCanvasPalette,
+      pending,
+      reattach,
+      durationSec,
       activeStageId,
       compiledGraph,
+      comparison,
       declaredDefaults,
       demoRevealSecLeft,
+      handleCompare,
+      handleStageToggle,
       handleEngageNow,
       isPlaying,
       isStreaming,
@@ -1505,7 +1056,7 @@ export function App() {
       if (lower.endsWith(".wsz") || lower.endsWith(".zip")) {
         void handleUploadWszFile(f);
       } else {
-        void handleLoadAudioBlob(f, f.name);
+        loadFile(f);
       }
     };
     window.addEventListener("dragover", onDragOver);
@@ -1516,17 +1067,18 @@ export function App() {
       window.removeEventListener("dragleave", onDragLeave);
       window.removeEventListener("drop", onDrop);
     };
-  }, [handleLoadAudioBlob, handleUploadWszFile]);
+  }, [loadFile, handleUploadWszFile]);
 
-  const activeClipLabel = activeClipMeta
-    ? `${activeClipMeta.shortName} · ${activeClipMeta.issueTag}`
-    : activeClipId === "generated" && generatedGrooveMeta
-      ? `${generatedGrooveMeta.title} · ${generatedGrooveMeta.bpm} BPM`
-      : (customClipName ?? "Custom Audio");
+  const activeClipLabel = reattach
+    ? "Rack only · Attach your own audio"
+    : activeClipMeta
+      ? `${activeClipMeta.shortName} · ${activeClipMeta.issueTag}`
+      : activeClipId === "generated" && generatedGrooveMeta
+        ? `${generatedGrooveMeta.title} · ${generatedGrooveMeta.bpm} BPM`
+        : (customClipName ?? "Custom Audio");
 
   const isLightSkin = activeCanvasPalette.isLight;
-  const activeSkinMeta = SKIN_BY_ID[skin];
-  const activeSkinButtonLabel = wszSkin ? wszSkin.shortLabel : activeSkinMeta.shortLabel;
+  const isBurnChatSkin = !wszSkin && skin === "burn-the-chat";
 
   return (
     <div
@@ -1538,7 +1090,7 @@ export function App() {
           <div className="rack-faceplate flex flex-col items-center gap-2 border-2 border-dashed border-amber-400/80 px-10 py-8 shadow-2xl">
             <Upload className="h-9 w-9 text-amber-400" />
             <p className="font-display hw-text-primary text-base font-bold">
-              Drop Audio (WAV / MP3 / M4A) or Winamp Skin (.wsz) onto Racksmith
+              Drop audio, MIDI or a Winamp skin onto RackSmith
             </p>
           </div>
         </div>
@@ -1547,38 +1099,36 @@ export function App() {
       <input
         ref={fileInputRef}
         type="file"
-        accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac"
+        accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac,.mid,.midi"
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0];
-          if (f) void handleLoadAudioBlob(f, f.name);
+          if (f) loadFile(f);
           e.target.value = "";
         }}
       />
 
-      {/* Clean 44px Studio Header — ONE telemetry badge, Skin switcher, zero duplication */}
-      <header className="studio-header relative z-50 flex h-[44px] shrink-0 items-center justify-between gap-2 border-b px-3 sm:px-4">
+      <header className="studio-header relative z-50 flex h-[44px] shrink-0 items-center justify-between gap-2 border-b px-2 sm:px-4">
         <div className="flex min-w-0 items-center gap-2">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-amber-500/45 bg-amber-500/14">
-            <AudioWaveform className="h-4 w-4 text-amber-500" />
-          </div>
-          <h1 className="flex items-center">
-            <WszBitmapText
-              text="RACKSMITH"
-              textSheetUrl={wszSkin?.sprites.textSheetUrl}
-              textSheetWidth={wszSkin?.sprites.textSheetWidth}
-              textSheetHeight={wszSkin?.sprites.textSheetHeight}
-              scale={2}
-              fallbackClassName="font-display hw-text-primary text-[14px] font-bold tracking-[0.12em] uppercase"
+          <h1 className="w-[158px] min-w-0">
+            <img
+              src="/art/racksmith.svg"
+              alt="RackSmith"
+              width="900"
+              height="196"
+              fetchPriority="high"
+              className="block h-auto w-full"
             />
           </h1>
           <span
-            className={`font-mono-tech hidden items-center gap-1.5 rounded border px-2 py-0.5 text-[9px] font-semibold tracking-wider uppercase sm:flex ${
-              openuiErrors.length === 0
-                ? isLightSkin
-                  ? "border-emerald-600/35 bg-emerald-600/10 text-emerald-800"
-                  : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                : "border-red-500/40 bg-red-500/15 text-red-400"
+            className={`font-mono-tech hidden shrink-0 items-center gap-1.5 rounded border px-2 py-0.5 text-[9px] font-semibold tracking-wider uppercase md:flex ${
+              isBurnChatSkin
+                ? "border-[1.5px] border-[#140d0a] bg-[#fff3e1] text-[#140d0a] shadow-[2px_2px_0_#140d0a]"
+                : openuiErrors.length === 0
+                  ? isLightSkin
+                    ? "border-emerald-600/35 bg-emerald-600/10 text-emerald-800"
+                    : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                  : "border-red-500/40 bg-red-500/15 text-red-400"
             }`}
           >
             <span
@@ -1610,6 +1160,16 @@ export function App() {
                 {creativeSummary.fxTag}
               </span>
             </>
+          ) : !proof ? (
+            <span className="hw-text-muted uppercase">
+              {faultPins.length
+                ? isPlaying
+                  ? "Measuring input…"
+                  : `Play to measure ${faultPins[0]?.shortLabel}`
+                : take.score
+                  ? `${take.score.bpm} BPM · ${take.score.meter} · ${take.score.instrument}`
+                  : "No repair suggested"}
+            </span>
           ) : (
             <>
               <span className="hw-text-muted uppercase">{proof.primaryLabel}</span>
@@ -1649,31 +1209,18 @@ export function App() {
           )}
         </div>
 
-        {/* Right Actions: Earbuds 3D + Skin Switcher + Share + Shortcuts (?) + Inspector [I] */}
-        <div className="relative flex shrink-0 items-center gap-1.5">
+        <div className="relative flex shrink-0 items-center gap-1 sm:gap-1.5">
           <button
             type="button"
-            onClick={() => {
-              setEarbudsOpen(true);
-              setSkinOpen(false);
-              setHelpOpen(false);
-            }}
-            aria-label="Best experienced with earbuds"
-            title="Best with earbuds & headphones"
-            className="hw-button font-mono-tech flex cursor-pointer items-center gap-1.5 border px-2 py-1 text-[9.5px] font-semibold tracking-wider uppercase"
-          >
-            <Headphones className="h-3 w-3 text-emerald-500" />
-            <span className="hidden md:inline">EARBUDS</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
+            onClick={(event) => {
+              event.currentTarget.focus({ preventScroll: true });
               setSkinOpen(true);
               setHelpOpen(false);
             }}
-            aria-label="Browse hardware and Winamp skins"
-            title="Switch hardware skin or browse 80,000+ Winamp (.wsz) skins"
+            aria-label="Themes"
+            aria-haspopup="dialog"
+            aria-expanded={skinOpen}
+            title="Switch hardware themes or browse Winamp skins"
             className={`hw-button font-mono-tech flex cursor-pointer items-center gap-1.5 border px-2 py-1 text-[9.5px] font-semibold tracking-wider uppercase ${
               skinOpen || wszSkin ? "border-amber-400" : ""
             }`}
@@ -1693,13 +1240,15 @@ export function App() {
             ) : (
               <Palette className="h-3 w-3 text-amber-500" />
             )}
-            <span className="hidden max-w-[116px] truncate sm:inline">{activeSkinButtonLabel}</span>
+            <span>Themes</span>
           </button>
 
           <button
             type="button"
+            disabled={pending || isLoadingSkin}
             onClick={() => void handleShareRack()}
             className="hw-button font-mono-tech flex cursor-pointer items-center gap-1 border px-2 py-1 text-[9.5px] font-semibold tracking-wider uppercase hover:border-amber-400/60"
+            aria-label="Share"
             title="Copy shareable link with this exact live rack & knob settings"
           >
             <Share2 className="h-3 w-3 text-amber-500" />
@@ -1728,18 +1277,23 @@ export function App() {
                 </p>
                 <ul className="hw-text-secondary space-y-1.5 text-[10px]">
                   <li>
-                    <span className="font-semibold text-amber-500">Space</span> — Play / Pause loop
+                    <span className="font-semibold text-amber-500">Space</span> · Play / Pause loop
                   </li>
                   <li>
-                    <span className="font-semibold text-emerald-500">B</span> — Compare Raw vs.
+                    <span className="font-semibold text-emerald-500">B</span> · Compare Raw vs.
                     Processed
                   </li>
                   <li>
-                    <span className="font-semibold text-cyan-500">I</span> — Toggle OpenUI Compiler
+                    <span className="font-semibold text-amber-500">A/B</span> · Hear the mix without
+                    one effect at matched loudness. Press again or Esc to return. Use On/Off to keep
+                    a change.
+                  </li>
+                  <li>
+                    <span className="font-semibold text-cyan-500">I</span> · Toggle OpenUI Compiler
                     code
                   </li>
                   <li>
-                    <span className="font-semibold text-amber-500">⌘Z</span> — Undo rack &amp; audio
+                    <span className="font-semibold text-amber-500">⌘Z</span> · Undo rack &amp; audio
                     change
                   </li>
                   <li className="hw-text-muted pt-1">
@@ -1757,6 +1311,7 @@ export function App() {
             className={`hw-button font-mono-tech flex cursor-pointer items-center gap-1.5 border px-2 py-1 text-[9.5px] font-semibold tracking-wider uppercase ${
               inspectorOpen ? "border-amber-400" : ""
             }`}
+            aria-label="Inspector"
             title="Toggle OpenUI Compiler & live AST diff (I)"
           >
             <Code2 className="h-3.5 w-3.5 text-amber-500" />
@@ -1776,20 +1331,10 @@ export function App() {
                 <div className="grid shrink-0 grid-cols-2 gap-1.5">
                   <button
                     type="button"
+                    disabled={isRecordingMic || !!loadingClipId || reattach || !durationSec}
                     onClick={() => void handleTogglePlay()}
-                    className={`flex h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border transition-all ${
-                      wszSkin
-                        ? "hw-button"
-                        : isPlaying
-                          ? isLightSkin
-                            ? "border-emerald-600/60 bg-emerald-600/16 text-emerald-900"
-                            : "border-emerald-400/60 bg-emerald-500/18 text-emerald-200"
-                          : !hasPlayedDemo
-                            ? isLightSkin
-                              ? "border-[#ff5500] bg-[#ff5500] text-white shadow-[0_2px_12px_rgba(255,85,0,0.28)] hover:brightness-105"
-                              : "border-amber-400/75 bg-gradient-to-b from-amber-500/28 to-amber-600/12 text-amber-100 shadow-[0_0_16px_rgba(245,158,11,0.25)] hover:brightness-110"
-                            : "hw-button hover:border-amber-400/60"
-                    }`}
+                    data-highlight={!wszSkin && (isPlaying || !hasPlayedDemo || isBurnChatSkin)}
+                    className="hw-button transport-play flex h-[40px] cursor-pointer items-center justify-center gap-1.5 border"
                   >
                     {wszSkin &&
                     (isPlaying
@@ -1808,43 +1353,47 @@ export function App() {
                     ) : isPlaying ? (
                       <Pause className="h-3.5 w-3.5 fill-current" />
                     ) : (
-                      <Play
-                        className={`h-3.5 w-3.5 fill-current ${!hasPlayedDemo && isLightSkin ? "text-white" : "text-amber-500"}`}
-                      />
+                      <Play className="h-3.5 w-3.5 fill-current" />
                     )}
                     <span className="font-display text-[11px] font-bold tracking-[0.06em] uppercase">
-                      {isPlaying ? "Pause" : !hasPlayedDemo ? "Play Demo" : "Play"}
+                      {loadingClipId
+                        ? "Loading…"
+                        : reattach
+                          ? "Load audio"
+                          : isPlaying
+                            ? "Pause"
+                            : !hasPlayedDemo
+                              ? "Play Demo"
+                              : "Play"}
                     </span>
                   </button>
 
                   <button
                     type="button"
                     onClick={handleToggleBypass}
-                    className={`flex h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border transition-all ${
-                      rawBypass
-                        ? isLightSkin
-                          ? "border-red-600/65 bg-red-600/15 text-red-800"
-                          : "border-red-500/75 bg-red-500/20 text-red-200"
-                        : isLightSkin
-                          ? "border-emerald-600/50 bg-emerald-600/14 text-emerald-900"
-                          : "border-emerald-500/45 bg-emerald-500/12 text-emerald-200"
-                    }`}
+                    className="hw-button transport-monitor flex h-[40px] cursor-pointer items-center justify-center gap-2 border"
+                    aria-pressed={!rawBypass}
+                    aria-keyshortcuts="B"
                     title="Instant A/B compare: Raw vs Processed (B)"
                   >
-                    <span
-                      className={`h-1.5 w-1.5 rounded-full ${rawBypass ? "bg-red-500" : "bg-emerald-500"}`}
-                    />
                     <span className="font-display text-[11px] font-bold tracking-[0.06em] uppercase">
                       {rawBypass ? "Raw Input" : "Processed"}
                     </span>
                   </button>
                 </div>
 
-                {/* Source Audio Bus (scrollable cleanly for all 5 clips + generated beats) */}
-                <div className="rack-well notes-scroll flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto border p-1.5">
-                  {generatedGrooveMeta && (
+                {/* Current selection and demo clips */}
+                <section
+                  aria-label="Audio sources"
+                  className="rack-well notes-scroll flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto border p-1.5"
+                >
+                  {generatedGrooveMeta && (!matchingDemo || activeClipId === "generated") && (
                     <button
                       type="button"
+                      key={generatedGrooveMeta.title}
+                      ref={activeClipId === "generated" ? revealSource : undefined}
+                      aria-current={activeClipId === "generated"}
+                      disabled={isRecordingMic}
                       onClick={handleSelectGeneratedGroove}
                       className={`flex h-[25px] cursor-pointer items-center justify-between gap-2 rounded border px-2 text-left ${
                         activeClipId === "generated"
@@ -1866,6 +1415,9 @@ export function App() {
                   )}
                   {activeClipId === "custom" && customClipName && (
                     <div
+                      key={customClipName}
+                      ref={revealSource}
+                      aria-current="true"
                       className={`flex h-[25px] items-center justify-between gap-2 rounded border px-2 ${
                         isLightSkin
                           ? "border-emerald-600/60 bg-emerald-500/14 text-emerald-950"
@@ -1879,11 +1431,16 @@ export function App() {
                     </div>
                   )}
                   {DEMO_CLIPS.map((clip) => {
+                    if (activeClipId === "generated" && matchingDemo?.id === clip.id) return null;
                     const selected = activeClipId === clip.id;
+                    const loading = loadingClipId === clip.id;
                     return (
                       <button
                         key={clip.id}
                         type="button"
+                        ref={selected ? revealSource : undefined}
+                        aria-current={selected}
+                        disabled={isRecordingMic}
                         onClick={() => handleSelectDemoClip(clip.id)}
                         className={`flex h-[26px] cursor-pointer items-center justify-between gap-2 rounded border px-2 text-left transition-colors ${
                           selected
@@ -1892,37 +1449,54 @@ export function App() {
                         }`}
                       >
                         <div className="flex min-w-0 items-center gap-1.5">
-                          <span
-                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${selected ? "bg-amber-500" : "bg-[#606775]/50"}`}
-                          />
+                          {loading ? (
+                            <Loader2 className="h-2.5 w-2.5 shrink-0 animate-spin text-amber-500" />
+                          ) : (
+                            <span
+                              className={`h-1.5 w-1.5 shrink-0 rounded-full ${selected ? "bg-amber-500" : "bg-[#606775]/50"}`}
+                            />
+                          )}
                           <span className="truncate text-[10.5px] font-semibold">
                             {clip.shortName}
                           </span>
                         </div>
                         <span className="font-mono-tech hw-text-muted shrink-0 text-[8px] uppercase">
-                          {clip.highlightFreqs[0]?.label}
+                          {loading ? "SYNTH…" : clip.highlightFreqs[0]?.label}
                         </span>
                       </button>
                     );
                   })}
-                </div>
+                </section>
 
-                {/* Record Mic (3 min max) + Load (5 min max) + Export WAV */}
+                {/* Record Mic (5 min max) + Load (5 min max) + Export WAV */}
                 <div className="grid shrink-0 grid-cols-3 gap-1.5">
                   <button
                     type="button"
+                    disabled={
+                      micStatus === "stopping" ||
+                      (!isRecordingMic && (!!loadingClipId || isStreaming))
+                    }
+                    aria-label={
+                      micStatus === "starting"
+                        ? "Cancel microphone request"
+                        : isRecordingMic
+                          ? "Stop recording"
+                          : "Record microphone"
+                    }
                     onClick={() => void handleToggleMicRecord()}
                     className={`font-mono-tech flex h-[28px] cursor-pointer items-center justify-center gap-1 border px-1.5 text-[9px] font-semibold uppercase transition-colors ${
                       isRecordingMic
                         ? "rounded-md border-red-500 bg-red-500/22 text-red-400"
                         : "hw-button hover:border-red-400/60"
                     }`}
-                    title="Record up to 6 seconds of your own voice to test Racksmith live"
+                    title="Record up to 5 minutes of your own voice to test RackSmith live"
                   >
                     {isRecordingMic ? (
                       <>
                         <Square className="h-2.5 w-2.5 fill-current text-red-500" />
-                        <span>{formatMinSec(micElapsedSec)}</span>
+                        <span>
+                          {micStatus === "starting" ? "Cancel" : formatMinSec(micElapsedSec)}
+                        </span>
                       </>
                     ) : (
                       <>
@@ -1934,6 +1508,7 @@ export function App() {
 
                   <button
                     type="button"
+                    disabled={isRecordingMic}
                     onClick={() => fileInputRef.current?.click()}
                     className="hw-button font-mono-tech flex h-[28px] cursor-pointer items-center justify-center gap-1 border px-1.5 text-[9px] font-semibold uppercase hover:border-amber-500/55"
                   >
@@ -1953,7 +1528,7 @@ export function App() {
                   <button
                     type="button"
                     onClick={() => void handleExportWav()}
-                    disabled={isExporting}
+                    disabled={isExporting || pending || reattach || !durationSec}
                     className="hw-button font-mono-tech flex h-[28px] cursor-pointer items-center justify-center gap-1 border px-1.5 text-[9px] font-semibold uppercase hover:border-emerald-500/55 disabled:opacity-50"
                   >
                     {isExporting ? (
@@ -1963,6 +1538,32 @@ export function App() {
                     )}
                     <span>WAV</span>
                   </button>
+                </div>
+                <div className="take-options font-mono-tech hw-text-secondary flex h-6 shrink-0 items-center justify-between gap-2 text-[10px] font-semibold">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      checked={looping}
+                      onChange={(e) => setLooping(e.target.checked)}
+                    />
+                    Loop
+                  </label>
+                  {take.score && (
+                    <span className="hw-text-muted truncate text-[9px]" title={take.score.title}>
+                      {take.score.meter ?? "4/4"} · {take.score.bpm} BPM
+                    </span>
+                  )}
+                  <label
+                    className="inline-flex cursor-pointer items-center gap-1.5"
+                    title="Keep the delay and reverb after the last note in processed WAV exports"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={includeTail}
+                      onChange={(e) => setIncludeTail(e.target.checked)}
+                    />
+                    WAV tails
+                  </label>
                 </div>
               </div>
 
@@ -1977,7 +1578,7 @@ export function App() {
                 patchMarkers={patchMarkers}
                 skin={skin}
                 wszSkin={wszSkin}
-                onSeek={(sec) => dspEngine.seek(sec)}
+                onSeek={handleSeek}
                 onUpdateOpenUIVar={handleUpdateOpenUIVar}
                 onFixFault={handleFixFault}
                 onActiveStageChange={setActiveStageId}
@@ -1988,7 +1589,7 @@ export function App() {
           {/* One Smart Prompt Bar (full-width & usable on 390px iPhone!) */}
           <section
             data-tour="prompt-console"
-            className={`rack-faceplate wsz-tiled-panel relative flex shrink-0 flex-col gap-1.5 overflow-hidden border px-2.5 py-2 transition-all ${
+            className={`rack-faceplate relative flex shrink-0 flex-col gap-1.5 overflow-hidden border px-2.5 py-2 transition-all ${
               isStreaming ? "prompt-console-working border-amber-400/80" : ""
             }`}
           >
@@ -2018,12 +1619,14 @@ export function App() {
                 <input
                   ref={promptInputRef}
                   type="text"
+                  maxLength={MAX_PROMPT_LENGTH}
                   value={promptInput}
                   onChange={(e) => setPromptInput(e.target.value)}
+                  aria-label="Describe a song, sound or edit"
                   placeholder={
                     isStreaming
                       ? `Compiling “${activePromptLabel ?? "rack"}”...`
-                      : 'Describe a fix, vibe, or beat — "add hall reverb", "overcooked music"...'
+                      : 'Try "Take On Me on piano at 87 BPM" or describe an effect'
                   }
                   className="hw-text-primary min-w-0 flex-1 bg-transparent text-[12.5px] placeholder:opacity-55 focus:outline-none"
                 />
@@ -2041,8 +1644,25 @@ export function App() {
               <div className="flex w-full shrink-0 items-center justify-end gap-1.5 sm:w-auto">
                 <button
                   type="button"
+                  aria-label="Songbook and reference importer"
+                  aria-haspopup="dialog"
+                  aria-expanded={songbookOpen}
+                  disabled={pending}
+                  onClick={(e) => {
+                    e.currentTarget.focus();
+                    setReferenceFile(null);
+                    setSongbookOpen(true);
+                  }}
+                  title="Browse songs, import MIDI or audio, or mix the current score"
+                  className="hw-button font-mono-tech flex h-[34px] cursor-pointer items-center gap-1 border px-2 text-[9.5px] font-semibold uppercase disabled:opacity-50"
+                >
+                  <Music2 className="h-3.5 w-3.5" />
+                  Songs
+                </button>
+                <button
+                  type="button"
                   onClick={handleResetBlank}
-                  disabled={isStreaming}
+                  disabled={isRecordingMic || (!durationSec && !reattach)}
                   title="Start from a blank clean bus"
                   aria-label="Start blank rack"
                   className="hw-button font-mono-tech flex h-[34px] cursor-pointer items-center gap-1 border px-2.5 text-[9.5px] font-semibold uppercase hover:border-cyan-400/60 disabled:opacity-40"
@@ -2054,7 +1674,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={handleUndoRack}
-                  disabled={rackHistory.length === 0}
+                  disabled={rackHistory.length === 0 || isRecordingMic}
                   title={rackHistory.length > 0 ? `Undo (⌘Z · ${rackHistory.length})` : "Undo (⌘Z)"}
                   aria-label="Undo last rack change"
                   className="hw-button flex h-[34px] w-[34px] shrink-0 cursor-pointer items-center justify-center border hover:border-amber-500/60 disabled:cursor-not-allowed disabled:opacity-35"
@@ -2063,16 +1683,27 @@ export function App() {
                 </button>
 
                 <button
-                  type="submit"
-                  disabled={isStreaming || !promptInput.trim()}
+                  type={isStreaming ? "button" : "submit"}
+                  onClick={
+                    isStreaming
+                      ? () => {
+                          stopRequest();
+                          cancel();
+                          showToast("Canceled. Kept the previous take.");
+                        }
+                      : undefined
+                  }
+                  disabled={!isStreaming && (!promptInput.trim() || pending)}
                   className={`font-display flex h-[34px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-3.5 text-[11px] font-bold tracking-[0.07em] uppercase hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45 sm:flex-none ${
                     wszSkin
                       ? "hw-button"
-                      : skin === "winamp"
-                        ? "border-[#00ff41]/80 bg-[#00d838] text-[#051208]"
-                        : skin === "te-silver"
-                          ? "border-[#ff5500] bg-[#ff5500] text-white"
-                          : "border-amber-400/60 bg-gradient-to-b from-amber-500 to-amber-600 text-[#111214]"
+                      : isBurnChatSkin
+                        ? "btc-cta-gold"
+                        : skin === "winamp"
+                          ? "border-[#00ff41]/80 bg-[#00d838] text-[#051208]"
+                          : skin === "te-silver"
+                            ? "border-[#ff5500] bg-[#ff5500] text-white"
+                            : "border-amber-400/60 bg-gradient-to-b from-amber-500 to-amber-600 text-[#111214]"
                   }`}
                 >
                   {isStreaming ? (
@@ -2080,7 +1711,7 @@ export function App() {
                   ) : (
                     <Zap className="h-3.5 w-3.5 fill-current" />
                   )}
-                  {isStreaming ? "Compiling…" : "Compile"}
+                  {isStreaming ? "Cancel" : "Compile"}
                 </button>
               </div>
             </form>
@@ -2094,7 +1725,7 @@ export function App() {
                 <button
                   key={chip.id}
                   type="button"
-                  disabled={isStreaming}
+                  disabled={pending}
                   onClick={() =>
                     void runRackRequest({
                       prompt: chip.prompt,
@@ -2126,7 +1757,7 @@ export function App() {
                 key={rackSessionKey}
                 response={program}
                 library={rackLibrary}
-                isStreaming={isStreaming}
+                isStreaming={false}
                 initialState={stateOverrides}
                 onParseResult={setParseResult}
                 onError={setOpenuiErrors}
@@ -2134,7 +1765,8 @@ export function App() {
                 <DspStateBridge
                   parseResult={parseResult}
                   declaredDefaults={declaredDefaults}
-                  isStreaming={isStreaming}
+                  stateOverrides={stateOverrides}
+                  isStreaming={false}
                   onLiveGraphChange={handleLiveGraphChange}
                 />
                 <Renderer.Content className="h-full" />
@@ -2144,57 +1776,67 @@ export function App() {
         </main>
 
         {inspectorOpen && (
-          <OpenUIInspector
-            program={program}
-            isStreaming={isStreaming}
-            streamPhase={streamPhase}
-            streamElapsedMs={streamElapsedMs}
-            liveStreamSnippet={liveStreamSnippet}
-            activePromptLabel={activePromptLabel}
-            activeModel={activeModel}
-            streamMode={streamMode}
-            patchedIds={patchedIds}
-            patchGeneration={patchGeneration}
-            lastPatchLineCount={lastPatchLineCount}
-            liveNodeCount={liveNodeCount}
-            liveState={liveState}
-            parseResult={parseResult}
-            errors={openuiErrors}
-            onClose={() => setInspectorOpen(false)}
-          />
+          <Suspense fallback={null}>
+            <OpenUIInspector
+              program={program}
+              isStreaming={isStreaming}
+              streamPhase={streamPhase}
+              streamElapsedMs={streamElapsedMs}
+              liveStreamSnippet={liveStreamSnippet}
+              activePromptLabel={activePromptLabel}
+              activeModel={activeModel}
+              streamMode={streamMode}
+              patchedIds={patchedIds}
+              patchGeneration={patchGeneration}
+              lastPatchLineCount={lastPatchLineCount}
+              liveNodeCount={liveNodeCount}
+              liveState={liveState}
+              parseResult={parseResult}
+              errors={openuiErrors}
+              onClose={() => setInspectorOpen(false)}
+            />
+          </Suspense>
         )}
       </div>
 
       {statusToast && (
-        <div className="font-mono-tech fixed bottom-4 left-1/2 z-50 max-w-[92vw] -translate-x-1/2 rounded-md border border-amber-500/45 bg-[#161920]/95 px-3.5 py-1.5 text-center text-[10.5px] text-amber-200 shadow-2xl backdrop-blur">
+        <div
+          role="status"
+          className="font-mono-tech pointer-events-none fixed bottom-1 sm:bottom-4 left-1/2 z-50 w-max max-w-[92vw] -translate-x-1/2 rounded-md border border-amber-500/45 bg-[#161920]/95 px-3.5 py-1.5 text-center text-[10.5px] text-amber-200 shadow-2xl backdrop-blur"
+        >
           {statusToast}
         </div>
       )}
 
-      <EarbudsModal open={earbudsOpen} onClose={handleCloseEarbuds} skin={skin} />
+      {earbudsOpen && (
+        <Suspense fallback={null}>
+          <EarbudsModal open={earbudsOpen} onClose={handleCloseEarbuds} skin={skin} />
+        </Suspense>
+      )}
 
-      <SkinBrowserModal
-        open={skinOpen}
-        onClose={() => setSkinOpen(false)}
-        activeBuiltinSkin={skin}
-        activeWszSkin={wszSkin}
-        curatedPresets={CURATED_WSZ_SKINS}
-        savedUploads={savedUploads}
-        isLoadingSkin={isLoadingSkin}
-        loadingLabel={loadingSkinLabel}
-        errorMessage={skinError}
-        onClearError={() => setSkinError(null)}
-        onSelectBuiltin={handleSelectBuiltinSkin}
-        onSelectCurated={(preset) => void handleSelectCuratedSkin(preset)}
-        onSelectMuseumItem={(item) => void handleSelectMuseumSkin(item)}
-        onLoadFromUrl={(input) => void handleLoadSkinFromUrl(input)}
-        onUploadFile={(file) => void handleUploadWszFile(file)}
-        onSelectUpload={(upload) => void handleSelectUpload(upload)}
-        onDeleteUpload={(id) => void handleDeleteUpload(id)}
-        onBrowseMuseum={handleBrowseMuseum}
-        onSearchMuseum={handleSearchMuseum}
-        onSurpriseMuseum={handleSurpriseMuseum}
-      />
+      {songbookOpen && (
+        <Suspense fallback={null}>
+          <Songbook
+            current={take.score}
+            initialFile={referenceFile}
+            onClose={() => {
+              setSongbookOpen(false);
+              setReferenceFile(null);
+            }}
+            onApply={(score, origin) => {
+              setSongbookOpen(false);
+              setReferenceFile(null);
+              void changeTake({ clipId: "generated", score }, origin !== "mix", origin === "mix");
+            }}
+          />
+        </Suspense>
+      )}
+
+      {skinOpen && (
+        <Suspense fallback={null}>
+          <SkinBrowserModal {...browserProps} />
+        </Suspense>
+      )}
     </div>
   );
 }

@@ -1,13 +1,28 @@
-import { type DemoClipId, synthesizeDemoClip } from "./demoClips";
+import {
+  computeStandbySpectrumFromChannel,
+  computeWaveformPeaksFromChannels,
+  STANDBY_BANDS,
+} from "./audioAnalysis";
+import { DEMO_CLIP_SAMPLE_HINTS, type DemoClipId, synthesizeDemoClip } from "./demoClips";
+import { measureToneDb } from "./faultAnalyzer";
 import {
   assertNever,
   type CompiledGraphSpec,
   type CompiledStageSpec,
   clamp,
+  EQ3,
+  readEq3Settings,
+  readFilterSettings,
   readNumParam,
+  readReverbDecaySec,
 } from "./graphCompiler";
-import { type CompiledGrooveSpec, synthesizeGrooveBuffer } from "./grooveSynth";
-import { preloadDrumSamples, preloadGrooveSamples } from "./sampleBank";
+import type { CompiledGrooveSpec } from "./grooveConstants";
+import { grooveTiming } from "./grooveGrid";
+import { synthesizeGrooveBuffer } from "./grooveSynth";
+import { MATCH_WINDOW_SEC, measureBypass } from "./levelMatch";
+import { grooveInstruments, preloadGrooveSamples, sampleBankVersion } from "./sampleBank";
+import { songDemoSpec } from "./songCatalog";
+import { synthWorkerClient, type WorkerSynthResult } from "./synthWorkerClient";
 
 export interface DspTelemetry {
   isPlaying: boolean;
@@ -39,10 +54,13 @@ interface PermanentShell {
   input: GainNode;
   dryGain: GainNode;
   wetGain: GainNode;
+  comparisonGain: GainNode;
   postBus: GainNode;
   dcBlocker: BiquadFilterNode;
   preAnalyser: AnalyserNode;
   postAnalyser: AnalyserNode;
+  inputMeters: AnalyserNode[];
+  outputMeters: AnalyserNode[];
   ceilingLimiter: DynamicsCompressorNode;
   ceilingShaper: WaveShaperNode;
   masterGain: GainNode;
@@ -54,6 +72,7 @@ interface StageRuntime {
   output: GainNode;
   instantiatedNodeCount: number;
   update: (stage: CompiledStageSpec, now: number, immediate: boolean, isPlaying: boolean) => void;
+  previewBypass: (enabled: boolean, now: number, immediate: boolean) => void;
   getGainReductionDb?: () => number;
   dispose: () => void;
 }
@@ -78,15 +97,16 @@ interface Curves {
 
 export const MAX_UPLOAD_SEC = 300; // 5 minutes max uploaded audio buffer
 
-const STANDBY_BANDS = 64;
-const STANDBY_MIN_HZ = 35;
-const STANDBY_MAX_HZ = 16000;
-
 function dbToLinear(db: number): number {
   return 10 ** (db / 20);
 }
 
-function readBool(
+// Web Audio uses dB for high/low-pass resonance. The rack's Q controls are linear.
+function resonanceDb(linearQ: number): number {
+  return 20 * Math.log10(linearQ);
+}
+
+export function readBool(
   params: Record<string, number | boolean>,
   keys: readonly string[],
   fallback: boolean,
@@ -144,7 +164,11 @@ function createVinylCrackleBuffer(ctx: BaseAudioContext): AudioBuffer {
   return buf;
 }
 
-const reverbIrCache = new WeakMap<BaseAudioContext, Map<string, AudioBuffer>>();
+function reverbLength(decaySec: number) {
+  return clamp(decaySec * 1.12, 0.4, 6.4);
+}
+
+const reverbIrCache = new WeakMap<BaseAudioContext, Map<number, AudioBuffer>>();
 
 /**
  * Generates and caches a studio-grade stereo Hall/Plate impulse response using:
@@ -154,18 +178,17 @@ const reverbIrCache = new WeakMap<BaseAudioContext, Map<string, AudioBuffer>>();
  * Precomputed once per decay length => ZERO extra real-time CPU overhead.
  */
 function getStereoReverbIR(ctx: BaseAudioContext, decaySec: number): AudioBuffer {
-  const safeDecay = clamp(decaySec, 0.3, 6.0);
-  const key = `${ctx.sampleRate}:${Math.round(safeDecay * 4)}`;
+  const safeDecay = clamp(decaySec, 0.3, 6);
   let map = reverbIrCache.get(ctx);
   if (!map) {
     map = new Map();
     reverbIrCache.set(ctx, map);
   }
-  const cached = map.get(key);
+  const cached = map.get(safeDecay);
   if (cached) return cached;
 
   const sr = ctx.sampleRate;
-  const len = Math.floor(sr * clamp(safeDecay * 1.12, 0.4, 6.4));
+  const len = Math.floor(sr * reverbLength(safeDecay));
   const buf = ctx.createBuffer(2, len, sr);
   const erTaps = [
     [7.4, 0.4, 0.14, 1],
@@ -264,11 +287,16 @@ function getStereoReverbIR(ctx: BaseAudioContext, decaySec: number): AudioBuffer
     }
   }
 
-  if (map.size > 24) {
-    const first = map.keys().next().value;
-    if (first) map.delete(first);
+  // Limit retained 32-bit stereo impulses per context, even at high output rates.
+  const frameBudget = (8 * 1024 * 1024) / (Float32Array.BYTES_PER_ELEMENT * 2);
+  let frames = buf.length;
+  for (const ir of map.values()) frames += ir.length;
+  for (const [decay, ir] of map) {
+    if (frames <= frameBudget) break;
+    frames -= ir.length;
+    map.delete(decay);
   }
-  map.set(key, buf);
+  if (buf.length <= frameBudget) map.set(safeDecay, buf);
   return buf;
 }
 
@@ -288,17 +316,68 @@ function makeDryWetBus(
   return { dryPath, wetPath };
 }
 
-function readReverbDecaySec(params: Record<string, number | boolean>): number {
-  const raw = readNumParam(params, ["decay", "time"], -1, -1, 6.0);
-  if (raw > 0) return clamp(raw, 0.3, 6.0);
-  return 0.45 + (readNumParam(params, ["size"], 45, 0, 100) / 100) * 4.55;
+// A splitter routes discrete channels and would send mono to the left output only.
+function configureStereoInput(input: GainNode) {
+  input.channelCountMode = "explicit";
+  input.channelCount = 2;
+}
+
+export function readDelay(params: CompiledStageSpec["params"]) {
+  return {
+    seconds: readNumParam(params, ["time", "delayMs"], 140, 10, 1400) / 1000,
+    feedback: readNumParam(params, ["feedback"], 38, 0, 82) / 100,
+    mix: readNumParam(params, ["mix"], 34, 0, 100) / 100,
+    damp: readNumParam(params, ["damp", "tone"], 3600, 450, 14000),
+  };
+}
+
+export function readPredelay(params: CompiledStageSpec["params"]) {
+  return readNumParam(params, ["predelay", "preDelay"], 18, 0, 160) / 1000;
+}
+
+function wavLayout(buffer: AudioBuffer, graph: CompiledGraphSpec, includeTail: boolean) {
+  let channels = Math.min(2, buffer.numberOfChannels);
+  let tail = 0;
+  for (const { stageType, bypassed, unsupported, params } of graph.stages) {
+    if (bypassed || unsupported) continue;
+    const mixKeys = stageType === "lofi" ? ["mix", "radioMix"] : ["mix"];
+    if (readNumParam(params, mixKeys, 100, 0, 100) === 0) continue;
+    switch (stageType) {
+      case "delay": {
+        // Count the first echo and repeats down to -60 dB. Serial effects add their tails.
+        const { seconds, feedback } = readDelay(params);
+        const echoes = feedback ? Math.ceil(Math.log(0.001) / Math.log(feedback)) : 1;
+        tail += seconds * echoes;
+        break;
+      }
+      case "reverb":
+        channels = 2;
+        tail += readPredelay(params) + reverbLength(readReverbDecaySec(params));
+        break;
+      case "chorus":
+        channels = 2;
+        tail += 0.027; // 21 ms base delay plus up to 6 ms of modulation
+        break;
+      case "tremolo":
+        channels = 2;
+        break;
+      case "lofi":
+        if (readBool(params, ["crackle", "lofiCrackle"], true)) channels = 2;
+        break;
+    }
+  }
+  // Allow time for the limiter and the last filter transients. Keep pathological
+  // stacks from requesting an unbounded offline buffer.
+  const extra = includeTail && tail > 0 ? Math.min(60, tail + 0.02) : 0;
+  return { channels, frames: buffer.length + Math.ceil(buffer.sampleRate * extra) };
 }
 
 function instantiateStage(
   ctx: BaseAudioContext,
   spec: CompiledStageSpec,
   curves: Curves,
-  crackleBuffer: AudioBuffer | null,
+  getCrackleBuffer: () => AudioBuffer | null,
+  inputDuration?: number,
 ): StageRuntime {
   const input = ctx.createGain();
   const output = ctx.createGain();
@@ -311,9 +390,12 @@ function instantiateStage(
   bypassDry.connect(output);
   bypassWet.connect(output);
 
+  let preview = false;
+  let bypass = spec.bypassed;
   const setBypassMix = (bypassed: boolean, now: number, immediate: boolean) => {
-    setSmooth(bypassDry.gain, bypassed ? 1 : 0, now, immediate, 0.01);
-    setSmooth(bypassWet.gain, bypassed ? 0 : 1, now, immediate, 0.01);
+    bypass = bypassed;
+    setSmooth(bypassDry.gain, bypass || preview ? 1 : 0, now, immediate, 0.01);
+    setSmooth(bypassWet.gain, bypass || preview ? 0 : 1, now, immediate, 0.01);
   };
 
   const dispose = () => {
@@ -343,7 +425,13 @@ function instantiateStage(
     output,
     instantiatedNodeCount: nodes.length + sources.length,
     update,
-    getGainReductionDb,
+    // Keep delay, modulation and reverb running while auditioning the dry path.
+    previewBypass: (enabled, now, immediate) => {
+      preview = enabled;
+      setBypassMix(bypass, now, immediate);
+    },
+    getGainReductionDb:
+      getGainReductionDb && (() => (bypass || preview ? 0 : getGainReductionDb())),
     dispose,
   });
 
@@ -355,76 +443,40 @@ function instantiateStage(
   const maxFreq = Math.min(18500, ctx.sampleRate * 0.45);
 
   switch (spec.stageType) {
-    case "highpass": {
-      // Steep 24 dB/oct dual-biquad Butterworth cascade
-      const hpf1 = ctx.createBiquadFilter();
-      const hpf2 = ctx.createBiquadFilter();
-      hpf1.type = "highpass";
-      hpf2.type = "highpass";
-      input.connect(hpf1);
-      hpf1.connect(hpf2);
-      hpf2.connect(bypassWet);
-      nodes.push(hpf1, hpf2);
-
-      return makeRuntime((st, now, imm) => {
-        setBypassMix(st.bypassed, now, imm);
-        const fc = readNumParam(st.params, ["freq", "hpfFreq", "cutoff"], 120, 20, maxFreq);
-        const q = readNumParam(st.params, ["q", "resonance"], Math.SQRT1_2, 0.25, 12);
-        setSmooth(hpf1.frequency, fc, now, imm);
-        setSmooth(hpf2.frequency, fc, now, imm);
-        setSmooth(hpf1.Q, q, now, imm);
-        setSmooth(hpf2.Q, q, now, imm);
-      });
-    }
-
+    case "highpass":
     case "lowpass":
     case "notch":
     case "peaking":
     case "lowshelf":
     case "highshelf": {
-      const biquad = ctx.createBiquadFilter();
-      biquad.type = spec.stageType;
-      input.connect(biquad);
-      biquad.connect(bypassWet);
-      nodes.push(biquad);
-
-      const defaultFreq =
-        spec.stageType === "lowpass"
-          ? 5000
-          : spec.stageType === "notch"
-            ? 60
-            : spec.stageType === "lowshelf"
-              ? 180
-              : spec.stageType === "highshelf"
-                ? 5500
-                : 1600;
-      const defaultQ = spec.stageType === "notch" ? 8.5 : spec.stageType === "peaking" ? 1.8 : 0.85;
-      const usesGain =
-        spec.stageType === "peaking" ||
-        spec.stageType === "lowshelf" ||
-        spec.stageType === "highshelf";
+      const type = spec.stageType;
+      const filters = Array.from({ length: type === "highpass" ? 2 : 1 }, () => {
+        const filter = ctx.createBiquadFilter();
+        filter.type = type;
+        nodes.push(filter);
+        return filter;
+      });
+      let previous: AudioNode = input;
+      for (const filter of filters) {
+        previous.connect(filter);
+        previous = filter;
+      }
+      previous.connect(bypassWet);
 
       return makeRuntime((st, now, imm) => {
         setBypassMix(st.bypassed, now, imm);
-        setSmooth(
-          biquad.frequency,
-          readNumParam(st.params, ["freq", "midFreq", "cutoff", "tone"], defaultFreq, 20, maxFreq),
-          now,
-          imm,
-        );
-        setSmooth(
-          biquad.Q,
-          readNumParam(st.params, ["q", "resonance"], defaultQ, 0.25, 22),
-          now,
-          imm,
-        );
-        if (usesGain) {
+        const { freq, q, gain } = readFilterSettings(type, st.params, ctx.sampleRate);
+        for (const filter of filters) {
+          setSmooth(filter.frequency, freq, now, imm);
           setSmooth(
-            biquad.gain,
-            readNumParam(st.params, ["gain", "midGain", "lowGain", "highGain"], 0, -24, 18),
+            filter.Q,
+            type === "highpass" || type === "lowpass" ? resonanceDb(q) : q,
             now,
             imm,
           );
+          if (type === "peaking" || type === "lowshelf" || type === "highshelf") {
+            setSmooth(filter.gain, gain, now, imm);
+          }
         }
       });
     }
@@ -432,13 +484,13 @@ function instantiateStage(
     case "eq3": {
       const lowShelf = ctx.createBiquadFilter();
       lowShelf.type = "lowshelf";
-      lowShelf.frequency.value = 220;
+      lowShelf.frequency.value = EQ3.lowFreq;
       const midPeak = ctx.createBiquadFilter();
       midPeak.type = "peaking";
-      midPeak.Q.value = 1.4;
+      midPeak.Q.value = EQ3.midQ;
       const highShelf = ctx.createBiquadFilter();
       highShelf.type = "highshelf";
-      highShelf.frequency.value = 5500;
+      highShelf.frequency.value = EQ3.highFreq;
       input.connect(lowShelf);
       lowShelf.connect(midPeak);
       midPeak.connect(highShelf);
@@ -447,25 +499,11 @@ function instantiateStage(
 
       return makeRuntime((st, now, imm) => {
         setBypassMix(st.bypassed, now, imm);
-        setSmooth(lowShelf.gain, readNumParam(st.params, ["lowGain", "low"], 0, -18, 15), now, imm);
-        setSmooth(
-          midPeak.frequency,
-          readNumParam(st.params, ["midFreq", "freq"], 1800, 200, 7500),
-          now,
-          imm,
-        );
-        setSmooth(
-          midPeak.gain,
-          readNumParam(st.params, ["midGain", "mid", "gain"], 0, -15, 15),
-          now,
-          imm,
-        );
-        setSmooth(
-          highShelf.gain,
-          readNumParam(st.params, ["highGain", "high"], 0, -15, 15),
-          now,
-          imm,
-        );
+        const { lowGain, midFreq, midGain, highGain } = readEq3Settings(st.params);
+        setSmooth(lowShelf.gain, lowGain, now, imm);
+        setSmooth(midPeak.frequency, midFreq, now, imm);
+        setSmooth(midPeak.gain, midGain, now, imm);
+        setSmooth(highShelf.gain, highGain, now, imm);
       });
     }
 
@@ -513,10 +551,10 @@ function instantiateStage(
       const dcBlock = ctx.createBiquadFilter();
       dcBlock.type = "highpass";
       dcBlock.frequency.value = 18;
-      dcBlock.Q.value = Math.SQRT1_2;
+      dcBlock.Q.value = resonanceDb(Math.SQRT1_2);
       const toneLP = ctx.createBiquadFilter();
       toneLP.type = "lowpass";
-      toneLP.Q.value = 0.65;
+      toneLP.Q.value = resonanceDb(0.65);
 
       input.connect(preGain);
       preGain.connect(shaper);
@@ -580,7 +618,7 @@ function instantiateStage(
       const fbGain = ctx.createGain();
       const dampLP = ctx.createBiquadFilter();
       dampLP.type = "lowpass";
-      dampLP.Q.value = 0.65;
+      dampLP.Q.value = resonanceDb(0.65);
 
       input.connect(delayNode);
       delayNode.connect(dampLP);
@@ -591,12 +629,9 @@ function instantiateStage(
 
       return makeRuntime((st, now, imm) => {
         setBypassMix(st.bypassed, now, imm);
-        const timeMs = readNumParam(st.params, ["time", "delayMs"], 140, 10, 1400);
-        const fb = readNumParam(st.params, ["feedback"], 38, 0, 82) / 100;
-        const damp = readNumParam(st.params, ["damp", "tone"], 3600, 450, 14000);
-        const mix = readNumParam(st.params, ["mix"], 34, 0, 100) / 100;
-        setSmooth(delayNode.delayTime, timeMs / 1000, now, imm, 0.025);
-        setSmooth(fbGain.gain, st.bypassed ? 0 : fb, now, imm, 0.02);
+        const { seconds, feedback, mix, damp } = readDelay(st.params);
+        setSmooth(delayNode.delayTime, seconds, now, imm, 0.025);
+        setSmooth(fbGain.gain, st.bypassed ? 0 : feedback, now, imm, 0.02);
         setSmooth(dampLP.frequency, damp, now, imm);
         setSmooth(dryPath.gain, 1 - mix * 0.45, now, imm);
         setSmooth(wetPath.gain, mix * 0.72, now, imm);
@@ -617,12 +652,13 @@ function instantiateStage(
       const tailHP = ctx.createBiquadFilter();
       tailHP.type = "highpass";
       tailHP.frequency.value = 110;
+      tailHP.Q.value = resonanceDb(Math.SQRT1_2);
       const dampLP = ctx.createBiquadFilter();
       dampLP.type = "lowpass";
-      dampLP.Q.value = 0.6;
+      dampLP.Q.value = resonanceDb(0.6);
 
       const initDecay = readReverbDecaySec(spec.params);
-      let lastQuant = Math.round(initDecay * 4);
+      let lastDecay = initDecay;
       let activeSlot: "A" | "B" = "A";
       const initIr = getStereoReverbIR(ctx, initDecay);
       convA.buffer = initIr;
@@ -642,9 +678,8 @@ function instantiateStage(
       return makeRuntime((st, now, imm) => {
         setBypassMix(st.bypassed, now, imm);
         const decaySec = readReverbDecaySec(st.params);
-        const quant = Math.round(decaySec * 4);
-        if (quant !== lastQuant) {
-          lastQuant = quant;
+        if (decaySec !== lastDecay) {
+          lastDecay = decaySec;
           const nextIr = getStereoReverbIR(ctx, decaySec);
           if (activeSlot === "A") {
             convB.buffer = nextIr;
@@ -659,13 +694,7 @@ function instantiateStage(
           }
         }
         const mix = readNumParam(st.params, ["mix"], 36, 0, 100) / 100;
-        setSmooth(
-          predelayNode.delayTime,
-          readNumParam(st.params, ["predelay", "preDelay"], 18, 0, 160) / 1000,
-          now,
-          imm,
-          0.02,
-        );
+        setSmooth(predelayNode.delayTime, readPredelay(st.params), now, imm, 0.02);
         setSmooth(
           dampLP.frequency,
           readNumParam(st.params, ["damp", "tone"], 4600, 1000, 12500),
@@ -710,8 +739,9 @@ function instantiateStage(
       const depthR = ctx.createGain();
       const toneLP = ctx.createBiquadFilter();
       toneLP.type = "lowpass";
-      toneLP.Q.value = 0.65;
+      toneLP.Q.value = resonanceDb(0.65);
 
+      configureStereoInput(input);
       input.connect(splitter);
       splitter.connect(delayL, 0);
       splitter.connect(delayR, 1);
@@ -828,6 +858,7 @@ function instantiateStage(
       const lfoDepthL = ctx.createGain();
       const lfoDepthR = ctx.createGain();
 
+      configureStereoInput(input);
       input.connect(splitter);
       splitter.connect(gainL, 0);
       splitter.connect(gainR, 1);
@@ -870,10 +901,10 @@ function instantiateStage(
       const dcBlock = ctx.createBiquadFilter();
       dcBlock.type = "highpass";
       dcBlock.frequency.value = 18;
-      dcBlock.Q.value = Math.SQRT1_2;
+      dcBlock.Q.value = resonanceDb(Math.SQRT1_2);
       const lp = ctx.createBiquadFilter();
       lp.type = "lowpass";
-      lp.Q.value = 0.75;
+      lp.Q.value = resonanceDb(0.75);
       const crackleGain = ctx.createGain();
       crackleGain.gain.value = 0;
 
@@ -884,12 +915,14 @@ function instantiateStage(
       lp.connect(wetPath);
       crackleGain.connect(bypassWet);
 
+      const crackleBuffer = getCrackleBuffer();
       if (crackleBuffer) {
         const cSrc = ctx.createBufferSource();
         cSrc.buffer = crackleBuffer;
         cSrc.loop = true;
         cSrc.connect(crackleGain);
         cSrc.start(0);
+        if (inputDuration !== undefined) cSrc.stop(inputDuration);
         sources.push(cSrc);
       }
       nodes.push(preGain, shaper, dcBlock, lp, crackleGain);
@@ -904,7 +937,7 @@ function instantiateStage(
         setSmooth(lp.frequency, tone, now, imm);
         setSmooth(dryPath.gain, 1 - mix * 0.8, now, imm);
         setSmooth(wetPath.gain, mix * 0.82, now, imm);
-        setSmooth(crackleGain.gain, !st.bypassed && crackle && isPlaying ? 0.1 : 0, now, imm);
+        setSmooth(crackleGain.gain, !st.bypassed && crackle && isPlaying ? 0.1 * mix : 0, now, imm);
       });
     }
 
@@ -938,11 +971,14 @@ function instantiateCompiledChain(
   ctx: BaseAudioContext,
   graph: CompiledGraphSpec,
   curves: Curves,
-  crackleBuffer: AudioBuffer | null,
+  getCrackleBuffer: () => AudioBuffer | null,
+  inputDuration?: number,
 ): CompiledChainRuntime {
   const chainInput = ctx.createGain();
   const chainOutput = ctx.createGain();
-  const stages = graph.stages.map((st) => instantiateStage(ctx, st, curves, crackleBuffer));
+  const stages = graph.stages.map((st) =>
+    instantiateStage(ctx, st, curves, getCrackleBuffer, inputDuration),
+  );
 
   const first = stages[0];
   const last = stages[stages.length - 1];
@@ -992,33 +1028,12 @@ function instantiateCompiledChain(
   };
 }
 
-function buildPermanentShell(
-  ctx: BaseAudioContext,
-  safetyCurve: Float32Array<ArrayBuffer>,
-): PermanentShell {
-  const input = ctx.createGain();
-  const dryGain = ctx.createGain();
-  const wetGain = ctx.createGain();
-  dryGain.gain.value = 0;
-  wetGain.gain.value = 1;
-
-  const makeAnalyser = () => {
-    const a = ctx.createAnalyser();
-    a.fftSize = 2048;
-    a.smoothingTimeConstant = 0.78;
-    a.minDecibels = -88;
-    a.maxDecibels = -6;
-    return a;
-  };
-  const preAnalyser = makeAnalyser();
-  const postAnalyser = makeAnalyser();
-  const postBus = ctx.createGain();
-
+function createMasteringNodes(ctx: BaseAudioContext, safetyCurve: Float32Array<ArrayBuffer>) {
   // Master DC blocker (15Hz HPF) before limiter so asymmetric FX never bias limiter detection
   const dcBlocker = ctx.createBiquadFilter();
   dcBlocker.type = "highpass";
   dcBlocker.frequency.value = 15;
-  dcBlocker.Q.value = Math.SQRT1_2;
+  dcBlocker.Q.value = resonanceDb(Math.SQRT1_2);
 
   // Transparent brickwall safety limiter + 2x-oversampled C2 soft cushion so stacked AI FX never clip
   const ceilingLimiter = ctx.createDynamicsCompressor();
@@ -1035,25 +1050,75 @@ function buildPermanentShell(
   const masterGain = ctx.createGain();
   masterGain.gain.value = 0.76;
 
+  dcBlocker.connect(ceilingLimiter);
+  ceilingLimiter.connect(ceilingShaper);
+  masterGain.connect(ctx.destination);
+  return { dcBlocker, ceilingLimiter, ceilingShaper, masterGain };
+}
+
+function buildPermanentShell(
+  ctx: BaseAudioContext,
+  safetyCurve: Float32Array<ArrayBuffer>,
+): PermanentShell {
+  const input = ctx.createGain();
+  const dryGain = ctx.createGain();
+  const wetGain = ctx.createGain();
+  const comparisonGain = ctx.createGain();
+  dryGain.gain.value = 0;
+  wetGain.gain.value = 1;
+
+  const makeAnalyser = () => {
+    const a = ctx.createAnalyser();
+    a.fftSize = 2048;
+    a.smoothingTimeConstant = 0.78;
+    a.minDecibels = -88;
+    a.maxDecibels = -6;
+    return a;
+  };
+  // Separate left and right measurements keep phase cancellation out of the pin readout.
+  const makeMeters = (tap: AudioNode) => {
+    const stereo = ctx.createGain();
+    configureStereoInput(stereo);
+    const split = ctx.createChannelSplitter(2);
+    tap.connect(stereo);
+    stereo.connect(split);
+    return [0, 1].map((ch) => {
+      const meter = ctx.createAnalyser();
+      meter.fftSize = ctx.sampleRate > 64000 ? 16384 : 8192;
+      split.connect(meter, ch);
+      return meter;
+    });
+  };
+  const preAnalyser = makeAnalyser();
+  const postAnalyser = makeAnalyser();
+  const postBus = ctx.createGain();
+
+  const { dcBlocker, ceilingLimiter, ceilingShaper, masterGain } = createMasteringNodes(
+    ctx,
+    safetyCurve,
+  );
+
   input.connect(preAnalyser);
   input.connect(dryGain);
   dryGain.connect(postBus);
-  wetGain.connect(postBus);
-  postBus.connect(dcBlocker);
-  dcBlocker.connect(ceilingLimiter);
-  ceilingLimiter.connect(ceilingShaper);
-  ceilingShaper.connect(postAnalyser);
-  postAnalyser.connect(masterGain);
-  masterGain.connect(ctx.destination);
+  wetGain.connect(comparisonGain);
+  comparisonGain.connect(postBus);
+  // Plot and measure only the rack, before the monitor limiter's automatic makeup gain.
+  postBus.connect(postAnalyser);
+  postAnalyser.connect(dcBlocker);
+  ceilingShaper.connect(masterGain);
 
   return {
     input,
     dryGain,
     wetGain,
+    comparisonGain,
     postBus,
     dcBlocker,
     preAnalyser,
     postAnalyser,
+    inputMeters: makeMeters(input),
+    outputMeters: makeMeters(postBus),
     ceilingLimiter,
     ceilingShaper,
     masterGain,
@@ -1097,76 +1162,32 @@ function encodeWav16(buffer: AudioBuffer): Blob {
   return new Blob([ab], { type: "audio/wav" });
 }
 
-function computeWaveformPeaks(buffer: AudioBuffer, bars = 128): number[] {
-  const ch0 = buffer.getChannelData(0);
-  const ch1 = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : ch0;
-  const step = Math.max(1, Math.floor(ch0.length / bars));
-  const energies: number[] = [];
-  let maxEnergy = 0.001;
-
-  for (let b = 0; b < bars; b++) {
-    const start = b * step;
-    const end = Math.min(ch0.length, start + step);
-    let sumSq = 0;
-    let peak = 0;
-    let count = 0;
-    for (let i = start; i < end; i += 2) {
-      const v = (Math.abs(ch0[i] ?? 0) + Math.abs(ch1[i] ?? 0)) * 0.5;
-      sumSq += v * v;
-      if (v > peak) peak = v;
-      count += 1;
-    }
-    const energy = Math.sqrt(sumSq / Math.max(1, count)) * 0.8 + peak * 0.2;
-    energies.push(energy);
-    if (energy > maxEnergy) maxEnergy = energy;
-  }
-  return energies.map((e) => Math.max(0.08, Math.min(1, (e / maxEnergy) ** 0.92)));
+interface BufferAnalysis {
+  peaks: number[];
+  standby: Float32Array;
 }
 
-/** Computes a real 64-band log-spaced spectral snapshot (35Hz–16kHz) directly from the loaded AudioBuffer. */
-function computeStandbySpectrumDb(buffer: AudioBuffer): Float32Array {
-  const out = new Float32Array(STANDBY_BANDS).fill(-72);
-  const ch = buffer.getChannelData(0);
-  const sr = buffer.sampleRate;
-  if (ch.length < 512) return out;
+const bufferAnalysisCache = new WeakMap<AudioBuffer, BufferAnalysis>();
 
-  // Sample 5 evenly-spaced 2048-sample windows across the clip and take RMS energy per band
-  const winLen = Math.min(2048, ch.length);
-  const winCount = Math.min(5, Math.max(1, Math.floor(ch.length / winLen)));
-  const logMin = Math.log10(STANDBY_MIN_HZ);
-  const logMax = Math.log10(STANDBY_MAX_HZ);
+function getOrComputeBufferAnalysis(buffer: AudioBuffer): BufferAnalysis {
+  const cached = bufferAnalysisCache.get(buffer);
+  if (cached) return cached;
+  const ch0 = buffer.getChannelData(0);
+  const ch1 = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : ch0;
+  const analysis: BufferAnalysis = {
+    peaks: computeWaveformPeaksFromChannels(ch0, ch1, 128),
+    standby: computeStandbySpectrumFromChannel(ch0, buffer.sampleRate),
+  };
+  bufferAnalysisCache.set(buffer, analysis);
+  return analysis;
+}
 
-  // Precompute Hann window
-  const hann = new Float32Array(winLen);
-  for (let i = 0; i < winLen; i++) {
-    hann[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (winLen - 1)));
-  }
-
-  for (let b = 0; b < STANDBY_BANDS; b++) {
-    const freq = 10 ** (logMin + (b / (STANDBY_BANDS - 1)) * (logMax - logMin));
-    const omega = (2 * Math.PI * freq) / sr;
-    const coeff = 2 * Math.cos(omega);
-    let maxMag = 1e-6;
-
-    for (let w = 0; w < winCount; w++) {
-      const start = Math.floor(((w + 0.5) / winCount) * (ch.length - winLen));
-      let q1 = 0;
-      let q2 = 0;
-      for (let i = 0; i < winLen; i++) {
-        const q0 = coeff * q1 - q2 + (ch[start + i] ?? 0) * (hann[i] ?? 1);
-        q2 = q1;
-        q1 = q0;
-      }
-      const power = q1 * q1 + q2 * q2 - q1 * q2 * coeff;
-      const mag = Math.sqrt(Math.max(0, power)) / (winLen * 0.25);
-      if (mag > maxMag) maxMag = mag;
-    }
-
-    // Calibrate gently toward WebAudio AnalyserNode visual range (-70..-10 dB)
-    const tilt = 2.5 * Math.log2(Math.max(50, freq) / 220);
-    out[b] = clamp(20 * Math.log10(maxMag) + 8 + tilt, -70, -10);
-  }
-  return out;
+function bufferFromWorkerResult(ctx: AudioContext, res: WorkerSynthResult): AudioBuffer {
+  const buffer = ctx.createBuffer(2, res.left.length, res.sampleRate);
+  buffer.getChannelData(0).set(res.left);
+  buffer.getChannelData(1).set(res.right);
+  bufferAnalysisCache.set(buffer, { peaks: res.peaks, standby: res.standby });
+  return buffer;
 }
 
 function computeRmsDb(timeDomain: Float32Array): number {
@@ -1197,6 +1218,96 @@ function measureBandPeakDb(
   return clamp(peak + 10, -72, 0);
 }
 
+export interface EffectComparison {
+  stageId: string;
+  measuring: boolean;
+  trimDb: number | null;
+}
+
+function mixKey(graph: CompiledGraphSpec): string {
+  return JSON.stringify(graph.stages.map((s) => [s.id, s.stageType, s.bypassed, s.params]));
+}
+
+interface LoadedAudio {
+  duration: number;
+  peaks: number[];
+  buffer: AudioBuffer;
+}
+
+type SynthSource = DemoClipId | CompiledGrooveSpec;
+interface RenderRequest {
+  source: SynthSource;
+  key: string;
+  instruments: readonly string[];
+  drumStyle: string;
+}
+
+function renderRequest(source: SynthSource): RenderRequest {
+  if (typeof source === "string") {
+    const score = songDemoSpec(source);
+    if (score) return { ...renderRequest(score), source };
+    const hint = DEMO_CLIP_SAMPLE_HINTS[source];
+    const instruments =
+      source === "nu-disco-psych" ? ["guitar", "wurlitzer"] : hint ? [hint[0]] : [];
+    return { source, key: `demo:${source}`, instruments, drumStyle: hint?.[1] ?? "none" };
+  }
+  return {
+    source,
+    key: `groove:${source.signature}`,
+    instruments: grooveInstruments(source),
+    drumStyle: source.drumStyle === "none" && source.drumPattern ? "custom" : source.drumStyle,
+  };
+}
+
+interface CachedRender {
+  buffer: AudioBuffer;
+  version: string;
+  bytes: number;
+}
+
+/** One least-recently-used budget for both demo and generated stereo PCM. */
+class RenderCache {
+  private readonly entries = new Map<string, CachedRender>();
+  private used = 0;
+  constructor(private readonly limit: number) {}
+
+  get(key: string, version: string): AudioBuffer | undefined {
+    const hit = this.entries.get(key);
+    if (!hit) return;
+    // A downloaded demo supersedes its synthesized placeholder.
+    if (hit.version !== version && !(hit.version.startsWith("url:") && !version.startsWith("url:")))
+      return;
+    this.entries.delete(key);
+    this.entries.set(key, hit);
+    return hit.buffer;
+  }
+
+  private remove(key: string): void {
+    const entry = this.entries.get(key);
+    if (!entry) return;
+    this.used -= entry.bytes;
+    this.entries.delete(key);
+  }
+
+  set(key: string, version: string, buffer: AudioBuffer): void {
+    this.remove(key);
+    const bytes = buffer.length * buffer.numberOfChannels * Float32Array.BYTES_PER_ELEMENT;
+    if (bytes > this.limit) return;
+    while (this.used + bytes > this.limit) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest === undefined) break;
+      this.remove(oldest);
+    }
+    this.entries.set(key, { version, buffer, bytes });
+    this.used += bytes;
+  }
+
+  clear(): void {
+    this.entries.clear();
+    this.used = 0;
+  }
+}
+
 export class DspEngine {
   private ctx: AudioContext | null = null;
   private shell: PermanentShell | null = null;
@@ -1204,8 +1315,11 @@ export class DspEngine {
   private sourceNode: AudioBufferSourceNode | null = null;
   private crackleBuffer: AudioBuffer | null = null;
   private currentBuffer: AudioBuffer | null = null;
-  private clipCache = new Map<string, AudioBuffer>();
-  private grooveCache = new Map<string, AudioBuffer>();
+  private readonly renderCache: RenderCache;
+  private readonly inflightRenders = new Map<
+    string,
+    { token: number; job: Promise<AudioBuffer | null> }
+  >();
   private readonly contextFactory?: () => AudioContext | null;
 
   private curves: Curves = {
@@ -1227,7 +1341,17 @@ export class DspEngine {
   };
 
   private isPlaying = false;
+  private looping = true;
+  private playRequest = 0;
+  private playbackListeners = new Set<() => void>();
+  private pinSamples = new Float32Array(0);
   private rawBypass = false;
+  private comparison: EffectComparison | null = null;
+  private comparisonListeners = new Set<() => void>();
+  private visualListeners = new Set<() => void>();
+  private trimCache = new Map<string, { position: number; trimDb: number }>();
+  private matchKey = "";
+  private wasStreaming = false;
   private playOffsetSec = 0;
   private playStartedCtxTime = 0;
   private waveformPeaks: number[] = [];
@@ -1236,9 +1360,25 @@ export class DspEngine {
   private postFft = new Float32Array(1024).fill(-88);
   private preTime = new Float32Array(1024);
   private postTime = new Float32Array(1024);
+  private idleBuffersCleared = true;
+  private cachedLiveTelemetry: DspTelemetry | null = null;
+  private cachedLiveTelemetryAtMs = -1;
+  private urlPrefetchPromises = new Map<string, Promise<ArrayBuffer | null>>();
+  private selectionToken = 0;
 
-  constructor(contextFactory?: () => AudioContext | null) {
+  constructor(contextFactory?: () => AudioContext | null, maxCacheBytes = 64 * 1024 * 1024) {
     this.contextFactory = contextFactory;
+    this.renderCache = new RenderCache(maxCacheBytes);
+  }
+
+  private getOrCreateCrackleBuffer(ctx: BaseAudioContext): AudioBuffer | null {
+    if (ctx === this.ctx) {
+      if (!this.crackleBuffer) {
+        this.crackleBuffer = createVinylCrackleBuffer(ctx);
+      }
+      return this.crackleBuffer;
+    }
+    return createVinylCrackleBuffer(ctx);
   }
 
   private ensureContext(): AudioContext | null {
@@ -1257,15 +1397,15 @@ export class DspEngine {
         this.ctx = new Ctor();
       }
       this.shell = buildPermanentShell(this.ctx, this.curves.safetyCurve);
-      this.crackleBuffer = createVinylCrackleBuffer(this.ctx);
-      // Warm up bundled 80 KB CC0/PD studio drum samples asynchronously on first browser AudioContext
-      void preloadDrumSamples(this.ctx);
       this.setBypass(this.rawBypass);
-      if (this.compiledGraph.stages.length > 0) {
-        this.mountGraph(this.compiledGraph, true);
-      }
+      this.mountGraph(this.compiledGraph, true);
       return this.ctx;
     } catch {
+      // A failed node constructor must not leave the next call with a half-built graph.
+      if (this.ctx && this.ctx.state !== "closed") void this.ctx.close().catch(() => {});
+      this.ctx = null;
+      this.shell = null;
+      this.crackleBuffer = null;
       return null;
     }
   }
@@ -1290,18 +1430,198 @@ export class DspEngine {
     return this.isPlaying;
   }
 
-  /** Syncs WebAudio graph; holds active chain alive when streaming partial New Rack chunks. */
-  public syncGraph(graph: CompiledGraphSpec, isStreaming = false): void {
-    if (graph.stages.length === 0) {
-      if (isStreaming && this.activeChain) return;
-      this.compiledGraph = graph;
-      if (this.activeChain) {
-        this.activeChain.dispose();
-        this.activeChain = null;
+  public getSampleRate(): number {
+    return this.ctx?.sampleRate ?? 48000;
+  }
+
+  public getLooping(): boolean {
+    return this.looping;
+  }
+
+  public setLooping(enabled: boolean): void {
+    if (this.looping === enabled) return;
+    const position = this.getCurrentTime();
+    this.looping = enabled;
+    this.trimCache.clear();
+    if (this.sourceNode && this.ctx) {
+      this.sourceNode.loop = enabled;
+      this.playOffsetSec = position;
+      this.playStartedCtxTime = this.ctx.currentTime;
+    }
+    this.cachedLiveTelemetry = null;
+  }
+
+  public subscribePlayback = (listener: () => void) => {
+    this.playbackListeners.add(listener);
+    return () => {
+      this.playbackListeners.delete(listener);
+    };
+  };
+
+  private setPlaying(playing: boolean): void {
+    if (this.isPlaying === playing) return;
+    this.isPlaying = playing;
+    this.cachedLiveTelemetry = null;
+    this.activeChain?.update(this.compiledGraph, this.ctx?.currentTime ?? 0, false, playing);
+    for (const listener of this.playbackListeners) listener();
+    this.notifyVisualUpdate();
+  }
+
+  public cancelPendingSelection(): void {
+    this.selectionToken += 1;
+  }
+
+  /** Passive, exact-frequency measurements. A missing input has no meaningful gain delta. */
+  public getPinLevels(hz: number): { beforeDb: number; afterDb: number } | null {
+    const shell = this.shell;
+    const sr = this.getSampleRate();
+    if (!shell || !this.isPlaying || !(hz > 0 && hz < sr / 2)) return null;
+    const level = (meters: AnalyserNode[]) => {
+      let power = 0;
+      for (const meter of meters) {
+        if (this.pinSamples.length !== meter.fftSize)
+          this.pinSamples = new Float32Array(meter.fftSize);
+        meter.getFloatTimeDomainData(this.pinSamples);
+        power += 10 ** (measureToneDb(this.pinSamples, sr, hz) / 10);
       }
+      return 10 * Math.log10(power / meters.length);
+    };
+    const beforeDb = level(shell.inputMeters);
+    if (beforeDb < -80) return null;
+    return { beforeDb, afterDb: level(shell.outputMeters) };
+  }
+
+  public getComparison = () => this.comparison;
+
+  public subscribeComparison = (listener: () => void) => {
+    this.comparisonListeners.add(listener);
+    return () => this.comparisonListeners.delete(listener);
+  };
+
+  /** Notifies canvas visualizers when the active audio buffer or playhead changes while paused. */
+  public subscribeVisualUpdate = (listener: () => void) => {
+    this.visualListeners.add(listener);
+    return () => {
+      this.visualListeners.delete(listener);
+    };
+  };
+
+  private notifyVisualUpdate(): void {
+    for (const listener of this.visualListeners) listener();
+  }
+
+  private setComparison(next: EffectComparison | null) {
+    const previous = this.comparison;
+    this.comparison = next;
+    if (this.ctx && this.shell) {
+      const now = this.ctx.currentTime;
+      const previousId = previous && !previous.measuring ? previous.stageId : null;
+      const nextId = next && !next.measuring ? next.stageId : null;
+      if (previousId !== nextId) {
+        for (const stage of this.activeChain?.stages ?? []) {
+          if (stage.id === previousId || stage.id === nextId) {
+            stage.previewBypass(stage.id === nextId, now, false);
+          }
+        }
+      }
+      setSmooth(this.shell.comparisonGain.gain, dbToLinear(next?.trimDb ?? 0), now, false, 0.01);
+    }
+    for (const listener of this.comparisonListeners) listener();
+  }
+
+  public endComparison = () => {
+    if (this.comparison) this.setComparison(null);
+  };
+
+  public async compareWithout(stageId: string): Promise<void> {
+    const graph = this.compiledGraph;
+    const stage = graph.stages.find((s) => s.id === stageId);
+    const buffer = this.currentBuffer;
+    if (
+      !stage ||
+      stage.unsupported ||
+      stage.bypassed ||
+      !this.ctx ||
+      !buffer ||
+      !this.isPlaying ||
+      this.rawBypass
+    )
+      return;
+    const key = mixKey(graph);
+    if (this.matchKey !== key) {
+      this.matchKey = key;
+      this.trimCache.clear();
+    }
+    const position = this.getCurrentTime();
+    const cached = this.trimCache.get(stageId);
+    if (cached && Math.abs(position - cached.position) <= MATCH_WINDOW_SEC) {
+      this.setComparison({ stageId, measuring: false, trimDb: cached.trimDb });
       return;
     }
+    // Keep the current bypass audible while recalibrating after a stream.
+    const pending =
+      this.comparison?.stageId === stageId
+        ? { ...this.comparison }
+        : { stageId, measuring: true, trimDb: null };
+    this.setComparison(pending);
+    let trimDb: number | null = null;
+    try {
+      trimDb = await measureBypass(
+        buffer,
+        position,
+        this.ctx.sampleRate,
+        (ctx, input, bypass) => {
+          const chain = instantiateCompiledChain(ctx, graph, this.curves, () =>
+            this.getOrCreateCrackleBuffer(ctx),
+          );
+          chain.update(graph, 0, true, true);
+          if (bypass) chain.stages.find((s) => s.id === stageId)?.previewBypass(true, 0, true);
+          input.connect(chain.input);
+          return chain.output;
+        },
+        this.looping,
+      );
+    } catch {
+      // A browser without offline rendering can still do an untrimmed A/B.
+    }
+    // A new selection, raw mode or a replaced buffer supersedes pending renders.
+    if (this.comparison !== pending) return;
+    if (trimDb !== null) this.trimCache.set(stageId, { position, trimDb });
+    this.setComparison({ stageId, measuring: false, trimDb });
+  }
 
+  /** Syncs WebAudio graph; holds active chain alive when streaming partial New Rack chunks. */
+  public syncGraph(graph: CompiledGraphSpec, isStreaming = false): void {
+    // The parser can deliver the last set of modules one render after the stream ends.
+    const settled =
+      !isStreaming &&
+      (this.wasStreaming || graph.topologySignature !== this.compiledGraph.topologySignature);
+    this.wasStreaming = isStreaming;
+    if (graph.stages.length === 0) {
+      if (isStreaming && this.activeChain) return;
+      // A settled source-only rack needs the same pass-through chain as export.
+      if (!this.ctx) {
+        this.compiledGraph = graph;
+        return;
+      }
+    }
+    this.cachedLiveTelemetry = null;
+
+    const comparedId = this.comparison?.stageId;
+    if (comparedId) {
+      const prev = this.compiledGraph.stages.find((s) => s.id === comparedId);
+      const next = graph.stages.find((s) => s.id === comparedId);
+      if (
+        !next ||
+        next.unsupported ||
+        next.bypassed ||
+        next.stageType !== prev?.stageType ||
+        // A manual edit should be audible immediately, even on the previewed effect.
+        (!isStreaming && !settled && mixKey(graph) !== this.matchKey)
+      ) {
+        this.endComparison();
+      }
+    }
     this.compiledGraph = graph;
     if (!this.ensureContext() || !this.ctx || !this.shell) return;
 
@@ -1310,22 +1630,41 @@ export class DspEngine {
     } else {
       this.activeChain.update(graph, this.ctx.currentTime, false, this.isPlaying);
     }
+    // Later streamed stages can change the relative level. Measure the settled
+    // mix once, without launching a render for every incoming token.
+    if (settled && this.comparison && mixKey(graph) !== this.matchKey) {
+      void this.compareWithout(this.comparison.stageId);
+    }
   }
 
   private mountGraph(graph: CompiledGraphSpec, immediate: boolean): void {
     if (!this.ctx || !this.shell) return;
-    const now = this.ctx.currentTime;
-    const nextChain = instantiateCompiledChain(this.ctx, graph, this.curves, this.crackleBuffer);
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const nextChain = instantiateCompiledChain(ctx, graph, this.curves, () =>
+      this.getOrCreateCrackleBuffer(ctx),
+    );
     nextChain.update(graph, now, true, this.isPlaying);
-    this.shell.input.connect(nextChain.input);
+    if (this.comparison && !this.comparison.measuring) {
+      const id = this.comparison.stageId;
+      nextChain.stages.find((s) => s.id === id)?.previewBypass(true, now, true);
+    }
+    const input = this.shell.input;
+    input.connect(nextChain.input);
     nextChain.output.connect(this.shell.wetGain);
 
     const prevChain = this.activeChain;
     this.activeChain = nextChain;
 
+    const retirePrevious = () => {
+      if (!prevChain) return;
+      input.disconnect(prevChain.input);
+      prevChain.dispose();
+    };
+
     if (!prevChain || immediate) {
       nextChain.output.gain.setValueAtTime(1, now);
-      prevChain?.dispose();
+      retirePrevious();
       return;
     }
 
@@ -1336,101 +1675,202 @@ export class DspEngine {
     prevChain.output.gain.cancelScheduledValues(now);
     prevChain.output.gain.setValueAtTime(prevChain.output.gain.value, now);
     prevChain.output.gain.linearRampToValueAtTime(0.0001, now + fadeSec);
-    globalThis.setTimeout(() => prevChain.dispose(), 65);
+    globalThis.setTimeout(retirePrevious, 65);
   }
 
-  public loadDemoClip(clipId: DemoClipId): {
-    duration: number;
-    peaks: number[];
-    buffer: AudioBuffer | null;
-  } {
-    const ctx = this.ensureContext();
-    if (!ctx) return { duration: 8.0, peaks: new Array(128).fill(0.35), buffer: null };
-    let buffer = this.clipCache.get(clipId);
-    if (!buffer) {
-      buffer = synthesizeDemoClip(ctx, clipId);
-      this.clipCache.set(clipId, buffer);
-    }
-    this.setBuffer(buffer, this.isPlaying);
+  /** Starts fetching an audio URL immediately (before AudioContext/decode) so initial sample load is instant. */
+  public prefetchAudioUrl(url: string): void {
+    if (typeof fetch !== "function" || this.urlPrefetchPromises.has(url)) return;
+    const p = fetch(url, { cache: "force-cache" })
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .catch(() => null);
+    this.urlPrefetchPromises.set(url, p);
+  }
 
-    // Lazily upgrade Groove-based iconic song samples with real FluidR3_GM + CC0/PD drums on first click!
-    const sampleHints: Partial<Record<DemoClipId, [string, string]>> = {
-      "bohemian-rhapsody": ["piano", "none"],
-      "billie-jean": ["synth", "funk"],
-      "hotel-california": ["piano", "none"],
-      copacabana: ["brass", "disco"],
-      "nu-disco-psych": ["guitar", "disco"],
-    };
-    const hint = sampleHints[clipId];
-    if (hint) {
-      const prevBuf = buffer;
-      void preloadGrooveSamples(ctx, hint[0], hint[1]).then((loadedNew) => {
-        if (!loadedNew || this.ctx !== ctx) return;
-        const upgraded = synthesizeDemoClip(ctx, clipId);
-        this.clipCache.set(clipId, upgraded);
-        if (this.currentBuffer === prevBuf) {
-          this.setBuffer(upgraded, this.isPlaying);
-        }
+  public isDemoClipCached(clipId: DemoClipId): boolean {
+    const { key, instruments, drumStyle } = renderRequest(clipId);
+    return !!this.renderCache.get(key, sampleBankVersion(instruments, drumStyle));
+  }
+
+  private renderSync(ctx: AudioContext, source: SynthSource): AudioBuffer {
+    return typeof source === "string"
+      ? synthesizeDemoClip(ctx, source)
+      : synthesizeGrooveBuffer(ctx, source);
+  }
+
+  private renderAsync(
+    ctx: AudioContext,
+    request: RenderRequest,
+    version: string,
+  ): Promise<AudioBuffer | null> {
+    const { source, key, instruments } = request;
+    const jobKey = `${key}@${version}`;
+    const pending = this.inflightRenders.get(jobKey);
+    if (pending) {
+      pending.token = this.selectionToken;
+      return pending.job;
+    }
+    const render =
+      typeof source === "string"
+        ? synthWorkerClient.synthesizeDemo(source, ctx.sampleRate, instruments)
+        : synthWorkerClient.synthesizeGroove(source, ctx.sampleRate);
+    const job = render
+      .then((result) => {
+        // Skip the expensive main-thread fallback and PCM copy if the user has moved on.
+        if (ctx !== this.ctx || this.inflightRenders.get(jobKey)?.token !== this.selectionToken)
+          return null;
+        return result ? bufferFromWorkerResult(ctx, result) : this.renderSync(ctx, source);
+      })
+      .finally(() => {
+        if (this.inflightRenders.get(jobKey)?.job === job) this.inflightRenders.delete(jobKey);
       });
-    }
+    this.inflightRenders.set(jobKey, { token: this.selectionToken, job });
+    return job;
+  }
 
+  /** One selection owns both the initial render and its optional higher-quality replacement. */
+  private startSelection(
+    source: SynthSource,
+    autoPlay = false,
+    onUpgraded?: (loaded: LoadedAudio) => void,
+    keepPositionFrom?: CompiledGrooveSpec,
+  ) {
+    const token = ++this.selectionToken;
+    const ctx = this.ensureContext();
+    if (!ctx) return null;
+    const request = renderRequest(source);
+    const { key, instruments, drumStyle } = request;
+    const current = () => this.selectionToken === token && this.ctx === ctx;
+    const version = sampleBankVersion(instruments, drumStyle);
+    const cached = this.renderCache.get(key, version);
+    // Download in parallel with the first pass. The sample bank may already have
+    // changed while a previous request was waiting for its worker result.
+    const samples =
+      instruments.length || drumStyle !== "none"
+        ? preloadGrooveSamples(ctx, instruments, drumStyle).catch(() => false)
+        : null;
+    const apply = (buffer: AudioBuffer) => {
+      if (!current()) return false;
+      if (!cached) this.renderCache.set(key, version, buffer);
+      this.setBuffer(
+        buffer,
+        this.isPlaying || autoPlay,
+        typeof source === "string" ? "replace" : "groove",
+        typeof source !== "string" && keepPositionFrom
+          ? grooveTiming(source.bpm, source.meter).barSec /
+              grooveTiming(keepPositionFrom.bpm, keepPositionFrom.meter).barSec
+          : 0,
+      );
+      if (samples)
+        void samples
+          .then(async () => {
+            if (!current() || this.currentBuffer !== buffer) return;
+            const nextVersion = sampleBankVersion(instruments, drumStyle);
+            if (nextVersion === version) return;
+            const upgraded = await this.renderAsync(ctx, request, nextVersion);
+            if (!upgraded || !current() || this.currentBuffer !== buffer) return;
+            this.renderCache.set(key, nextVersion, upgraded);
+            this.setBuffer(upgraded, this.isPlaying, "upgrade");
+            onUpgraded?.({
+              duration: upgraded.duration,
+              peaks: this.waveformPeaks,
+              buffer: upgraded,
+            });
+          })
+          .catch(() => {
+            // A sample or render failure leaves the first pass playable.
+          });
+      return true;
+    };
+    return { ctx, request, version, cached, apply };
+  }
+
+  private loadSynth(source: SynthSource, autoPlay = false) {
+    const selection = this.startSelection(source, autoPlay);
+    if (!selection) return { duration: 8, peaks: new Array<number>(128).fill(0.35), buffer: null };
+    const buffer = selection.cached ?? this.renderSync(selection.ctx, source);
+    selection.apply(buffer);
     return { duration: buffer.duration, peaks: this.waveformPeaks, buffer };
+  }
+
+  private async loadSynthAsync(
+    source: SynthSource,
+    autoPlay: boolean,
+    onUpgraded?: (loaded: LoadedAudio) => void,
+    keepPositionFrom?: CompiledGrooveSpec,
+  ) {
+    const selection = this.startSelection(source, autoPlay, onUpgraded, keepPositionFrom);
+    if (selection) {
+      const { ctx, request, version, cached, apply } = selection;
+      const buffer = cached ?? (await this.renderAsync(ctx, request, version));
+      if (buffer && apply(buffer))
+        return { duration: buffer.duration, peaks: this.waveformPeaks, buffer, applied: true };
+    }
+    return { duration: 8, peaks: new Array<number>(128).fill(0.35), buffer: null, applied: false };
+  }
+
+  public loadDemoClip(clipId: DemoClipId) {
+    return this.loadSynth(clipId);
+  }
+
+  public loadDemoClipAsync(clipId: DemoClipId, onUpgraded?: (loaded: LoadedAudio) => void) {
+    return this.loadSynthAsync(clipId, false, onUpgraded);
+  }
+
+  public loadGeneratedGroove(spec: CompiledGrooveSpec, autoPlay = false) {
+    return this.loadSynth(spec, autoPlay);
+  }
+
+  public loadGeneratedGrooveAsync(
+    spec: CompiledGrooveSpec,
+    autoPlay = false,
+    onUpgraded?: (loaded: LoadedAudio) => void,
+    keepPositionFrom?: CompiledGrooveSpec,
+  ) {
+    return this.loadSynthAsync(spec, autoPlay, onUpgraded, keepPositionFrom);
   }
 
   public async loadDemoClipFromUrl(
     clipId: DemoClipId,
     url: string,
   ): Promise<{ duration: number; peaks: number[]; buffer: AudioBuffer } | null> {
+    const token = ++this.selectionToken;
     const ctx = this.ensureContext();
     if (!ctx || typeof fetch === "undefined") return null;
-    const realKey = `${clipId}:real`;
-    const cached = this.clipCache.get(realKey);
+    const previousBuffer = this.currentBuffer;
+    const key = `demo:${clipId}`;
+    const version = `url:${url}`;
+    const cached = this.renderCache.get(key, version);
     if (cached) {
-      this.setBuffer(cached, this.isPlaying);
+      this.setBuffer(cached, this.isPlaying, "upgrade");
       return { duration: cached.duration, peaks: this.waveformPeaks, buffer: cached };
     }
     try {
-      const res = await fetch(url);
-      if (!res.ok) return null;
-      const decoded = await ctx.decodeAudioData((await res.arrayBuffer()).slice(0));
-      this.clipCache.set(realKey, decoded);
-      this.clipCache.set(clipId, decoded);
-      this.setBuffer(decoded, this.isPlaying);
+      const prefetched = this.urlPrefetchPromises.get(url);
+      let arr: ArrayBuffer | null = null;
+      if (prefetched) {
+        this.urlPrefetchPromises.delete(url);
+        arr = await prefetched;
+      }
+      if (!arr) {
+        const res = await fetch(url, { cache: "force-cache" });
+        if (!res.ok) return null;
+        arr = await res.arrayBuffer();
+      }
+      if (this.ctx !== ctx || this.selectionToken !== token) return null;
+      const decoded = await ctx.decodeAudioData(arr);
+      if (
+        this.ctx !== ctx ||
+        this.selectionToken !== token ||
+        this.currentBuffer !== previousBuffer
+      )
+        return null;
+      this.renderCache.set(key, version, decoded);
+      this.setBuffer(decoded, this.isPlaying, "upgrade");
       return { duration: decoded.duration, peaks: this.waveformPeaks, buffer: decoded };
     } catch {
       return null;
     }
-  }
-
-  public loadGeneratedGroove(
-    spec: CompiledGrooveSpec,
-    autoPlay = false,
-  ): { duration: number; peaks: number[]; buffer: AudioBuffer | null } {
-    const ctx = this.ensureContext();
-    if (!ctx) return { duration: 8.0, peaks: new Array(128).fill(0.4), buffer: null };
-    let buffer = this.grooveCache.get(spec.signature);
-    if (!buffer) {
-      buffer = synthesizeGrooveBuffer(ctx, spec);
-      if (this.grooveCache.size >= 12) {
-        const first = this.grooveCache.keys().next().value;
-        if (first) this.grooveCache.delete(first);
-      }
-      this.grooveCache.set(spec.signature, buffer);
-    }
-    this.setBuffer(buffer, this.isPlaying || autoPlay);
-
-    // Lazily upgrade generated Groove tracks with real CC0/PD drums + sparse FluidR3_GM studio samples!
-    const prevBuf = buffer;
-    void preloadGrooveSamples(ctx, spec.instrument, spec.drumStyle).then((loadedNew) => {
-      if (!loadedNew || this.ctx !== ctx) return;
-      const upgraded = synthesizeGrooveBuffer(ctx, spec);
-      this.grooveCache.set(spec.signature, upgraded);
-      if (this.currentBuffer === prevBuf) {
-        this.setBuffer(upgraded, this.isPlaying);
-      }
-    });
-
-    return { duration: buffer.duration, peaks: this.waveformPeaks, buffer };
   }
 
   public async loadAudioBlob(
@@ -1442,10 +1882,22 @@ export class DspEngine {
     peaks: number[];
     buffer: AudioBuffer;
     trimmed: boolean;
+    applied: boolean;
   }> {
+    const token = ++this.selectionToken;
     const ctx = this.ensureContext();
     if (!ctx) throw new Error("WebAudio AudioContext unavailable in this browser.");
-    const decoded = await ctx.decodeAudioData((await blob.arrayBuffer()).slice(0));
+    const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
+    if (this.ctx !== ctx || this.selectionToken !== token) {
+      return {
+        name,
+        duration: decoded.duration,
+        buffer: decoded,
+        peaks: [],
+        trimmed: false,
+        applied: false,
+      };
+    }
     let finalBuffer = decoded;
     let trimmed = false;
 
@@ -1474,38 +1926,54 @@ export class DspEngine {
       peaks: this.waveformPeaks,
       buffer: finalBuffer,
       trimmed,
+      applied: true,
     };
   }
 
   public restoreAudioBuffer(buffer: AudioBuffer): { duration: number; peaks: number[] } {
+    this.selectionToken += 1;
     this.setBuffer(buffer, this.isPlaying);
     return { duration: buffer.duration, peaks: this.waveformPeaks };
   }
 
-  private setBuffer(buffer: AudioBuffer, resumePlayback: boolean): void {
+  private setBuffer(
+    buffer: AudioBuffer,
+    resumePlayback: boolean,
+    change: "replace" | "groove" | "upgrade" = "replace",
+    timeScale = change === "upgrade" ? 1 : 0,
+  ): void {
+    // A generated groove can finish after its first effects are already audible.
+    // Keep that selection, but never reuse a gain measurement from a different source.
+    const compareId = change !== "replace" && this.comparison?.stageId;
+    // Read at commit time. Starting at zero then seeking would play the opening twice.
+    const offset = Math.min(this.getCurrentTime() * timeScale, buffer.duration);
+    this.endComparison();
+    this.trimCache.clear();
     this.stopSourceOnly();
     this.currentBuffer = buffer;
-    this.playOffsetSec = 0;
-    this.waveformPeaks = computeWaveformPeaks(buffer, 128);
-    this.standbySpectrumDb = computeStandbySpectrumDb(buffer);
-    if (resumePlayback) void this.startSourceAt(0);
+    this.playOffsetSec = offset;
+    const analysis = getOrComputeBufferAnalysis(buffer);
+    this.waveformPeaks = analysis.peaks;
+    this.standbySpectrumDb = analysis.standby;
+    this.cachedLiveTelemetry = null;
+    this.notifyVisualUpdate();
+    if (resumePlayback) {
+      void this.startSourceAt(offset);
+      if (compareId) void this.compareWithout(compareId);
+    }
   }
 
   public async play(): Promise<void> {
     const ctx = this.ensureContext();
-    if (!ctx || !this.currentBuffer) return;
-    if (ctx.state === "suspended") await ctx.resume();
-    if (!this.isPlaying) await this.startSourceAt(this.playOffsetSec);
+    if (!ctx || !this.currentBuffer || this.isPlaying) return;
+    await this.startSourceAt(this.playOffsetSec);
   }
 
   public pause(): void {
-    if (!this.isPlaying) return;
+    this.endComparison();
     this.playOffsetSec = this.getCurrentTime();
     this.stopSourceOnly();
-    this.isPlaying = false;
-    if (this.ctx && this.activeChain) {
-      this.activeChain.update(this.compiledGraph, this.ctx.currentTime, false, false);
-    }
+    this.setPlaying(false);
   }
 
   public async togglePlay(): Promise<boolean> {
@@ -1518,35 +1986,56 @@ export class DspEngine {
   }
 
   public seek(timeSec: number): void {
+    this.endComparison();
+    this.trimCache.clear();
     const clamped = clamp(timeSec, 0, Math.max(0, this.getDuration() - 0.01));
     this.playOffsetSec = clamped;
+    this.cachedLiveTelemetry = null;
     if (this.isPlaying) {
       this.stopSourceOnly();
       void this.startSourceAt(clamped);
+    } else {
+      this.notifyVisualUpdate();
     }
   }
 
   private async startSourceAt(offsetSec: number): Promise<void> {
     if (!this.ctx || !this.shell || !this.currentBuffer) return;
+    const request = ++this.playRequest;
     if (this.ctx.state === "suspended") await this.ctx.resume();
+    if (request !== this.playRequest) return;
     const src = this.ctx.createBufferSource();
     src.buffer = this.currentBuffer;
-    src.loop = true;
+    src.loop = this.looping;
     src.loopStart = 0;
     src.loopEnd = this.currentBuffer.duration;
     src.connect(this.shell.input);
-    const safeOffset = offsetSec % Math.max(0.01, this.currentBuffer.duration);
+    const safeOffset = offsetSec < this.currentBuffer.duration ? offsetSec : 0;
+    src.onended = () => {
+      if (this.sourceNode !== src) return;
+      src.disconnect();
+      this.sourceNode = null;
+      // Loop can be enabled after the last sample but before its end event is delivered.
+      if (this.looping) {
+        void this.startSourceAt(0);
+        return;
+      }
+      this.endComparison();
+      this.playOffsetSec = this.getDuration();
+      this.setPlaying(false);
+    };
     src.start(0, safeOffset);
 
     this.sourceNode = src;
     this.playOffsetSec = safeOffset;
     this.playStartedCtxTime = this.ctx.currentTime;
-    this.isPlaying = true;
-    this.activeChain?.update(this.compiledGraph, this.ctx.currentTime, false, true);
+    this.setPlaying(true);
   }
 
   private stopSourceOnly(): void {
+    this.playRequest += 1;
     if (!this.sourceNode) return;
+    this.sourceNode.onended = null;
     try {
       this.sourceNode.stop();
       this.sourceNode.disconnect();
@@ -1557,6 +2046,7 @@ export class DspEngine {
   }
 
   public setBypass(rawBypass: boolean): void {
+    if (rawBypass) this.endComparison();
     this.rawBypass = rawBypass;
     if (!this.ctx || !this.shell) return;
     const now = this.ctx.currentTime;
@@ -1570,8 +2060,11 @@ export class DspEngine {
 
   public getCurrentTime(): number {
     const dur = this.getDuration();
-    if (!this.isPlaying || !this.ctx || dur <= 0) return this.playOffsetSec % Math.max(0.01, dur);
-    return (this.playOffsetSec + Math.max(0, this.ctx.currentTime - this.playStartedCtxTime)) % dur;
+    if (dur <= 0) return 0;
+    const elapsed =
+      this.isPlaying && this.ctx ? Math.max(0, this.ctx.currentTime - this.playStartedCtxTime) : 0;
+    const position = this.playOffsetSec + elapsed;
+    return this.looping ? position % dur : Math.min(position, dur);
   }
 
   public getTelemetry(): DspTelemetry {
@@ -1580,10 +2073,14 @@ export class DspEngine {
     const progress = duration > 0 ? currentTime / duration : 0;
 
     if (!this.ctx || !this.shell || !this.isPlaying) {
-      this.preFft.fill(-88);
-      this.postFft.fill(-88);
-      this.preTime.fill(0);
-      this.postTime.fill(0);
+      if (!this.idleBuffersCleared) {
+        this.preFft.fill(-88);
+        this.postFft.fill(-88);
+        this.preTime.fill(0);
+        this.postTime.fill(0);
+        this.idleBuffersCleared = true;
+      }
+      this.cachedLiveTelemetry = null;
       return {
         isPlaying: false,
         rawBypass: this.rawBypass,
@@ -1594,10 +2091,10 @@ export class DspEngine {
         outputDb: -60,
         gainReductionDb: 0,
         humDb: -60,
-        preHumDb: -17,
-        postHumDb: -17,
-        preMudDb: -18,
-        postMudDb: -18,
+        preHumDb: -72,
+        postHumDb: -72,
+        preMudDb: -72,
+        postMudDb: -72,
         preClarityDb: 0,
         postClarityDb: 0,
         preFft: this.preFft,
@@ -1611,6 +2108,17 @@ export class DspEngine {
       };
     }
 
+    // Coalesce telemetry reads across all canvases/meters within the same animation frame (~8ms)
+    const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+    if (
+      this.cachedLiveTelemetry &&
+      this.cachedLiveTelemetry.rawBypass === this.rawBypass &&
+      nowMs - this.cachedLiveTelemetryAtMs < 8
+    ) {
+      return this.cachedLiveTelemetry;
+    }
+
+    this.idleBuffersCleared = false;
     const { preAnalyser, postAnalyser } = this.shell;
     if (this.preFft.length !== preAnalyser.frequencyBinCount) {
       this.preFft = new Float32Array(preAnalyser.frequencyBinCount);
@@ -1635,7 +2143,7 @@ export class DspEngine {
     const prePresDb = measureBandPeakDb(this.preFft, sr, fftSize, 2000, 4800);
     const postPresDb = measureBandPeakDb(this.postFft, sr, fftSize, 2000, 4800);
 
-    return {
+    const snapshot: DspTelemetry = {
       isPlaying: true,
       rawBypass: this.rawBypass,
       currentTime,
@@ -1660,62 +2168,58 @@ export class DspEngine {
       activeStageCount: this.compiledGraph.stages.length,
       activeNodeCount: this.getInstantiatedNodeCount(),
     };
+    this.cachedLiveTelemetry = snapshot;
+    this.cachedLiveTelemetryAtMs = nowMs;
+    return snapshot;
   }
 
-  public async exportProcessedWav(): Promise<Blob> {
-    if (!this.currentBuffer) throw new Error("No audio clip loaded.");
-    const offline = new OfflineAudioContext(
-      Math.min(2, this.currentBuffer.numberOfChannels),
-      this.currentBuffer.length,
-      this.currentBuffer.sampleRate,
-    );
+  public async exportProcessedWav({
+    includeTail = false,
+  }: {
+    includeTail?: boolean;
+  } = {}): Promise<Blob> {
+    const buffer = this.currentBuffer;
+    if (!buffer) throw new Error("No audio clip loaded.");
+    if (this.rawBypass) return encodeWav16(buffer);
+    const graph = this.compiledGraph;
+    const { channels, frames } = wavLayout(buffer, graph, includeTail);
+    const offline = new OfflineAudioContext(channels, frames, buffer.sampleRate);
+    let offlineCrackle: AudioBuffer | null = null;
     const chain = instantiateCompiledChain(
       offline,
-      this.compiledGraph,
+      graph,
       this.curves,
-      createVinylCrackleBuffer(offline),
+      () => {
+        if (!offlineCrackle) offlineCrackle = createVinylCrackleBuffer(offline);
+        return offlineCrackle;
+      },
+      buffer.duration,
     );
-    chain.update(this.compiledGraph, 0, true, true);
+    chain.update(graph, 0, true, true);
     const src = offline.createBufferSource();
-    src.buffer = this.currentBuffer;
-    if (this.rawBypass) {
-      src.connect(offline.destination);
-    } else {
-      // Exact parity with live PermanentShell safety mastering bus (DC blocker + ceiling limiter + C2 shaper)
-      const dcBlocker = offline.createBiquadFilter();
-      dcBlocker.type = "highpass";
-      dcBlocker.frequency.value = 15;
-      dcBlocker.Q.value = Math.SQRT1_2;
-
-      const ceilingLimiter = offline.createDynamicsCompressor();
-      ceilingLimiter.threshold.value = -4.5;
-      ceilingLimiter.knee.value = 4.0;
-      ceilingLimiter.ratio.value = 16;
-      ceilingLimiter.attack.value = 0.003;
-      ceilingLimiter.release.value = 0.09;
-
-      const ceilingShaper = offline.createWaveShaper();
-      ceilingShaper.curve = this.curves.safetyCurve;
-      ceilingShaper.oversample = "2x";
-
-      const masterGain = offline.createGain();
-      masterGain.gain.value = 0.76;
-
-      src.connect(chain.input);
-      chain.output.connect(dcBlocker);
-      dcBlocker.connect(ceilingLimiter);
-      ceilingLimiter.connect(ceilingShaper);
-      ceilingShaper.connect(masterGain);
-      masterGain.connect(offline.destination);
-    }
+    src.buffer = buffer;
+    const master = createMasteringNodes(offline, this.curves.safetyCurve);
+    src.connect(chain.input);
+    chain.output.connect(master.dcBlocker);
+    master.ceilingShaper.connect(master.masterGain);
     src.start(0);
     return encodeWav16(await offline.startRendering());
   }
 
   public dispose(): void {
+    this.cancelPendingSelection();
+    this.renderCache.clear();
+    this.inflightRenders.clear();
+    this.urlPrefetchPromises.clear();
+    this.currentBuffer = null;
+    this.crackleBuffer = null;
+    this.endComparison();
+    this.trimCache.clear();
     this.stopSourceOnly();
+    this.setPlaying(false);
     this.activeChain?.dispose();
     this.activeChain = null;
+    this.cachedLiveTelemetry = null;
     if (this.ctx) {
       void this.ctx.close();
       this.ctx = null;

@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import type { EffectComparison } from "../audio/dspEngine";
 import type { CompiledGraphSpec, ModuleAccent } from "../audio/graphCompiler";
 import { type RackSkinId, SKIN_BY_ID, type SkinCanvasPalette } from "./skins";
 import type { CompiledWszSkin } from "./wsz/types";
@@ -14,6 +15,10 @@ export interface RackRuntimeContextValue {
   declaredDefaults: Record<string, unknown>;
   /** Whether the whole console is currently in A/B Raw Bypass mode */
   rawBypass: boolean;
+  comparison: EffectComparison | null;
+  canCompare: boolean;
+  onCompare: (stageId: string) => void;
+  onStageToggle: (id: string, binding: string | null, bypassed: boolean) => void;
   /** Whether audio playback is currently running (animates signal flow cables) */
   isPlaying: boolean;
   /** Whether OpenUI Gateway is actively streaming a new rack or live edit patch */
@@ -50,6 +55,10 @@ export const RackRuntimeContext = createContext<RackRuntimeContextValue>({
   patchGeneration: 0,
   declaredDefaults: {},
   rawBypass: false,
+  comparison: null,
+  canCompare: false,
+  onCompare: () => {},
+  onStageToggle: () => {},
   isPlaying: false,
   isStreaming: false,
   compiledGraph: EMPTY_COMPILED_GRAPH,

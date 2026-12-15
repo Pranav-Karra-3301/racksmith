@@ -61,19 +61,12 @@ const REQUIRED_BASE_CSS_VARS = [
 ] as const;
 
 const REQUIRED_WSZ_CSS_VARS = [
-  "--wsz-border-img",
-  "--wsz-titlebar-left",
-  "--wsz-titlebar-center",
-  "--wsz-titlebar-right",
-  "--wsz-main-bg",
-  "--wsz-eq-bg",
-  "--wsz-panel-tile",
+  "--wsz-accent",
+  "--wsz-on-accent",
   "--wsz-cursor-normal",
   "--wsz-cursor-pointer",
   "--wsz-cursor-slider",
   "--wsz-cursor-titlebar",
-  "--wsz-scrim",
-  "--wsz-header-ink",
 ] as const;
 
 function loadBundledSkin(filename: string): Uint8Array {

@@ -1,5 +1,4 @@
-import type React from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { dspEngine } from "../audio/dspEngine";
 import { type AudioFaultPin, evaluateFaultPinStatus } from "../audio/faultAnalyzer";
 import {
@@ -35,6 +34,24 @@ const LOG_MIN = Math.log10(MIN_FREQ);
 const LOG_MAX = Math.log10(MAX_FREQ);
 const GRID_FREQS = [60, 180, 500, 1400, 3500, 6500, 12000];
 const DB_LINES = [-12, -24, -36, -48, -60];
+const SPECTRUM_SAMPLES = 140;
+const WINAMP_BANDS = 36;
+// Bucket by peak so very short transients remain visible. Allow a full pixel
+// for each bar and another for its gap, including on narrow touch screens.
+export function groupWaveformPeaks(samples: readonly number[], width: number) {
+  const count = Math.min(samples.length, Math.max(1, Math.floor(width / 2)));
+  if (count === samples.length) return samples;
+  return Array.from({ length: count }, (_, i) => {
+    const start = Math.floor((i * samples.length) / count);
+    const end = Math.floor(((i + 1) * samples.length) / count);
+    let peak = 0;
+    for (let j = start; j < end; j++) peak = Math.max(peak, samples[j] ?? 0);
+    return peak;
+  });
+}
+
+const DEFAULT_WAVEFORM_PEAKS = Array.from({ length: 96 }, () => 0.25);
+const WAVEFORM_BAR_IDS = Array.from({ length: 256 }, (_, idx) => `wf-${idx}`);
 
 function freqToX(freq: number, width: number): number {
   const t =
@@ -129,7 +146,7 @@ function layoutNonOverlappingPins(
   return sorted;
 }
 
-export function SpectrumDeck({
+export const SpectrumDeck = React.memo(function SpectrumDeck({
   clipLabel,
   waveformPeaks,
   durationSec,
@@ -148,16 +165,42 @@ export function SpectrumDeck({
   const pal = wszSkin?.canvas ?? SKIN_BY_ID[skin].canvas;
   const hasWszDigits = Boolean(wszSkin && Object.keys(wszSkin.sprites.digits).length > 0);
   const posbarThumbUrl = wszSkin?.sprites.posbarThumbUrl;
-  const waveformBarColor = pal.winampBars
-    ? (pal.visBars?.[Math.min(8, (pal.visBars.length || 1) - 1)] ?? pal.postStroke)
-    : "#646d80";
+  const waveformBarColor = wszSkin
+    ? pal.scopeWave
+    : pal.winampBars
+      ? (pal.visBars?.[Math.min(8, (pal.visBars.length || 1) - 1)] ?? pal.postStroke)
+      : !wszSkin && skin === "burn-the-chat"
+        ? "#ffc531"
+        : "#646d80";
 
+  const waveformRef = useRef<HTMLDivElement>(null);
+  const seekRef = useRef<HTMLDivElement>(null);
+  const [waveformWidth, setWaveformWidth] = useState(128);
+  useEffect(() => {
+    const wave = waveformRef.current;
+    if (!wave) return;
+    const measure = () => setWaveformWidth(wave.clientWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(wave);
+    return () => observer.disconnect();
+  }, []);
+  const waveform = useMemo(
+    () =>
+      groupWaveformPeaks(
+        waveformPeaks.length ? waveformPeaks : DEFAULT_WAVEFORM_PEAKS,
+        waveformWidth,
+      ),
+    [waveformPeaks, waveformWidth],
+  );
+  const sampleRate = dspEngine.getSampleRate();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const playheadBarRef = useRef<HTMLDivElement | null>(null);
   const progressFillRef = useRef<HTMLDivElement | null>(null);
   const timecodeRef = useRef<HTMLSpanElement | null>(null);
-  const winampPeaksRef = useRef<Float32Array>(new Float32Array(36));
+  const winampPeaksRef = useRef<Float32Array>(new Float32Array(WINAMP_BANDS));
   const dotPatternRef = useRef<{
     ctx: CanvasRenderingContext2D | null;
     color: string;
@@ -171,27 +214,55 @@ export function SpectrumDeck({
     () => `00:00 / ${formatWszTimecode(durationSec)}`,
   );
   const lastTimecodeTextRef = useRef(timecodeText);
+  const lastMonoTimecodeRef = useRef("");
 
-  const graphRef = useRef(compiledGraph);
-  graphRef.current = compiledGraph;
-  const rawBypassRef = useRef(rawBypass);
-  rawBypassRef.current = rawBypass;
-  const faultPinsRef = useRef(faultPins);
-  faultPinsRef.current = faultPins;
-  const palRef = useRef(pal);
-  palRef.current = pal;
-  const wszSkinRef = useRef(wszSkin ?? null);
-  wszSkinRef.current = wszSkin ?? null;
-  const durationSecRef = useRef(durationSec);
-  durationSecRef.current = durationSec;
+  // Precompute static log-frequency transfer curve only when graph / bypass / width changes (not 60×/sec!).
+  const cachedCurves = useMemo(() => {
+    const w = Math.max(180, canvasDims.w);
+    const sampleFreqs = new Float32Array(SPECTRUM_SAMPLES + 1);
+    const sampleTransferDb = new Float32Array(SPECTRUM_SAMPLES + 1);
+    for (let i = 0; i <= SPECTRUM_SAMPLES; i++) {
+      const freq = xToFreq((i / SPECTRUM_SAMPLES) * w, w);
+      sampleFreqs[i] = freq;
+      sampleTransferDb[i] = rawBypass
+        ? 0
+        : evaluateCompiledTransferCurveDb(freq, compiledGraph, sampleRate);
+    }
+
+    const gap = 2;
+    const bw = Math.max(3, (w - 8 - (WINAMP_BANDS - 1) * gap) / WINAMP_BANDS);
+    const bandFreqs = new Float32Array(WINAMP_BANDS);
+    const bandTransferDb = new Float32Array(WINAMP_BANDS);
+    for (let b = 0; b < WINAMP_BANDS; b++) {
+      const bx = 4 + b * (bw + gap);
+      const freq = xToFreq(bx + bw / 2, w);
+      bandFreqs[b] = freq;
+      bandTransferDb[b] = rawBypass
+        ? 0
+        : evaluateCompiledTransferCurveDb(freq, compiledGraph, sampleRate);
+    }
+    return { sampleFreqs, sampleTransferDb, bandFreqs, bandTransferDb };
+  }, [compiledGraph, rawBypass, canvasDims.w, sampleRate]);
 
   useEffect(() => {
     const el = overlayRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
+    if (!el) return;
+    const initialW = Math.round(el.clientWidth);
+    const initialH = Math.round(el.clientHeight);
+    if (initialW > 80 && initialH > 60) {
+      setCanvasDims((prev) =>
+        prev.w === initialW && prev.h === initialH ? prev : { w: initialW, h: initialH },
+      );
+    }
+    if (typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver((entries) => {
       const r = entries[0]?.contentRect;
       if (r && r.width > 80 && r.height > 60) {
-        setCanvasDims({ w: Math.round(r.width), h: Math.round(r.height) });
+        const nextW = Math.round(r.width);
+        const nextH = Math.round(r.height);
+        setCanvasDims((prev) =>
+          prev.w === nextW && prev.h === nextH ? prev : { w: nextW, h: nextH },
+        );
       }
     });
     ro.observe(el);
@@ -200,37 +271,49 @@ export function SpectrumDeck({
 
   useEffect(() => {
     let rafId = 0;
+    let cancelled = false;
+    const activeWsz = wszSkin ?? null;
+    const useBitmapDigits = Boolean(activeWsz && Object.keys(activeWsz.sprites.digits).length > 0);
 
-    const draw = () => {
+    const drawFrame = (): boolean => {
       const tel = dspEngine.getTelemetry();
+      const activePlay = isPlaying || tel.isPlaying;
       const pct = Math.max(0, Math.min(100, tel.progress * 100));
+      const currentTime = Math.min(durationSec, Math.max(0, tel.currentTime)).toFixed(2);
+      if (seekRef.current && seekRef.current.getAttribute("aria-valuenow") !== currentTime) {
+        seekRef.current.setAttribute("aria-valuenow", currentTime);
+        seekRef.current.setAttribute("aria-valuetext", formatTimecode(tel.currentTime));
+      }
       if (playheadBarRef.current) playheadBarRef.current.style.left = `${pct}%`;
       if (progressFillRef.current) progressFillRef.current.style.width = `${pct}%`;
-      const activeWsz = wszSkinRef.current;
-      const useBitmapDigits = Boolean(
-        activeWsz && Object.keys(activeWsz.sprites.digits).length > 0,
-      );
       if (useBitmapDigits) {
-        const totalDur = tel.duration > 0 ? tel.duration : durationSecRef.current;
+        const totalDur = tel.duration > 0 ? tel.duration : durationSec;
         const nextText = `${formatWszTimecode(tel.currentTime)} / ${formatWszTimecode(totalDur)}`;
         if (nextText !== lastTimecodeTextRef.current) {
           lastTimecodeTextRef.current = nextText;
           setTimecodeText(nextText);
         }
       } else if (timecodeRef.current) {
-        timecodeRef.current.textContent = `${formatTimecode(tel.currentTime)} / ${formatTimecode(tel.duration)}`;
+        const totalDur = tel.duration > 0 ? tel.duration : durationSec;
+        const nextText = `${formatTimecode(tel.currentTime)} / ${formatTimecode(totalDur)}`;
+        if (nextText !== lastMonoTimecodeRef.current) {
+          lastMonoTimecodeRef.current = nextText;
+          timecodeRef.current.textContent = nextText;
+        }
       }
 
+      let peaksStillSettling = false;
       const canvas = canvasRef.current;
       if (canvas) {
-        const rect = canvas.getBoundingClientRect();
         const dpr = Math.min(2, window.devicePixelRatio || 1);
-        const w = Math.max(180, Math.floor(rect.width));
-        const h = Math.max(100, Math.floor(rect.height));
+        const w = Math.max(180, canvasDims.w);
+        const h = Math.max(100, canvasDims.h);
+        const bwPx = Math.floor(w * dpr);
+        const bhPx = Math.floor(h * dpr);
 
-        if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
-          canvas.width = Math.floor(w * dpr);
-          canvas.height = Math.floor(h * dpr);
+        if (canvas.width !== bwPx || canvas.height !== bhPx) {
+          canvas.width = bwPx;
+          canvas.height = bhPx;
         }
 
         const ctx = canvas.getContext("2d");
@@ -238,7 +321,6 @@ export function SpectrumDeck({
           ctx.save();
           ctx.scale(dpr, dpr);
 
-          const pal = palRef.current;
           const bg = ctx.createLinearGradient(0, 0, 0, h);
           bg.addColorStop(0, pal.bg);
           bg.addColorStop(1, pal.bgGradientBottom);
@@ -264,7 +346,7 @@ export function SpectrumDeck({
           }
 
           // Vertical dashed lines at detected fault frequencies
-          for (const pin of faultPinsRef.current) {
+          for (const pin of faultPins) {
             const mx = freqToX(pin.hz, w);
             ctx.strokeStyle =
               pin.severity === "warn" ? "rgba(239,68,68,0.28)" : "rgba(34,211,238,0.24)";
@@ -276,19 +358,17 @@ export function SpectrumDeck({
             ctx.setLineDash([]);
           }
 
-          const samples = 140;
-          const activeGraph = graphRef.current;
-          const bypassed = rawBypassRef.current;
           const standby = dspEngine.getStandbySpectrumDb();
+          const { sampleFreqs, sampleTransferDb, bandFreqs, bandTransferDb } = cachedCurves;
 
           const prePts: Array<[number, number]> = [];
           const postPts: Array<[number, number]> = [];
           const curvePts: Array<[number, number]> = [];
 
-          for (let i = 0; i <= samples; i++) {
-            const x = (i / samples) * w;
-            const freq = xToFreq(x, w);
-            const transferDb = bypassed ? 0 : evaluateCompiledTransferCurveDb(freq, activeGraph);
+          for (let i = 0; i <= SPECTRUM_SAMPLES; i++) {
+            const x = (i / SPECTRUM_SAMPLES) * w;
+            const freq = sampleFreqs[i] ?? MIN_FREQ;
+            const transferDb = sampleTransferDb[i] ?? 0;
             const preDb = tel.isPlaying
               ? sampleFftAtFreq(tel.preFft, freq, tel.sampleRate)
               : sampleStandbySpectrum(standby, freq);
@@ -338,17 +418,16 @@ export function SpectrumDeck({
               ctx.restore();
             }
 
-            const bandCount = 36;
             const gap = 2;
-            const bw = Math.max(3, (w - 8 - (bandCount - 1) * gap) / bandCount);
+            const bw = Math.max(3, (w - 8 - (WINAMP_BANDS - 1) * gap) / WINAMP_BANDS);
             const peaks = winampPeaksRef.current;
             const usableH = h - 22;
             const visBars = pal.visBars;
             const hasVisBars = Boolean(visBars && visBars.length > 0);
-            for (let b = 0; b < bandCount; b++) {
+            for (let b = 0; b < WINAMP_BANDS; b++) {
               const bx = 4 + b * (bw + gap);
-              const freq = xToFreq(bx + bw / 2, w);
-              const transferDb = bypassed ? 0 : evaluateCompiledTransferCurveDb(freq, activeGraph);
+              const freq = bandFreqs[b] ?? MIN_FREQ;
+              const transferDb = bandTransferDb[b] ?? 0;
               const preDb = tel.isPlaying
                 ? sampleFftAtFreq(tel.preFft, freq, tel.sampleRate)
                 : sampleStandbySpectrum(standby, freq);
@@ -358,6 +437,9 @@ export function SpectrumDeck({
               const norm = Math.max(0, Math.min(1, (postDb + 74) / 70));
               const prevPk = peaks[b] ?? 0;
               const nextPk = norm >= prevPk ? norm : Math.max(norm, prevPk - 0.012);
+              if (!activePlay && nextPk > norm + 0.005) {
+                peaksStillSettling = true;
+              }
               peaks[b] = nextPk;
 
               const segStep = 4;
@@ -365,19 +447,21 @@ export function SpectrumDeck({
               const lit = Math.round(norm * maxSegs);
               for (let s = 0; s < lit; s++) {
                 const frac = s / Math.max(1, maxSegs - 1);
-                if (hasVisBars && visBars && !bypassed) {
+                if (hasVisBars && visBars && !rawBypass) {
                   const barIdx = Math.min(visBars.length - 1, Math.floor(frac * visBars.length));
                   ctx.fillStyle = visBars[barIdx] ?? "#00ff41";
                 } else {
-                  ctx.fillStyle = bypassed
-                    ? "#ff3b30"
+                  ctx.fillStyle = rawBypass
+                    ? pal.isWsz
+                      ? pal.bypassCurveStroke
+                      : "#ff3b30"
                     : frac > 0.78
                       ? "#ff3b30"
                       : frac > 0.52
                         ? "#ffde00"
                         : "#00ff41";
                 }
-                ctx.globalAlpha = pal.isWsz ? 0.82 : 0.72;
+                ctx.globalAlpha = pal.isWsz ? 1 : 0.72;
                 ctx.fillRect(bx, h - 16 - (s + 1) * segStep, bw, segStep - 1.5);
               }
               ctx.globalAlpha = 1;
@@ -397,8 +481,15 @@ export function SpectrumDeck({
               ctx.lineTo(lastPost[0], h);
               ctx.closePath();
               const fill = ctx.createLinearGradient(0, 10, 0, h);
-              fill.addColorStop(0, bypassed ? "rgba(239,68,68,0.22)" : pal.postFillTop);
-              fill.addColorStop(1, pal.postFillBottom);
+              if (!rawBypass && skin === "burn-the-chat" && !activeWsz) {
+                fill.addColorStop(0, "rgba(255, 240, 106, 0.88)");
+                fill.addColorStop(0.28, "rgba(255, 197, 49, 0.68)");
+                fill.addColorStop(0.62, "rgba(255, 77, 28, 0.48)");
+                fill.addColorStop(1, "rgba(226, 36, 27, 0.08)");
+              } else {
+                fill.addColorStop(0, rawBypass ? "rgba(239,68,68,0.22)" : pal.postFillTop);
+                fill.addColorStop(1, pal.postFillBottom);
+              }
               ctx.fillStyle = fill;
               ctx.fill();
             }
@@ -419,14 +510,15 @@ export function SpectrumDeck({
           ctx.save();
           ctx.strokeStyle = pal.rawStroke;
           ctx.lineWidth = 1.25;
-          ctx.setLineDash([4, 3]);
+          ctx.setLineDash([2, 3]);
           strokePts(prePts);
           ctx.restore();
 
           // Filter transfer curve
-          if (!bypassed) {
+          if (!rawBypass) {
             ctx.save();
             ctx.strokeStyle = pal.curveStroke;
+            ctx.setLineDash([8, 3]);
             ctx.lineWidth = 1.7;
             ctx.shadowColor = pal.curveGlow;
             ctx.shadowBlur = 5;
@@ -436,9 +528,9 @@ export function SpectrumDeck({
 
           // Post-FX glow trace (subtle outline over bars on Winamp)
           ctx.save();
-          ctx.strokeStyle = bypassed ? pal.bypassCurveStroke : pal.postStroke;
+          ctx.strokeStyle = rawBypass ? pal.bypassCurveStroke : pal.postStroke;
           ctx.lineWidth = pal.winampBars ? 1.35 : 1.9;
-          ctx.shadowColor = bypassed ? pal.bypassCurveStroke : pal.postStroke;
+          ctx.shadowColor = rawBypass ? pal.bypassCurveStroke : pal.postStroke;
           ctx.shadowBlur = 6;
           strokePts(postPts);
           ctx.restore();
@@ -476,17 +568,81 @@ export function SpectrumDeck({
           ctx.restore();
         }
       }
-      rafId = requestAnimationFrame(draw);
+      return activePlay || peaksStillSettling;
     };
 
-    rafId = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(rafId);
-  }, []);
+    const loop = () => {
+      if (cancelled) return;
+      if (typeof document !== "undefined" && document.hidden) {
+        if (isPlaying) rafId = requestAnimationFrame(loop);
+        return;
+      }
+      if (drawFrame()) {
+        rafId = requestAnimationFrame(loop);
+      }
+    };
+
+    const unsubVisual = dspEngine.subscribeVisualUpdate(() => {
+      if (!cancelled && !isPlaying) {
+        drawFrame();
+      }
+    });
+
+    const onVisChange = () => {
+      if (!document.hidden && !cancelled) {
+        if (isPlaying) {
+          cancelAnimationFrame(rafId);
+          rafId = requestAnimationFrame(loop);
+        } else {
+          drawFrame();
+        }
+      }
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisChange);
+    }
+
+    if (isPlaying) {
+      rafId = requestAnimationFrame(loop);
+    } else if (drawFrame()) {
+      rafId = requestAnimationFrame(loop);
+    }
+
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+      unsubVisual();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisChange);
+      }
+    };
+  }, [isPlaying, rawBypass, faultPins, skin, wszSkin, pal, canvasDims, durationSec, cachedCurves]);
 
   const placedPins = useMemo(
     () => layoutNonOverlappingPins(faultPins, canvasDims.w),
     [faultPins, canvasDims.w],
   );
+
+  const placedHandles = useMemo(() => {
+    if (rawBypass) return [];
+    const placed: Array<{ handle: SpectrumEqHandle; x: number; y: number }> = [];
+    for (const handle of compiledGraph.eqHandles) {
+      const x = Math.max(26, Math.min(canvasDims.w - 26, freqToX(handle.freqHz, canvasDims.w)));
+      const curveDb = handle.hasVerticalGain
+        ? handle.gainDb
+        : evaluateCompiledTransferCurveDb(handle.freqHz, compiledGraph, sampleRate);
+      let y = Math.max(30, Math.min(canvasDims.h - 24, dbToY(-34 + curveDb * 1.15, canvasDims.h)));
+      for (const prev of placed) {
+        if (Math.abs(x - prev.x) < 46 && Math.abs(y - prev.y) < 20) {
+          const up = prev.y - 22;
+          const down = prev.y + 22;
+          y = down <= canvasDims.h - 22 ? down : Math.max(30, up);
+        }
+      }
+      placed.push({ handle, x, y });
+    }
+    return placed;
+  }, [rawBypass, compiledGraph, canvasDims.w, canvasDims.h, sampleRate]);
 
   const startHandleDrag = (e: React.PointerEvent<HTMLButtonElement>, handle: SpectrumEqHandle) => {
     e.preventDefault();
@@ -549,13 +705,13 @@ export function SpectrumDeck({
               fallbackClassName="font-mono-tech whitespace-nowrap text-[9px] font-semibold tracking-[0.12em] uppercase"
             />
             <span
-              className="font-mono-tech hidden truncate text-[9px] sm:inline"
-              style={{ color: pal.gridText, opacity: 0.85 }}
+              className="font-mono-tech hidden truncate text-[10px] sm:inline"
+              style={{ color: pal.gridText }}
             >
               {clipLabel}
             </span>
           </div>
-          <div className="font-mono-tech flex shrink-0 items-center gap-2 whitespace-nowrap text-[8.5px]">
+          <div className="font-mono-tech flex shrink-0 items-center gap-2 whitespace-nowrap text-[10px]">
             <span className="flex items-center gap-1" style={{ color: pal.gridText }}>
               <span
                 className="inline-block w-2 border-t border-dashed"
@@ -582,12 +738,9 @@ export function SpectrumDeck({
               {rawBypass ? "BYPASS" : "POST"}
             </span>
             {!rawBypass && (
-              <span
-                className="hidden items-center gap-1 sm:flex"
-                style={{ color: pal.curveStroke }}
-              >
+              <span className="flex items-center gap-1" style={{ color: pal.curveStroke }}>
                 <span
-                  className="inline-block w-2 border-t"
+                  className="inline-block w-3 border-t border-dashed"
                   style={{ borderColor: pal.curveStroke }}
                 />
                 CURVE
@@ -595,7 +748,7 @@ export function SpectrumDeck({
             )}
             {!isPlaying && (
               <span
-                className="rounded border px-1 text-[7.5px] uppercase"
+                className="rounded border px-1 text-[9px] uppercase"
                 style={{
                   borderColor: pal.grid,
                   backgroundColor: pal.bgGradientBottom,
@@ -617,7 +770,9 @@ export function SpectrumDeck({
 
           {/* Non-overlapping clickable fault pins */}
           {placedPins.map(({ pin, leftPx }) => {
-            const transfer = rawBypass ? 0 : evaluateCompiledTransferCurveDb(pin.hz, compiledGraph);
+            const transfer = rawBypass
+              ? 0
+              : evaluateCompiledTransferCurveDb(pin.hz, compiledGraph, sampleRate);
             const ev = evaluateFaultPinStatus(pin, transfer, rawBypass);
             const pillCls =
               ev.status === "resolved"
@@ -653,91 +808,67 @@ export function SpectrumDeck({
           })}
 
           {/* Touch-safe draggable EQ handles with anti-overlap stagger on narrow viewports */}
-          {!rawBypass &&
-            (() => {
-              const placed: Array<{ handle: SpectrumEqHandle; x: number; y: number }> = [];
-              for (const handle of compiledGraph.eqHandles) {
-                const x = Math.max(
-                  26,
-                  Math.min(canvasDims.w - 26, freqToX(handle.freqHz, canvasDims.w)),
-                );
-                const curveDb = handle.hasVerticalGain
-                  ? handle.gainDb
-                  : evaluateCompiledTransferCurveDb(handle.freqHz, compiledGraph);
-                let y = Math.max(
-                  30,
-                  Math.min(canvasDims.h - 24, dbToY(-34 + curveDb * 1.15, canvasDims.h)),
-                );
-                for (const prev of placed) {
-                  if (Math.abs(x - prev.x) < 46 && Math.abs(y - prev.y) < 20) {
-                    const up = prev.y - 22;
-                    const down = prev.y + 22;
-                    y = down <= canvasDims.h - 22 ? down : Math.max(30, up);
-                  }
-                }
-                placed.push({ handle, x, y });
-              }
-              return placed;
-            })().map(({ handle, x, y }) => {
-              const tokens = ACCENT_TOKENS[handle.accent] ?? ACCENT_TOKENS.emerald;
-              const active = draggingHandleId === handle.id || hoveredHandleId === handle.id;
+          {placedHandles.map(({ handle, x, y }) => {
+            const tokens = ACCENT_TOKENS[handle.accent] ?? ACCENT_TOKENS.emerald;
+            const active = draggingHandleId === handle.id || hoveredHandleId === handle.id;
 
-              return (
-                <button
-                  key={handle.id}
-                  type="button"
-                  onPointerDown={(e) => startHandleDrag(e, handle)}
-                  onPointerEnter={() => {
-                    setHoveredHandleId(handle.id);
-                    onActiveStageChange(handle.stageId);
-                  }}
-                  onPointerLeave={() => {
-                    setHoveredHandleId((prev) => (prev === handle.id ? null : prev));
-                    if (!draggingHandleId) onActiveStageChange(null);
-                  }}
-                  style={{
-                    left: `${x}px`,
-                    top: `${y}px`,
-                    borderColor: handle.bypassed ? "#5e636e" : tokens.hex,
-                    boxShadow: handle.bypassed
-                      ? "none"
-                      : active
-                        ? `0 0 12px ${tokens.hex}`
-                        : `0 0 6px ${tokens.glow}`,
-                  }}
-                  aria-label={`Drag ${handle.stageName} ${handle.label}`}
-                  className={`font-mono-tech absolute z-30 flex h-[18px] -translate-x-1/2 -translate-y-1/2 touch-none items-center gap-1 rounded-full border-[1.5px] bg-[#111214]/92 px-1.5 text-[8px] font-bold tracking-wider text-[#f4f1ea] uppercase ${
-                    handle.freqVar && handle.hasVerticalGain
-                      ? "cursor-move"
-                      : handle.freqVar
-                        ? "cursor-ew-resize"
-                        : "cursor-ns-resize"
-                  } ${handle.bypassed ? "opacity-45" : ""}`}
-                >
-                  <span
-                    className="h-1.5 w-1.5 shrink-0 rounded-full"
-                    style={{ backgroundColor: handle.bypassed ? "#686e7b" : tokens.hex }}
-                  />
-                  <span>{handle.label}</span>
-                  {active && (
-                    <span className="font-mono-tech pointer-events-none absolute -top-6 left-1/2 -translate-x-1/2 rounded border border-white/15 bg-[#111318]/95 px-1.5 py-[1px] text-[8px] whitespace-nowrap text-[#f4f1ea]">
-                      {handle.freqHz >= 1000
-                        ? `${(handle.freqHz / 1000).toFixed(2)}kHz`
-                        : `${Math.round(handle.freqHz)}Hz`}
-                      {handle.hasVerticalGain
-                        ? ` ${handle.gainDb >= 0 ? "+" : ""}${handle.gainDb.toFixed(1)}dB`
-                        : ""}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+            return (
+              <button
+                key={handle.id}
+                type="button"
+                onPointerDown={(e) => startHandleDrag(e, handle)}
+                onPointerEnter={() => {
+                  setHoveredHandleId(handle.id);
+                  onActiveStageChange(handle.stageId);
+                }}
+                onPointerLeave={() => {
+                  setHoveredHandleId((prev) => (prev === handle.id ? null : prev));
+                  if (!draggingHandleId) onActiveStageChange(null);
+                }}
+                style={{
+                  left: `${x}px`,
+                  top: `${y}px`,
+                  borderColor: handle.bypassed ? "#5e636e" : tokens.hex,
+                  boxShadow: handle.bypassed
+                    ? "none"
+                    : active
+                      ? `0 0 12px ${tokens.hex}`
+                      : `0 0 6px ${tokens.glow}`,
+                }}
+                aria-label={`Drag ${handle.stageName} ${handle.label}`}
+                className={`font-mono-tech absolute z-30 flex h-[18px] -translate-x-1/2 -translate-y-1/2 touch-none items-center gap-1 rounded-full border-[1.5px] bg-[#111214]/92 px-1.5 text-[8px] font-bold tracking-wider text-[#f4f1ea] uppercase ${
+                  handle.freqVar && handle.hasVerticalGain
+                    ? "cursor-move"
+                    : handle.freqVar
+                      ? "cursor-ew-resize"
+                      : "cursor-ns-resize"
+                } ${handle.bypassed ? "opacity-45" : ""}`}
+              >
+                <span
+                  className="h-1.5 w-1.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: handle.bypassed ? "#686e7b" : tokens.hex }}
+                />
+                <span>{handle.label}</span>
+                {active && (
+                  <span className="font-mono-tech pointer-events-none absolute -top-6 left-1/2 -translate-x-1/2 rounded border border-white/15 bg-[#111318]/95 px-1.5 py-[1px] text-[8px] whitespace-nowrap text-[#f4f1ea]">
+                    {handle.freqHz >= 1000
+                      ? `${(handle.freqHz / 1000).toFixed(2)}kHz`
+                      : `${Math.round(handle.freqHz)}Hz`}
+                    {handle.hasVerticalGain
+                      ? ` ${handle.gainDb >= 0 ? "+" : ""}${handle.gainDb.toFixed(1)}dB`
+                      : ""}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
       </div>
 
       {/* Seekable Waveform Bar (34px) */}
       <div className="rack-well flex h-[34px] shrink-0 items-center gap-2 border px-2">
         <div
+          ref={seekRef}
           role="slider"
           aria-label="Audio playhead scrubber"
           aria-valuemin={0}
@@ -754,7 +885,10 @@ export function SpectrumDeck({
           }}
           onKeyDown={(e) => {
             const now = dspEngine.getCurrentTime();
-            if (e.key === "ArrowRight") {
+            if (e.key === "Home" || e.key === "End") {
+              e.preventDefault();
+              onSeek(e.key === "Home" ? 0 : durationSec);
+            } else if (e.key === "ArrowRight") {
               e.preventDefault();
               onSeek(Math.min(durationSec, now + 0.5));
             } else if (e.key === "ArrowLeft") {
@@ -774,20 +908,18 @@ export function SpectrumDeck({
               opacity: 0.45,
             }}
           />
-          <div className="relative z-10 flex h-full w-full items-center gap-[1.5px]">
-            {(waveformPeaks.length > 0 ? waveformPeaks : Array.from({ length: 96 }, () => 0.25))
-              .map((peak, offset) => ({ id: `wf-${offset}`, peak }))
-              .map(({ id, peak }) => (
-                <div
-                  key={id}
-                  className="flex-1 rounded-full"
-                  style={{
-                    height: `${Math.max(12, Math.round(peak * 90))}%`,
-                    opacity: 0.5 + peak * 0.45,
-                    backgroundColor: waveformBarColor,
-                  }}
-                />
-              ))}
+          <div ref={waveformRef} className="relative z-10 flex h-full w-full items-center gap-px">
+            {waveform.map((peak, idx) => (
+              <div
+                key={WAVEFORM_BAR_IDS[idx]}
+                className="flex-1 rounded-full"
+                style={{
+                  height: `${Math.max(12, Math.round(peak * 90))}%`,
+                  opacity: wszSkin ? 1 : 0.5 + peak * 0.45,
+                  backgroundColor: waveformBarColor,
+                }}
+              />
+            ))}
           </div>
           {patchMarkers.map((m) => (
             <div
@@ -844,4 +976,4 @@ export function SpectrumDeck({
       </div>
     </div>
   );
-}
+});

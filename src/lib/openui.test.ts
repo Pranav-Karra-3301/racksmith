@@ -1,5 +1,5 @@
 import { createParser, generateSystemPrompt, mergeStatements } from "@openuidev/react-lang";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DEMO_CLIPS } from "../audio/demoClips";
 import { DspEngine, MAX_UPLOAD_SEC } from "../audio/dspEngine";
 import { analyzeAudioBufferFaults, evaluateFaultPinStatus } from "../audio/faultAnalyzer";
@@ -17,6 +17,7 @@ import {
   parseChordToFreqs,
   synthesizeGrooveBuffer,
 } from "../audio/grooveSynth";
+import * as levelMatch from "../audio/levelMatch";
 import {
   buildGatewayRequestBody,
   buildOpenAIRequestBody,
@@ -187,8 +188,10 @@ describe("OpenUI Schema, Presets & Groove Preservation", () => {
       "Tame Impala",
       "Parcels",
       "Scenic",
-      "SOUND DESIGN & 500-SERIES DSP MIXING PLAYBOOK",
-      "ALL-GENRE PRODUCTION MATRIX",
+      "Gm9@14:Gbm9",
+      "dotted quarter",
+      "ARRANGE",
+      "web_search",
       "Metro Boomin",
       "trap",
       "choir",
@@ -318,6 +321,101 @@ describe("OpenUI Schema, Presets & Groove Preservation", () => {
   });
 });
 
+describe("Per-effect comparison", () => {
+  it("measures stereo energy after warmup, limits correction and ignores silence", () => {
+    const buffer = createInstrumentedAudioContext().ctx.createBuffer(4, 128, 48000);
+    const setPair = (index: number, value: number) => {
+      buffer.getChannelData(index).fill(value, 32);
+      buffer.getChannelData(index + 1).fill(-value, 32);
+    };
+    buffer.getChannelData(0).fill(1, 0, 32);
+    setPair(0, 0.2);
+    expect(levelMatch.comparisonTrimDb(buffer, 32)).toBeNull();
+    setPair(2, 0.1);
+    expect(levelMatch.comparisonTrimDb(buffer, 32)).toBeCloseTo(6.02, 2);
+    setPair(2, 0.001);
+    expect(levelMatch.comparisonTrimDb(buffer, 32)).toBe(12);
+    setPair(0, 0.001);
+    setPair(2, 0.2);
+    expect(levelMatch.comparisonTrimDb(buffer, 32)).toBe(-24);
+    setPair(0, Number.NaN);
+    expect(levelMatch.comparisonTrimDb(buffer, 32)).toBeNull();
+  });
+
+  it("uses saved switches even when a generated module has a literal bypass flag", () => {
+    const parsed = expectCleanParse(
+      'root = Rack("Mix", "Test", "48kHz", [fx], [])\nfx = Module("tone", "TONE", "amber", "lowpass", false, [])',
+      "literal switch",
+    );
+    expect(compileRackGraph(parsed, { $bypass_tone: true }).stages[0]?.bypassed).toBe(true);
+    expect(compileRackGraph(parsed, { $bypass_tone: false }).stages[0]?.bypassed).toBe(false);
+  });
+
+  it("keeps playing, preserves the mix and reuses the match until a knob changes", async () => {
+    const mock = createInstrumentedAudioContext();
+    const engine = new DspEngine(() => mock.ctx);
+    const parsed = expectCleanParse(STARTER_PODCAST_PROGRAM, "compare");
+    const graph = compileRackGraph(parsed, parsed.stateDeclarations);
+    const measure = vi.spyOn(levelMatch, "measureBypass").mockResolvedValue(-4);
+    try {
+      engine.syncGraph(graph);
+      engine.restoreAudioBuffer(mock.ctx.createBuffer(2, 48000, 48000));
+      await engine.play();
+      const initial = mock.getTotalCreatedNodes();
+      await engine.compareWithout("hpf");
+      expect(engine.getComparison()).toEqual({ stageId: "hpf", measuring: false, trimDb: -4 });
+      engine.endComparison();
+      await engine.compareWithout("hpf");
+      expect(measure).toHaveBeenCalledTimes(1);
+      expect(graph.stages[0]?.bypassed).toBe(false);
+      expect(engine.getIsPlaying()).toBe(true);
+      expect(mock.getTotalCreatedNodes()).toBe(initial);
+      engine.syncGraph(compileRackGraph(parsed, { ...parsed.stateDeclarations, $midGain: 3 }));
+      expect(engine.getComparison()).toBeNull();
+      expect(measure).toHaveBeenCalledTimes(1);
+      await engine.compareWithout("hpf");
+      expect(measure).toHaveBeenCalledTimes(2);
+      engine.setBypass(true);
+      expect(engine.getComparison()).toBeNull();
+    } finally {
+      measure.mockRestore();
+      engine.dispose();
+    }
+  });
+
+  it("keeps an early comparison through the final streamed modules and discards stale renders", async () => {
+    const mock = createInstrumentedAudioContext();
+    const engine = new DspEngine(() => mock.ctx);
+    const parsed = expectCleanParse(STARTER_PODCAST_PROGRAM, "compare:stream");
+    const graph = compileRackGraph(parsed, parsed.stateDeclarations);
+    const partial = { ...graph, topologySignature: "hpf", stages: graph.stages.slice(0, 1) };
+    const measure = vi
+      .spyOn(levelMatch, "measureBypass")
+      .mockResolvedValueOnce(-4)
+      .mockResolvedValue(1);
+    try {
+      engine.syncGraph(partial, true);
+      engine.restoreAudioBuffer(mock.ctx.createBuffer(2, 48000, 48000));
+      await engine.play();
+      await engine.compareWithout("hpf");
+      engine.syncGraph(partial, false);
+      engine.syncGraph(graph, false);
+      expect(engine.getComparison()?.measuring).toBe(false);
+      await Promise.resolve();
+      expect(measure).toHaveBeenCalledTimes(2);
+      expect(engine.getComparison()?.trimDb).toBe(1);
+      const pending = engine.compareWithout("eq");
+      expect(engine.getComparison()?.measuring).toBe(true);
+      engine.pause();
+      await pending;
+      expect(engine.getComparison()).toBeNull();
+    } finally {
+      measure.mockRestore();
+      engine.dispose();
+    }
+  });
+});
+
 describe("Honest WebAudio DSP Engine, Quadrature Chorus, Clickless Reverb & Standby FFT", () => {
   it("instantiates exact real WebAudio nodes, true stereo quadrature chorus, and dual-convolver reverb", () => {
     const mock = createInstrumentedAudioContext();
@@ -429,7 +527,7 @@ describe("Honest WebAudio DSP Engine, Quadrature Chorus, Clickless Reverb & Stan
     engine.dispose();
   }, 15_000);
 
-  it("instantiates 4-stage allpass phaser & stereo autopan/pump tremolo + renders all 12 studio instruments & 9 drum kits cleanly", () => {
+  it("instantiates 4-stage allpass phaser & stereo autopan/pump tremolo + renders the full instrument and drum registries cleanly", () => {
     const mock = createInstrumentedAudioContext();
     const engine = new DspEngine(() => mock.ctx);
 
@@ -490,9 +588,9 @@ describe("Honest WebAudio DSP Engine, Quadrature Chorus, Clickless Reverb & Stan
     // Slash bass note D2 (~73.4Hz) sits below the C3–B3 chord voicing
     expect(slashBbD[0]).toBeLessThan(90);
 
-    // All 16 studio instruments & 13 drum styles synthesize non-silent, NaN-free stereo audio
-    expect(GROOVE_INSTRUMENTS).toHaveLength(16);
-    expect(GROOVE_DRUM_STYLES).toHaveLength(13);
+    // Cover every registered voice and drum style, in addition to the named genre pairs.
+    expect(GROOVE_INSTRUMENTS).toContain("flute");
+    expect(GROOVE_DRUM_STYLES).toContain("none");
     const matrix = [
       {
         inst: "brass" as const,
@@ -558,7 +656,18 @@ describe("Honest WebAudio DSP Engine, Quadrature Chorus, Clickless Reverb & Stan
         chords: "Gmaj9,Em9,Cmaj9,D6",
       },
     ];
-    for (const row of matrix) {
+    const instruments = new Set<string>(matrix.map((row) => row.inst));
+    const drums = new Set<string>(matrix.map((row) => row.drum));
+    const extraVoices = GROOVE_INSTRUMENTS.filter((voice) => !instruments.has(voice));
+    const extraKits = GROOVE_DRUM_STYLES.filter((kit) => !drums.has(kit));
+    const rest = Array.from({ length: Math.max(extraVoices.length, extraKits.length) }, (_, i) => ({
+      inst: extraVoices[i] ?? ("piano" as const),
+      drum: extraKits[i] ?? ("none" as const),
+      bpm: 126,
+      bass: "C2,.,G2,E2,F2,.,C3,F2,G2,.,D3,G2,C2,.,.,.",
+      chords: "Cm,Fm,G7,Cm",
+    }));
+    for (const row of [...matrix, ...rest]) {
       const buf = synthesizeGrooveBuffer(mock.ctx, {
         signature: `test:${row.inst}:${row.drum}`,
         title: row.inst,
@@ -712,6 +821,8 @@ describe("Honest WebAudio DSP Engine, Quadrature Chorus, Clickless Reverb & Stan
     expect(
       mudPin && evaluateFaultPinStatus(mudPin, evaluateCompiledTransferCurveDb(180, graph)).status,
     ).toBe("resolved");
+    // The neutral master leaves sibilance for a separate, targeted repair.
+    expect(Math.abs(evaluateCompiledTransferCurveDb(6500, graph))).toBeLessThanOrEqual(0.25);
     expect(
       essPin && evaluateFaultPinStatus(essPin, evaluateCompiledTransferCurveDb(6500, graph)).status,
     ).toBe("unresolved");
@@ -838,7 +949,10 @@ describe("Shared Server API, Reasoning Effort Speed Fix, SSE Error Handling & Sh
       const req = new Request("http://localhost/api/rack", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: "Bohemian Rhapsody in synth pop", mode: "build" }),
+        body: JSON.stringify({
+          prompt: "Create a 55 second original synth pop song at 120 BPM",
+          mode: "build",
+        }),
       });
       const res = await handleRackRequest(req, { THESYS_API_KEY: "test-key" });
       expect(fetchCalls).toBe(3); // Tried all 3 models in failover chain
@@ -846,9 +960,9 @@ describe("Shared Server API, Reasoning Effort Speed Fix, SSE Error Handling & Sh
       expect(res.headers.get("X-Racksmith-Mode")).toBe("demo");
       expect(res.headers.get("X-Racksmith-Fallback")).toBe("quota");
       const text = await res.text();
-      const parsed = expectCleanParse(text, "failover:bohemian");
+      const parsed = expectCleanParse(text, "failover:original");
       const graph = compileRackGraph(parsed, parsed.stateDeclarations);
-      expect(graph.source?.title).toContain("Rhapsody");
+      expect(graph.source?.title).toContain("Night Drive");
       const mock = createInstrumentedAudioContext();
       if (!graph.source) throw new Error("Expected Groove source");
       const buf = synthesizeGrooveBuffer(mock.ctx, graph.source);

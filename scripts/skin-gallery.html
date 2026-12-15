@@ -1,0 +1,475 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="data:,">
+<title>Winamp skin review · RackSmith</title>
+<style>
+:root{--bg:#0e1013;--surface:#181b20;--sunken:#090b0d;--rim:#30343a;--ink:#f5f7fa;--quiet:#b0b6c0;--dim:#969eaa;--green:#c8fb78;--green-dark:#202c1c;--unit:ui-monospace,"SF Mono",Menlo,Consolas,monospace;--edge:clamp(18px,2.1vw,36px)}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--bg);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+button,select{-webkit-tap-highlight-color:transparent;font:inherit;font-weight:550;color:inherit;background:none;border:0;border-radius:7px;cursor:pointer;padding:0}
+button{display:inline-flex;align-items:center;justify-content:center;gap:7px;touch-action:manipulation}
+button,select,.source{transition:color .14s,background-color .14s,box-shadow .14s}
+button:hover,select:hover{background-color:#242831;color:#fff}
+button:active{background-color:#323845}
+:focus-visible{outline:2px solid #b5dfff;outline-offset:3px;z-index:1}
+button:disabled{cursor:default;color:#6a7179}
+svg{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
+h1,h2,h3,p,figure,dl,dd{margin:0}
+img{display:block;max-width:100%}
+[hidden]{display:none!important}
+header{border-bottom:1px solid var(--rim);background:#121418}
+.top,main{margin:auto;max-width:1712px;padding-inline:var(--edge)}
+.top,.brand,.summary,.titlebar,.tools,.step,.pair,.tabs,.toggle,.stat,.caption,.detailhead,.scale,.zoombar,.headrow{display:flex;align-items:center}
+.top,.titlebar,.tools,.caption,.zoombar,.headrow{justify-content:space-between}
+.top{height:64px;gap:16px}
+.brand{gap:19px}
+.brand img{width:131px}
+h1{font-weight:600;font-size:17px;line-height:1.2;border-left:1px solid #3b414a;padding-left:19px;letter-spacing:-.35px}
+.summary{gap:20px}
+.stat{gap:7px;font-size:13px;color:var(--quiet)}
+.stat svg,.verified svg{color:var(--green)}
+#notes,.outline,.step button,.mobilepick,.close{background:var(--surface);box-shadow:inset 0 0 0 1px #373d45}
+#notes:hover,.outline:hover,.step button:hover,.close:hover{background:#2b3038}
+#notes,.outline,.close{height:36px;padding:0 13px;font-size:13px}
+main{display:grid;grid-template-columns:235px minmax(0,1fr);align-items:start;gap:clamp(18px,2.15vw,38px);padding-top:22px;padding-bottom:26px}
+aside{position:sticky;top:10px}
+.eyebrow,.tiny{font:600 11px/1.4 var(--unit);text-transform:uppercase;letter-spacing:1.05px;color:var(--quiet)}
+aside .eyebrow{display:flex;justify-content:space-between;padding:0 7px 10px;height:30px}
+.tiny{letter-spacing:.6px}
+#skinlist{display:grid;gap:4px}
+.skin{width:100%;gap:11px;justify-content:start;text-align:left;padding:8px;height:clamp(54px,7.95svh,73px);border:1px solid transparent;border-radius:8px}
+.skin img{width:68px;box-shadow:0 0 0 1px #ffffff20;flex:none}
+.name{font-size:13px;display:block;line-height:1.22;letter-spacing:-.1px}
+.source{display:block;font-size:11px;font-weight:450;color:var(--dim);margin-top:3px;line-height:1.15}
+.skin[aria-pressed=true]{background:var(--green-dark);border-color:#567244}
+.skin[aria-pressed=true] .name{color:var(--green)}
+.skin[aria-pressed=true] .source{color:#c1cdb9}
+.workspace{min-width:0}
+.mobilepick{display:none;border-radius:7px}#jump{display:none}
+.titlebar{min-height:36px;gap:15px}
+#skinname{font-size:clamp(22px,2vw,30px);font-weight:640;line-height:1.15;letter-spacing:-.85px}
+.step{gap:6px;flex:none}
+.step span{font:12px var(--unit);color:var(--quiet);margin-right:6px}
+.step button,.close{width:36px;height:36px;padding:0}
+.tools{gap:14px;margin:15px 0 13px;flex-wrap:wrap}
+.tabs,.toggle,.scale{background:var(--sunken);padding:3px;gap:2px;border-radius:9px;box-shadow:inset 0 0 0 1px var(--rim)}
+.tabs button,.toggle button,.scale button{min-height:31px;padding:0 13px;font-size:13px;color:var(--quiet);border-radius:6px}
+.tabs button[aria-pressed=true],.scale button[aria-pressed=true]{color:#fff;background:#333942;box-shadow:inset 0 0 0 1px #454b53}
+.tabs svg,.outline svg,#notes svg{width:16px;height:16px}
+.pair{gap:12px}
+.toggle button{font:600 12px var(--unit);min-width:44px;padding:0 10px}
+.toggle button[aria-pressed=true]{color:#1a1e23;background:#e3e8ee}
+.toggle button[data-power=on][aria-pressed=true]{color:#1c2913;background:var(--green)}
+.tiny{display:inline-flex;align-items:center;gap:5px}
+#powerlabel{font-size:12px;color:var(--quiet)}
+#zoom{padding:0 13px}
+#screen{width:100%;display:grid;grid-template-columns:minmax(0,1fr);gap:20px;align-items:start}
+#capture{position:relative;display:block;width:100%;padding:0;cursor:zoom-in;background:var(--sunken);border-radius:5px;overflow:hidden;box-shadow:0 0 0 1px #ffffff1f}
+#shot{width:100%;height:auto}
+#screen[data-mode=desktop] #picture{max-width:max(770px,calc((100svh - 228px)*1.77865));width:100%;justify-self:center}
+#screen[data-mode=phone]{grid-template-columns:320px minmax(0,1fr);gap:clamp(20px,3vw,60px)}
+#screen[data-mode=phone] #picture{max-width:320px;justify-self:center}
+.caption{color:var(--quiet);font-size:12px;gap:10px;margin-top:11px;flex-wrap:wrap}
+#dimensions{font:11px var(--unit);color:var(--dim)}
+#art{display:grid;gap:16px;grid-template-columns:repeat(2,minmax(0,1fr));min-width:0}
+#screen[data-mode=phone] #art{grid-template-columns:1fr}
+.plate{background:var(--surface);border:1px solid var(--rim);border-radius:10px;min-width:0;overflow:hidden}
+.detailhead{justify-content:space-between;gap:10px;padding:15px 17px;font-size:14px;font-weight:600;letter-spacing:-.15px}
+.detailhead small{font:11px var(--unit);color:var(--quiet);letter-spacing:0;white-space:nowrap}
+.enlarge{display:grid;grid-template-columns:minmax(0,1fr);place-items:center;border-radius:0;background-color:#0a0c0f;background-image:radial-gradient(#252831 .8px,transparent 1px);background-size:9px 9px;width:100%;padding:29px 13px 22px;min-height:130px;cursor:zoom-in;position:relative}
+.enlarge:focus-visible{outline-offset:-2px}
+.enlarge:after{content:"+";position:absolute;right:5px;top:5px;width:20px;height:20px;font:17px/18px var(--unit);background:#181b20;color:var(--quiet);border-radius:4px;border:1px solid #444953}
+.enlarge img{width:min(550px,100%);image-rendering:pixelated}
+.plate p,.extra{color:var(--quiet);font-size:13px;padding:13px 17px;line-height:1.5}
+.plate:first-child,.plate:nth-child(2){display:flex;flex-direction:column}
+.plate .enlarge{flex:1}
+#art .switches{grid-column:1/-1}
+.comparison{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--rim);text-align:center}
+.comparison .enlarge{grid-template-rows:auto auto;gap:11px;padding:29px 10px 16px}
+.comparison img{width:min(114px,95%)}
+.comparison span{color:var(--quiet);font:12px var(--unit)}
+.extra{padding:0;display:flex;align-items:center;gap:8px}
+.extra svg{color:var(--green);width:16px}
+dialog{background:var(--surface);border:1px solid #383e48;color:var(--ink);width:min(540px,calc(100% - 24px));max-height:calc(100svh - 40px);overscroll-behavior:contain;padding:0;border-radius:13px;box-shadow:0 18px 100px #0009}
+dialog::backdrop{background:#03050acc;backdrop-filter:blur(5px)}
+body:has(dialog[open]){overflow:hidden}
+.headrow,.zoombar{gap:14px;padding:15px 20px;background:#181b20;border-bottom:1px solid #323740;position:sticky;top:0;z-index:2}
+.headrow h2{font-size:19px;letter-spacing:-.4px}
+.notesbody{padding:20px}
+.notesbody p{font-size:14px;color:#c2c7d0;margin-top:5px}
+.notesbody h3{font-size:14px;margin-top:19px}
+.notesbody .verified{display:flex;gap:9px;align-items:center;font-weight:580;font-size:16px;color:var(--ink);margin:0;letter-spacing:-.2px}
+.notesbody details{border-top:1px solid #353b43;padding-top:16px;margin-top:18px;color:#ced4dc}
+.notesbody summary{cursor:pointer}
+.notesbody ul{padding-left:20px;font-size:13px;line-height:1.5}
+.notesbody li+li{margin-top:6px}
+#viewer{width:100%;max-width:100vw;height:100%;max-height:100dvh;background:var(--sunken);border-radius:0;border:0}
+#viewer[open]{display:flex;flex-direction:column}
+.zoombar{flex:none;position:static;min-height:62px;padding-block:10px}
+.zoombar h2{font-size:15px;font-weight:600;line-height:1.25;margin-right:auto}
+#zoomlabel{font-size:12px;color:var(--quiet);display:block;font-weight:400;margin-top:3px}
+#viewport{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-color:#606a76 #14171c}
+#viewport:focus-visible{outline-offset:-2px}
+#canvas{min-height:100%;width:max-content;min-width:100%;display:grid;place-items:center}
+#large{max-width:none;flex:none;user-select:none;-webkit-user-drag:none;cursor:grab;touch-action:auto}
+#large.pixel{image-rendering:pixelated}
+#large.dragging{cursor:grabbing}
+.sr{clip-path:inset(50%);position:absolute;width:1px;height:1px;overflow:hidden;white-space:nowrap}
+@media(max-width:1120px){
+ main{grid-template-columns:200px minmax(0,1fr)}
+ .skin{gap:8px}.skin img{width:50px}.name{font-size:12px}.pair{gap:9px}.tabs button{padding-inline:10px}
+ #screen[data-mode=phone]{grid-template-columns:320px minmax(0,1fr);gap:15px}
+ #art{grid-template-columns:1fr}
+}
+@media(max-width:950px){
+ main{display:block;max-width:900px;padding-top:17px}
+ aside,#skinname{display:none}
+ .titlebar{gap:9px}
+ .mobilepick{min-width:0;flex:1;display:flex;align-items:center;position:relative}
+ .mobilepick svg{position:absolute;right:11px;pointer-events:none}
+ .mobilepick select{flex:1;width:100%;min-height:42px;padding:0 36px 0 13px;appearance:none;color:#f1f4f9;font-size:16px;text-overflow:ellipsis}
+ .step button{height:42px;width:42px}
+ #screen[data-mode=desktop] #picture{max-width:100%}
+ .step span{font-size:11px}
+}
+@media(max-width:740px){
+ :root{--edge:14px}
+ .top{height:56px}.brand img{width:103px}.brand{gap:13px}h1{font-size:15px;padding-left:13px}
+ .summary{gap:11px}.stat{font-size:12px}.stat span{display:none}
+ main{padding-top:13px}
+ .tabs button,.toggle button,.scale button{min-height:36px}
+ .pair{gap:8px}
+ .tabs button{padding-inline:10px}
+ .tools{gap:10px;margin:12px 0}
+ #screen[data-mode=phone]{grid-template-columns:minmax(0,1fr)}
+ .caption{display:block;line-height:1.55}
+ #dimensions{display:block;margin-top:4px}
+ .zoombar{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;padding:9px 12px}
+ .scale button{padding-inline:9px}
+}
+@media(max-width:1370px) and (min-height:530px), (max-height:825px) and (min-height:530px){
+ .tools{position:sticky;z-index:3;top:0;padding:8px 0;background:var(--bg);margin:7px 0 5px}
+}
+@media(max-width:740px){
+ .tools{margin-inline:calc(var(--edge) * -1);padding-inline:var(--edge)}
+ .workspace:has(#screen[data-mode=phone]) #powerlabel{display:none}
+ .workspace:has(#screen[data-mode=phone]) #jump{display:inline-flex;color:#d6dce7;font-size:12px;gap:4px;font-weight:550;min-height:41px;padding:0 4px}
+ #jump svg{height:15px;width:15px;color:var(--green)}
+}
+@media(max-width:635px){
+ .stat{display:none}
+ .tools{display:grid;grid-template-columns:1fr}
+ .tabs button{flex:1;padding-inline:5px;font-size:13px}
+ .pair{justify-content:space-between}
+ .pair #zoom{margin-left:auto;height:42px}
+ .toggle button{min-width:45px}
+ .caption{text-align:center}
+ .notesbody,.headrow{padding:15px}
+}
+@media(max-width:500px){
+ :root{--edge:10px}
+ .brand{gap:9px}
+ .brand img{width:96px}
+ h1{padding-left:9px;font-size:15px}
+ .top{gap:5px}
+ .brand .extended,#notes span,.step span{display:none}h1:first-letter{text-transform:uppercase}
+ #notes{width:40px;padding:0;height:38px}
+ #notes svg{width:19px;height:19px}
+ .step{gap:5px}
+ .step button{width:39px}
+ .mobilepick select{padding-left:10px;font-size:15px}
+ .titlebar{gap:6px}
+ #powerlabel{font-size:12px}
+ .headrow h2{font-size:18px}
+ .detailhead{padding:12px 11px;font-size:13px}
+ .detailhead small{font-size:10px}
+ .plate p{padding:12px 11px}
+ .zoombar{grid-template-columns:1fr auto}
+ .zoombar .scale{grid-area:2/1/3/3}
+ .scale button{flex:1}
+ .zoombar h2{font-size:14px}
+ #screen[data-mode=phone] #picture{width:min(320px,100vw)}
+ #screen[data-mode=phone] #capture{border-radius:0}
+}
+@media(max-width:350px){
+ .tabs button{font-size:12px;gap:5px;padding-inline:3px}
+ .toggle button{min-width:42px}
+ #zoom{padding:0 10px}
+ .pair{gap:6px}
+ .mobilepick select{font-size:14px}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="check" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/><path d="m6 10 2.6 2.7 5.5-5.4"/></symbol>
+<symbol id="info" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/><path d="M10 14V9m0-3v.25"/></symbol>
+<symbol id="left" viewBox="0 0 20 20"><path d="m12 4-6 6 6 6"/></symbol>
+<symbol id="right" viewBox="0 0 20 20"><path d="m8 4 6 6-6 6"/></symbol>
+<symbol id="down" viewBox="0 0 20 20"><path d="m5 8 5 5 5-5"/></symbol>
+<symbol id="monitor" viewBox="0 0 20 20"><rect x="1.5" y="3" width="17" height="11.5" rx="1.4"/><path d="M10 15v2H6h8"/></symbol>
+<symbol id="phone" viewBox="0 0 20 20"><rect x="4.5" y="1.5" width="11" height="17" rx="2"/><path d="M9 15.5h2"/></symbol>
+<symbol id="artwork" viewBox="0 0 20 20"><rect x="2" y="2" width="16" height="16" rx="2"/><circle cx="7" cy="7" r="1.3"/><path d="m2 15 4-4 2 2 6-6 4 4"/></symbol>
+<symbol id="magnify" viewBox="0 0 20 20"><circle cx="8.2" cy="8.2" r="6.4"/><path d="m13 13 5 5M8.2 5.5v5.4m-2.7-2.7h5.4"/></symbol>
+<symbol id="cross" viewBox="0 0 20 20"><path d="m4 4 12 12M16 4 4 16"/></symbol>
+</svg>
+<header><div class="top">
+  <div class="brand"><img src="__LOGO__" alt="RackSmith"><h1><span class="extended">Winamp </span>skin review</h1></div>
+  <div class="summary">
+    <div class="stat"><svg aria-hidden="true"><use href="#check"/></svg>__TOTAL__ layouts<span>· 0 failures</span></div>
+    <button type="button" id="notes" aria-label="Test notes" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#info"/></svg><span>Test notes</span></button>
+  </div>
+</div></header>
+<main>
+  <aside><div class="eyebrow">Winamp skins<span>__COUNT__</span></div><nav id="skinlist" aria-label="Choose a skin"></nav></aside>
+  <section class="workspace" aria-label="Skin comparison">
+    <div class="titlebar">
+      <h2 id="skinname"></h2>
+      <div class="mobilepick"><select aria-label="Choose a skin" id="selector"></select><svg aria-hidden="true"><use href="#down"/></svg></div>
+      <div class="step"><span id="counter"></span>
+        <button type="button" id="prev" aria-label="Previous skin" title="Previous skin (←)"><svg aria-hidden="true"><use href="#left"/></svg></button>
+        <button type="button" id="next" aria-label="Next skin" title="Next skin (→)"><svg aria-hidden="true"><use href="#right"/></svg></button>
+      </div>
+    </div>
+    <div class="tools">
+      <div class="tabs" role="group" aria-label="View">
+        <button type="button" data-view="desktop"><svg aria-hidden="true"><use href="#monitor"/></svg>Desktop</button>
+        <button type="button" data-view="phone" aria-label="Phone, 320 pixels wide"><svg aria-hidden="true"><use href="#phone"/></svg>320 px</button>
+        <button type="button" data-view="art"><svg aria-hidden="true"><use href="#artwork"/></svg>Artwork</button>
+      </div>
+      <div id="states" class="pair">
+        <span id="powerlabel">First effect</span><button type="button" id="jump" aria-label="Scroll to first effect">First effect <svg aria-hidden="true"><use href="#down"/></svg></button>
+        <div class="toggle" role="group" aria-label="First effect in screenshot">
+          <button type="button" title="Show HPF-145 enabled" data-power="on">ON</button>
+          <button type="button" title="Show HPF-145 bypassed" data-power="off">OFF</button>
+        </div>
+        <button type="button" id="zoom" class="outline" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#magnify"/></svg>Zoom</button>
+      </div>
+    </div>
+    <div class="sr" aria-live="polite" id="status"></div>
+    <div id="screen">
+      <figure id="picture">
+        <button type="button" id="capture" aria-haspopup="dialog" aria-label="Enlarge this screenshot" title="Zoom in at this point"><img alt="" id="shot"></button>
+        <figcaption class="caption"><span id="caption"></span><span id="dimensions"></span></figcaption>
+      </figure>
+      <section id="art" aria-label="Artwork comparison" hidden>
+        <article class="plate">
+          <h3 class="detailhead">Winamp player<small>275 × 116</small></h3>
+          <button class="enlarge" type="button" aria-haspopup="dialog" aria-label="Enlarge original player" data-title="Winamp player"><img id="original" alt="Original player artwork from this skin"></button>
+          <p id="sourcecaption"></p>
+        </article>
+        <article class="plate">
+          <h3 class="detailhead">RackSmith header<small id="artsize"></small></h3>
+          <button class="enlarge" type="button" aria-haspopup="dialog" aria-label="Enlarge RackSmith header" data-title="RackSmith header"><img id="banner" alt="One intact title strip from the original player"></button>
+          <p id="crop"></p>
+        </article>
+        <article class="plate switches">
+          <h3 class="detailhead">First effect switch<small>HPF-145</small></h3>
+          <div class="comparison">
+            <button class="enlarge" type="button" aria-haspopup="dialog" aria-label="Enlarge enabled switch" data-title="HPF-145 enabled"><img id="enabled" alt="Switch labeled ON"><span>Enabled</span></button>
+            <button class="enlarge" type="button" aria-haspopup="dialog" aria-label="Enlarge bypassed switch" data-title="HPF-145 bypassed"><img id="bypassed" alt="Switch labeled OFF"><span>Bypassed</span></button>
+          </div>
+          <p>The label and the state reported to screen readers agreed before and after bypass.</p>
+        </article>
+        <p class="extra"><svg aria-hidden="true"><use href="#check"/></svg><span id="fact"></span></p>
+      </section>
+    </div>
+  </section>
+</main>
+<dialog id="results" aria-labelledby="notestitle">
+  <div class="headrow"><h2 id="notestitle">Test notes</h2><button type="button" class="close" aria-label="Close test notes" autofocus><svg aria-hidden="true"><use href="#cross"/></svg></button></div>
+  <div class="notesbody">
+    <p class="verified"><svg aria-hidden="true"><use href="#check"/></svg>__TOTAL__ layouts · __GROUPS__ interaction groups · 0 failures</p>
+    <h3>What you can inspect</h3>
+    <p>These are static screenshots of a four-effect rack. Choose ON or OFF to compare the first effect. The phone image shows the full page, including the area below the 693 px viewport. Select a screenshot or artwork to zoom. Use the left and right arrow keys to switch skins.</p>
+    <h3>What was measured</h3>
+    <p>Each of the __NUMBER__ skins ran at __WIDTHS__ viewport sizes with four and seven effects. The __CORE__ core layouts checked for duplicate title strips, clipped labels, switch state mismatches, invisible waveform bars and whether the last effect and clip could be reached by scrolling.</p>
+    <p>Another __EXTRA__ layouts sampled one, two and six effects, touch input and 125% or 200% zoom equivalents. The 275 × 14 title pixels matched the original player for all __NUMBER__ skins.</p>
+    <h3>What remains a visual judgment</h3>
+    <p>Inspect contrast, artwork and small type at actual size. The checks ran in headless Chromium using __DESCRIPTION__. Live downloads, physical phones and other browsers were outside this run.</p>
+    <details><summary>__WIDTHS__ viewport sizes</summary><p>__SIZES__</p></details>
+    <details><summary>__GROUPS__ interaction groups</summary><ul>__TESTS__</ul></details>
+  </div>
+</dialog>
+<dialog id="viewer" aria-labelledby="zoomheading">
+  <div class="zoombar">
+    <h2><span id="zoomheading"></span><span id="zoomlabel"></span></h2>
+    <div class="scale" role="group" aria-label="Image zoom">
+      <button type="button" data-size="0">Fit</button><button type="button" data-size="1" title="Actual pixels">1×</button><button type="button" data-size="2">2×</button><button type="button" data-size="4">4×</button>
+    </div>
+    <button class="close" autofocus type="button" aria-label="Close zoom"><svg aria-hidden="true"><use href="#cross"/></svg></button>
+  </div>
+  <div id="viewport" tabindex="0" aria-label="Enlarged image, scroll or drag to pan" role="region"><div id="canvas"><img id="large" draggable="false" alt=""></div></div>
+</dialog>
+<noscript>Enable JavaScript to view the embedded screenshots. This gallery works offline.</noscript>
+<script id="gallery" type="application/json">__SKINS__</script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const all = query => [...document.querySelectorAll(query)];
+const data = JSON.parse($('gallery').textContent);
+const pad = n => String(n).padStart(2,'0');
+const playerWidth=275;
+let index=0, mode=matchMedia('(max-width:740px)').matches?'phone':'desktop', power='on';
+
+function setImage(target,src,alt){
+  if(target.getAttribute('src')!==src)target.src=src;
+  if(alt)target.alt=alt;
+}
+for(const [i,skin] of data.entries()){
+  const option=document.createElement('option');
+  option.value=i;
+  option.textContent=skin.name;
+  $('selector').append(option);
+  const btn=document.createElement('button');
+  btn.type='button';
+  btn.className='skin';
+  const image=new Image();
+  image.src=skin.original;
+  image.alt='';
+  const label=document.createElement('span');
+  const name=document.createElement('span');
+  name.className='name';
+  name.textContent=skin.name;
+  const source=document.createElement('span');
+  source.className='source';
+  source.textContent=skin.museum?'Winamp Museum':'Bundled';
+  label.append(name,source);
+  btn.append(image,label);
+  btn.addEventListener('click',()=>choose(i));
+  $('skinlist').append(btn);
+}
+function choose(next,focus=false){
+  index=(next+data.length)%data.length;
+  render();
+  if(focus)all('.skin')[index].focus({preventScroll:true});
+  if(window.scrollY>20)window.scrollTo(0,0);
+}
+function render(){
+  const skin=data[index];
+  const enabled=power==='on';
+  const view=mode==='phone'?'320 px phone':mode==='desktop'?'Desktop':'Artwork';
+  const state=enabled?'enabled':'bypassed';
+  $('selector').value=index;
+  $('counter').textContent=pad(index+1)+' / '+pad(data.length);
+  $('skinname').textContent=skin.name;
+  $('status').textContent=skin.name+'. '+view+(mode==='art'?'.':'. HPF-145 '+state+'.');
+  all('.skin').forEach((b,i)=>b.setAttribute('aria-pressed',i===index));
+  all('[data-view]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.view===mode));
+  all('[data-power]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.power===power));
+  $('screen').dataset.mode=mode;
+  $('states').hidden=$('picture').hidden=mode==='art';
+  $('art').hidden=mode==='desktop';
+  if(mode!=='art'){
+    const label=skin.name+', '+view+', HPF-145 '+state;
+    const source=skin[mode];
+    $('shot').width=mode==='desktop'?1366:320;
+    $('shot').height=source.height;
+    setImage($('shot'),source[power],label);
+    $('capture').setAttribute('aria-label','Enlarge '+label);
+    $('caption').textContent='HPF-145 '+state+' · '+(mode==='desktop'?'Desktop capture':'Full-page capture');
+    $('dimensions').textContent=mode==='desktop'?'1366 × 768 px':'320 × 693 px viewport';
+  }
+  if(mode!=='desktop'){
+    setImage($('original'),skin.original);
+    setImage($('banner'),skin.header);
+    setImage($('enabled'),skin.on);
+    setImage($('bypassed'),skin.off);
+    $('artsize').textContent=playerWidth+' × '+(14+(skin.crop?.height||0));
+    $('sourcecaption').textContent=(skin.museum?'Winamp Museum file':'Bundled skin')+'. The top 14 pixels carry the original title.';
+    $('crop').textContent=skin.crop?'One intact title plus a '+skin.crop.height+' px strip from MAIN.BMP, starting at y = '+skin.crop.y+'.':'Only the original 14 px title strip appears in this header.';
+    $('fact').textContent=skin.checks+' core layouts passed for '+skin.name+'.';
+  }
+}
+$('selector').onchange=e=>choose(Number(e.target.value));
+$('prev').onclick=()=>choose(index-1);
+$('next').onclick=()=>choose(index+1);
+all('[data-view]').forEach(b=>b.onclick=()=>{mode=b.dataset.view;render();if(window.scrollY>20)window.scrollTo(0,0)});
+all('[data-power]').forEach(b=>b.onclick=()=>{power=b.dataset.power;render()});
+$('jump').onclick=()=>{
+  const r=$('shot').getBoundingClientRect();
+  window.scrollBy(0,r.top+r.height*.66-Math.max(140,innerHeight*.32));
+};
+$('notes').onclick=()=>{$('results').showModal();$('results').scrollTop=0};
+all('.close').forEach(b=>b.onclick=()=>b.closest('dialog').close());
+document.addEventListener('keydown',event=>{
+  if(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||event.target.matches('select'))return;
+  const current=document.querySelector('dialog[open]');
+  if(current){
+    if(current===$('viewer')&&event.key.startsWith('Arrow')){
+      event.preventDefault();
+      const d={ArrowLeft:[-80,0],ArrowRight:[80,0],ArrowUp:[0,-80],ArrowDown:[0,80]};
+      if(d[event.key])$('viewport').scrollBy(...d[event.key]);
+    }
+    return;
+  }
+  const inside=event.target.classList.contains('skin');
+  if(['ArrowLeft','ArrowRight'].includes(event.key)||inside&&['ArrowUp','ArrowDown','Home','End'].includes(event.key)){
+    event.preventDefault();
+    choose(event.key==='Home'?0:event.key==='End'?data.length-1:index+(['ArrowRight','ArrowDown'].includes(event.key)?1:-1),inside);
+  }
+});
+let magnification=1,drag=null;
+const port=$('viewport'),large=$('large');
+function point(x,y,rect){
+  return [(x-rect.left)/rect.width,(y-rect.top)/rect.height].map(n=>Math.max(0,Math.min(1,n)));
+}
+function center(){
+  const rect=port.getBoundingClientRect();
+  return point(rect.left+port.clientWidth/2,rect.top+port.clientHeight/2,large.getBoundingClientRect());
+}
+function resize(size,anchor=center()){
+  if(!large.naturalWidth||!$('viewer').open)return;
+  magnification=size;
+  const factor=size||Math.min(4,port.clientWidth/large.naturalWidth,port.clientHeight/large.naturalHeight);
+  large.style.width=Math.floor(large.naturalWidth*factor)+'px';
+  large.style.height='auto';
+  all('[data-size]').forEach(b=>b.setAttribute('aria-pressed',Number(b.dataset.size)===size));
+  port.scrollLeft=large.clientWidth*anchor[0]-port.clientWidth/2;
+  port.scrollTop=large.clientHeight*anchor[1]-port.clientHeight/2;
+}
+async function expand(image,title,event){
+  const clicked=event?.detail>0;
+  const anchor=clicked?point(event.clientX,event.clientY,image.getBoundingClientRect()):image===$('shot')?mode==='phone'?[.5,.68]:[.21,.56]:[.5,.5];
+  large.className=image===$('shot')?'':'pixel';
+  large.src=image.src;
+  large.alt=image.alt;
+  $('zoomheading').textContent=data[index].name;
+  $('zoomlabel').textContent=title;
+  $('viewer').showModal();
+  await large.decode();
+  const ratio=image.getBoundingClientRect().width/large.naturalWidth;
+  const size=ratio<.9?1:ratio<1.9?2:4;
+  resize(size,anchor);
+}
+function expandShot(e){
+  const text=(mode==='desktop'?'Desktop':'320 px phone')+' · HPF-145 '+power.toUpperCase();
+  return expand($('shot'),text,e);
+}
+$('zoom').onclick=()=>expandShot();
+$('capture').onclick=expandShot;
+all('.enlarge').forEach(b=>b.onclick=()=>expand(b.querySelector('img'),b.dataset.title));
+all('[data-size]').forEach(b=>b.onclick=()=>resize(Number(b.dataset.size)));
+window.addEventListener('resize',()=>{if($('viewer').open&&magnification===0)resize(0,[.5,.5])});
+large.addEventListener('pointerdown',e=>{
+  if(e.pointerType!=='mouse'||e.button!==0)return;
+  drag={x:e.clientX+port.scrollLeft,y:e.clientY+port.scrollTop};
+  large.setPointerCapture(e.pointerId);
+  large.classList.add('dragging');
+});
+large.addEventListener('pointermove',e=>{
+  if(!drag)return;
+  port.scrollLeft=drag.x-e.clientX;
+  port.scrollTop=drag.y-e.clientY;
+});
+large.addEventListener('lostpointercapture',()=>{drag=null;large.classList.remove('dragging')});
+render();
+</script>
+</body>
+</html>
