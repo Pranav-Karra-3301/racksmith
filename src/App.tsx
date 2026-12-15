@@ -754,21 +754,22 @@ export function App() {
         }
         return;
       }
-      if (
-        e.metaKey ||
-        e.ctrlKey ||
-        target?.closest(
-          'button, a, input, summary, [data-effect-controls], [role="button"], [role="switch"], [role="slider"], [role="listbox"]',
-        )
-      )
+      if (e.metaKey || e.ctrlKey) return;
+      const control = target?.closest(
+        'button, a, input, summary, [data-effect-controls], [role="button"], [role="switch"], [role="slider"], [role="listbox"]',
+      );
+      // Keep B available after clicking Play or Processed. Space still activates the focused button.
+      if (e.key === "b" || e.key === "B") {
+        if (control && !control.matches(".transport-play, .transport-monitor")) return;
+        e.preventDefault();
+        handleToggleBypass();
         return;
+      }
+      if (control) return;
       if (e.code === "Space") {
         e.preventDefault();
         if (reattach || loadingClipId) return;
         void handleTogglePlay();
-      } else if (e.key === "b" || e.key === "B") {
-        e.preventDefault();
-        handleToggleBypass();
       } else if (e.key === "i" || e.key === "I") {
         e.preventDefault();
         setInspectorOpen((v) => !v);

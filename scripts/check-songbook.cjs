@@ -56,6 +56,16 @@ module.exports = async function checkSongbook(browser, { environment, open, sele
       );
       assert.equal(processed.pressed, "true", id + " processed");
       assert.notEqual(processed.background, raw.background, id + " raw state");
+      // Clicking the monitor leaves it focused. B must still work without stealing
+      // Space from either native button or switching modes while typing in Search.
+      await monitor.press("b");
+      await button("Raw Input").waitFor({ timeout: 2000 });
+      await monitor.press("Space");
+      await button("Processed").waitFor({ timeout: 2000 });
+      await transport.locator("button").first().press("b");
+      await button("Raw Input").waitFor({ timeout: 2000 });
+      await monitor.click();
+      await button("Processed").waitFor();
       await songs.click();
       await search.waitFor();
       assert.equal(await dialog.locator('input[name="song"]').count(), 50);
@@ -120,6 +130,13 @@ module.exports = async function checkSongbook(browser, { environment, open, sele
       assert.notEqual(await notes.getAttribute("d"), full, id + " selected hook");
       await dialog.getByText("Full arrangement", { exact: true }).click();
       assert.equal(await notes.getAttribute("d"), full, id + " restored arrangement");
+      await search.press("b");
+      assert.equal(await search.inputValue(), "b", id + " type in search");
+      assert.equal(
+        await monitor.getAttribute("aria-pressed"),
+        "true",
+        id + " no bypass while typing",
+      );
       await search.fill("No matching song here");
       await dialog.getByText("No matching songs").waitFor();
       await button("Clear song search").click();
